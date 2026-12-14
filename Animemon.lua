@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.0
+-- Animemon Auto Battle v8.0.1
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -62,8 +62,8 @@ local enabled,alive,busy=false,true,false
 local epoch,attempts,battles=0,0,0
 local pending,lastState,wasBattle,offerKey
 local rgb=Color3.fromRGB
-local ink,muted,accent,mint=rgb(245,245,255),rgb(170,178,208),rgb(185,159,255),rgb(80,241,192)
-local dark,card,rail=rgb(15,17,31),rgb(28,31,51),rgb(48,51,78)
+local ink,muted,accent,mint=rgb(237,242,246),rgb(166,181,193),rgb(125,198,214),rgb(77,218,189)
+local dark,card,rail=rgb(14,19,24),rgb(22,30,37),rgb(37,48,58)
 local bold=Enum.Font.GothamBold
 local gui=Instance.new("ScreenGui",PlayerGui)
 gui.Name="AnimemonAutoBattle"
@@ -78,7 +78,7 @@ local function box(parent,name,x,y,w,h,color,r,kind)
   o.BorderSizePixel=0
   o.BackgroundColor3=color or dark
   o.BackgroundTransparency=color and 0 or 1
-  if r then Instance.new("UICorner",o).CornerRadius=UDim.new(0,r) end
+
   return o
 end
 local function label(p,name,x,y,w,h,text,size,c,font,align)
@@ -92,41 +92,29 @@ local function label(p,name,x,y,w,h,text,size,c,font,align)
   return l
 end
 local function button(p,name,x,y,w,h,text,c)
-  local b=box(p,name,x,y,w,h,c,8,"TextButton")
+  local b=box(p,name,x,y,w,h,c,nil,"TextButton")
   b.Text=text
   b.TextSize=13
   b.TextColor3=ink
   b.Font=bold
   return b
 end
-local function gradient(p,a,b)
-  local g=Instance.new("UIGradient",p)
-  g.Color=ColorSequence.new(a,b)
-  g.Rotation=12
-end
-local frame=box(gui,"Panel",0,0,368,585,dark,16)
+local frame=box(gui,"Panel",0,0,400,582,dark)
 frame.Active=true
 frame.Draggable=true
 local scale=Instance.new("UIScale",frame)
 local border=Instance.new("UIStroke",frame)
-border.Color=rgb(114,105,180)
-border.Transparency=0.22
-local header=box(frame,"Header",0,0,368,68,rgb(255,255,255),16)
-gradient(header,rgb(62,44,115),rgb(23,26,50))
-for i=0,4 do
-  local stripe=box(header,"Slash",220+i*13,8,7,51,accent,2)
-  stripe.Rotation=24
-  stripe.BackgroundTransparency=0.93-i*0.012
-end
-local mark=box(header,"Emblem",21,18,32,32,rgb(255,255,255),7)
-mark.Rotation=45
-gradient(mark,mint,rgb(131,162,255))
-box(mark,"Core",6,6,20,20,dark,4)
-box(mark,"Spark",11,11,10,10,mint,2)
-label(header,"Title",70,10,150,26,"Auto Battle",21,ink,bold)
+border.Color=rgb(61,77,88)
+border.Transparency=0
+local header=box(frame,"Header",0,0,400,64,dark)
+box(header,"Brand",22,29,4,14,mint)
+box(header,"Brand",29,23,4,20,mint)
+box(header,"Brand",36,17,4,26,mint)
+label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.0"
-  local subtitle=label(header,"Subtitle",71,36,188,18,"ANIMEMON   /   v"..version,11,rgb(207,192,255),bold)
+  local version="8.0.1"
+  local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
+  if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
     if not alive then return end
     local ok,data=pcall(function()
@@ -151,25 +139,28 @@ do
   end
   if type(task.delay)=="function" and type(game.JobId)=="string" then task.delay(15,checkVersion) end
 end
-local fold=button(header,"Compact",282,18,32,32,"-",rail)
+local fold=button(header,"Compact",307,14,34,34,"-",dark)
 fold.TextSize=20
-local hide=button(header,"Hide",320,18,32,32,"×",rail)
+local hide=button(header,"Hide",349,14,34,34,"×",dark)
 hide.TextSize=20
 hide.MouseButton1Click:Connect(function() gui.Enabled=false end)
-local strip=box(frame,"Control",14,79,340,71,card,11)
-local dot=box(strip,"Light",14,15,8,8,muted,4)
-local state=label(strip,"State",30,8,184,21,"Paused",15,ink,bold)
-local status=label(strip,"Detail",14,30,215,35,"",12,muted)
+local strip=box(frame,"Control",0,64,400,74,card)
+local dot=box(strip,"Light",0,0,3,74,muted)
+local state=label(strip,"State",22,10,236,21,"Paused",15,ink,bold)
+local status=label(strip,"Detail",22,30,241,36,"",12,muted)
 status.TextWrapped=true
-local toggle=button(strip,"Run",238,15,89,41,"Start",mint)
-local body=box(frame,"Details",0,164,368,387)
+local toggle=button(strip,"Run",278,17,100,40,"Start",mint)
+local body=box(frame,"Details",16,145,368,433)
+box(body,"FooterRule",4,391,360,1,rail)
+label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest     INS  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
 local row=box(body,"Learning",14,0,340,52,card,10)
 label(row,"Heading",14,5,192,21,"Move learning",14,ink,bold)
 label(row,"Hint",14,25,202,19,"Choose new abilities",12,muted)
-local mode=button(row,"Mode",222,9,105,34,"",rgb(62,48,105))
-mode.TextColor3=rgb(221,206,255)
+local mode=button(row,"Mode",222,9,105,34,"",rail)
+mode.TextColor3=mint
 local function showMode()
   mode.Text=prefs.assist and "Auto" or "Manual"
+  mode.TextColor3=prefs.assist and mint or ink
 end
 showMode()
 local function counter(x,name)
@@ -183,7 +174,7 @@ box(body,"Rule",16,95,336,1,rail)
 label(body,"Activity",20,100,176,28,"Activity",14,ink,bold)
 local clear=button(body,"Clear",291,101,58,25,"Clear",nil)
 clear.TextColor3=accent
-local logsFrame=box(body,"History",15,132,338,126,rgb(10,12,24),9,"ScrollingFrame")
+local logsFrame=box(body,"History",15,132,338,126,rgb(10,15,19),9,"ScrollingFrame")
 logsFrame.CanvasSize=UDim2.fromOffset(0,0)
 logsFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
 logsFrame.ScrollBarThickness=3
@@ -191,20 +182,21 @@ logsFrame.ScrollBarImageColor3=accent
 local layout=Instance.new("UIListLayout",logsFrame)
 layout.SortOrder=Enum.SortOrder.LayoutOrder
 layout.Padding=UDim.new(0,3)
-local compact=prefs.compact==true
+local compact=prefs.homeSeen and prefs.compact==true or false
+prefs.homeSeen=true
 local function resize()
-  local h=compact and 164 or 554
+  local h=compact and 138 or 582
   body.Visible=not compact
   fold.Text=compact and "+" or "-"
-  frame.Size=UDim2.fromOffset(368,h)
+  frame.Size=UDim2.fromOffset(400,h)
   local size=gui.AbsoluteSize
-  local s=math.min(1.38,(size.X-18)/368,(size.Y-18)/h)
+  local s=math.min(1.22,(size.X-18)/400,(size.Y-18)/h)
   if s<=0 then return end
   scale.Scale=s
   local pos=frame.Position
   local x=pos.X.Offset+pos.X.Scale*size.X
   local y=pos.Y.Offset+pos.Y.Scale*size.Y
-  frame.Position=UDim2.fromOffset(math.clamp(x,8,size.X-368*s-8),math.clamp(y,8,size.Y-h*s-8))
+  frame.Position=UDim2.fromOffset(math.clamp(x,8,size.X-400*s-8),math.clamp(y,8,size.Y-h*s-8))
 end
 frame.Position=UDim2.new(0,20,0.5,compact and -102 or -292)
 resize()
@@ -228,7 +220,7 @@ local function log(msg,stamp)
   line.LayoutOrder=seq
   line.AutomaticSize=Enum.AutomaticSize.Y
   label(line,"Time",10,5,64,17,stamp or os.date("%H:%M:%S"),12,muted,Enum.Font.Code)
-  box(line,"Dot",77,11,5,5,c,3)
+  box(line,"EventRule",78,7,2,13,c)
   local detail=label(line,"Message",91,5,234,17,msg,12,ink)
   detail.TextTruncate=Enum.TextTruncate.None
   detail.TextWrapped=true
@@ -281,7 +273,7 @@ local function enable(v)
   state.Text=v and "Running" or "Paused"
   toggle.Text=v and "Pause" or "Start"
   toggle.TextColor3=v and ink or dark
-  toggle.BackgroundColor3=v and rgb(83,60,156) or mint
+  toggle.BackgroundColor3=v and rgb(48,69,77) or mint
   dot.BackgroundColor3=v and mint or muted
   show(v and "Watching battle" or "Stopped")
 end
@@ -2767,7 +2759,7 @@ end
     return false,confirmed and "Healed. Check dialogue" or "Heal not confirmed"
 end
 local tripActive,stopTrip,afterBattle,inFight,queued=false,false,true,false,false
-local nurseButton=button(body,"HealNow",14,299,133,33,"Heal now",rgb(44,79,86))
+local nurseButton=button(body,"HealNow",14,299,133,33,"Heal now",rgb(33,72,72))
 local autoNurse=button(body,"AutoNurse",155,299,199,33,"After battle: On",rail)
 autoNurse.TextColor3=mint
 local function reportHeal(msg)
@@ -3838,7 +3830,7 @@ function control.findLane(md,x,z)
   end
 end
 do
-  local pages={Battle={},Explore={},Catch={},Activity={}}
+  local pages={Home={},Battle={},Explore={},Catch={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
@@ -3851,22 +3843,73 @@ do
     hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
   end
   local function tab(page)
-    if not pages[page] then page="Battle" end
+    if not pages[page] then page="Home" end
     prefs.page=page
     for name,items in pairs(pages) do
       for _,v in ipairs(items) do v.Visible=name==page end
       local active=name==page
-      tabs[name].BackgroundColor3=active and mint or card
-      tabs[name].TextColor3=active and dark or muted
+      tabs[name].TextColor3=active and mint or muted
+      tabs[name].BackgroundColor3=active and card or dark
     end
     if control.paintCatch then control.paintCatch() end
   end
-  for i,name in ipairs({"Battle","Explore","Catch","Activity"}) do
-    local b=button(body,"Tab"..name,14+(i-1)*86,0,82,36,name,card)
+  box(body,"TabRule",4,37,360,1,rail)
+  for i,name in ipairs({"Home","Battle","Explore","Catch","Activity"}) do
+    local x=4+(i-1)*72
+    local b=button(body,"Tab"..name,x,0,72,37,name,dark)
+    b.TextSize=12
     tabs[name]=b
+    put(name,box(body,"Active"..name,x,36,72,2,mint))
     b.MouseButton1Click:Connect(function() tab(name) end)
   end
-  line("Battle",56,"Battle settings","Press Start to fight automatically. Use Explore to walk, farm or follow a quest.")
+  do
+    local function home(o) return put("Home",o) end
+    home(label(body,"Features",8,52,160,18,"FEATURES",12,accent,Enum.Font.Code))
+    for i,item in ipairs({
+      {"Battle","Combat, move learning and healing"},
+      {"Explore","Farm, follow quests or collect chests"},
+      {"Catch","Rare encounters and orb selection"},
+      {"Activity","Battle logs and shared learning"}
+    }) do
+      local page=item[1]
+      local y=78+(i-1)*40
+      local link=home(button(body,"Open"..page,4,y,360,39,"",dark))
+      label(link,"NameLabel",4,0,77,39,page,13,ink,bold)
+      label(link,"Summary",84,0,254,39,item[2],12,muted)
+      label(link,"Go",336,0,20,39,">",16,mint,Enum.Font.Code,Enum.TextXAlignment.Center)
+      home(box(body,"Line"..page,4,y+39,360,1,rail))
+      link.MouseButton1Click:Connect(function() tab(page) end)
+    end
+    local notes={
+      {"8.0.1","Panel redesign","Home links to all four sections. Flat tabs and square controls replace the rounded layout. Use these arrows to browse updates."},
+      {"8.0.0","Shared learning","Battle decisions use imported results and remember ineffective moves. Your own battle history stays local."}
+    }
+    local panel=home(box(body,"Updates",4,255,360,124,card))
+    label(panel,"Title",14,9,126,22,"WHAT'S NEW",12,accent,Enum.Font.Code)
+    local build=label(panel,"Version",136,9,122,22,"",12,mint,Enum.Font.Code,Enum.TextXAlignment.Right)
+    local newer=button(panel,"Newer",270,7,34,26,"<",rail)
+    local older=button(panel,"Older",310,7,34,26,">",rail)
+    local title=label(panel,"Change",14,38,325,21,"",15,ink,bold)
+    local desc=label(panel,"Notes",14,64,330,55,"",13,muted)
+    desc.TextWrapped=true desc.TextYAlignment=Enum.TextYAlignment.Top
+    desc.TextTruncate=Enum.TextTruncate.None
+    local at=1
+    local function read(index)
+      at=math.clamp(index,1,#notes)
+      local item=notes[at]
+      build.Text="v"..item[1].."   "..at.."/"..#notes
+      title.Text=item[2] desc.Text=item[3]
+      newer.Active=at>1 older.Active=at<#notes
+      newer.TextColor3=at>1 and ink or muted
+      older.TextColor3=at<#notes and ink or muted
+      newer.BackgroundColor3=at>1 and rail or card
+      older.BackgroundColor3=at<#notes and rail or card
+    end
+    newer.MouseButton1Click:Connect(function() read(at-1) end)
+    older.MouseButton1Click:Connect(function() read(at+1) end)
+    read(1)
+  end
+  line("Battle",56,"Battle settings","Start automates combat. Choose how to learn moves, recover HP and switch heroes.")
   put("Battle",row,14,132,340,52)
   put("Battle",nurseButton,14,210,130,42)
   put("Battle",autoNurse,152,210,202,42)
@@ -3885,13 +3928,13 @@ do
   end)
   put("Battle",label(body,"EmergencyTip",16,326,338,20,"Once at 15% HP or less if the foe is above 40%.",12,muted))
   end
-  put("Battle",label(body,"Guide",16,350,338,28,"F8    Start / pause          INS    Show / hide",13,accent,bold))
-  line("Explore",56,"Choose how to travel","Farm walks back and forth in wild grass. Quest follows the tracked objective. Pick one.")
+
+  line("Explore",56,"Travel mode","Choose Farm for wild encounters or Quest to follow the tracked objective.")
   put("Explore",control.farmButton,14,132,340,46)
   put("Explore",questButton,14,188,340,46)
   put("Explore",chestBtn,14,258,340,42)
   put("Explore",label(body,"ChestTip",16,304,336,26,"Chest collection waits while farming or questing.",12,muted))
-  line("Catch",56,"Shiny & Alpha encounters","Checks a weaker reserve if needed. Hits can KO. Up to 3 throws at 38% HP or less.")
+  line("Catch",56,"Shiny & Alpha encounters","Auto Catch may knock out a target. It throws up to 3 orbs at 38% HP or below.")
   local auto=put("Catch",button(body,"CatchMode",14,130,150,42,"",rail))
   put("Catch",control.rareButton,172,130,182,42)
   local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
@@ -3908,7 +3951,7 @@ do
     auto.TextColor3=prefs.autoCatch and dark or ink
     if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
     control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
-    heading.Text="Throw with   /   "..(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose an orb")
+    heading.Text="Selected orb    "..(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose an orb")
     local n=0
     for _,btn in pairs(orbButtons) do btn.Visible=false end
     for _,id in ipairs(prefs.orbs) do
@@ -3927,7 +3970,7 @@ do
         btn.Position=UDim2.fromOffset((n%2)*170,math.floor(n/2)*43)
         btn.Visible=true
         btn.Text=Data.Items[id].name
-        btn.BackgroundColor3=id==prefs.orb and rgb(72,55,130) or card
+        btn.BackgroundColor3=id==prefs.orb and rgb(27,63,62) or card
         btn.TextColor3=id==prefs.orb and mint or ink
         n=n+1
       end
@@ -3971,7 +4014,7 @@ do
       obj.Position=UDim2.fromOffset(obj.Position.X.Offset,350)
     end
   end
-  tab(prefs.page)
+  tab("Home")
 end
 function control.returnCenter()
   local lane=control.lane
