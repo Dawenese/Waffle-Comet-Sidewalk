@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.2
+-- Animemon Auto Battle v8.0.3
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -112,7 +112,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.2"
+  local version="8.0.3"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -538,7 +538,10 @@ local function trainerPrompt(d)
     if s=="309:67,53:67,231:67" then yes=b end
     if s=="166:67,179:67" then no=b end
   end
-  if yes and no then return no,yes end
+  if yes and no then
+    local _,last=text:find(intro,1,true)
+    return no,yes,text:sub(last+1,#text-#question)
+  end
 end
 
 local digits={[207]="0",[215]="1",[221]="2",[229]="3",[237]="4",
@@ -1395,7 +1398,7 @@ do
       self:event("battle_end",{outcome=self.result or "unknown",reason=reason,turns=self.turns})
     end
     if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil matchup.boosts={} end
-    control.rescued=nil control.rescue=nil control.switchCheck=nil
+    control.rescued=nil control.rescue=nil control.switchCheck=nil control.declined=nil
     self.active=nil self.scene=nil self.current=nil self.result=nil self.lastText=nil self.wild=nil
   end
   function h:watch()
@@ -1594,7 +1597,13 @@ do
         local actor=t.key:match("^([^|]+)")
         local use=actor and (actor.."used"..t.moveLabel)
         t.usedConfirmed=use and text:sub(1,#use)==use
-        if t.usedConfirmed then t.acted=true end
+        if t.usedConfirmed then
+          t.acted=true
+          if t.pp==1 and t.id and not t.duo then
+            matchup.empty[t.key]=matchup.empty[t.key] or {}
+            matchup.empty[t.key][t.id]=true
+          end
+        end
       end
     end
     if event or #text>=6 then self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200)}) end
@@ -1628,10 +1637,10 @@ function matchup.scanGear(team)
   local board=team and team:FindFirstChild("Prancha")
   local list=board and board:FindFirstChild("Equipe")
   if not visible(list) then return end
-  local nextSet={}
+  local nextSet,party={},{}
   for _,card in ipairs(buttons(list)) do
     if card.Name:match("^Card_%d+$") then
-      local level,_,cap=matchup.stats(card)
+      local level,hp,cap=matchup.stats(card)
       local who,id
       for _,v in ipairs(card:GetDescendants()) do
         if v.Name=="Miolo" and visible(v) and not who then
@@ -1644,12 +1653,13 @@ function matchup.scanGear(team)
       end
       local key=matchup.identity(who,level,cap)
       if key then
-        if nextSet[key]~=nil then nextSet[key]=false else nextSet[key]=id or false end
+        if nextSet[key]~=nil then nextSet[key]=false party[key]=false
+        else nextSet[key]=id or false party[key]={who=who,hp=hp,level=level,cap=cap} end
       end
     end
   end
   if next(nextSet) then
-    matchup.gear=nextSet
+    matchup.gear=nextSet matchup.party=party
   end
 end
 function matchup.observeGear(text)
@@ -2435,12 +2445,101 @@ local function choose(d)
 end
 
 
+-- Compare damage against the announced opponent. The visible foe may already be defeated.
+if prefs.trainerSwitch==nil then prefs.trainerSwitch=true end
+function matchup.announced(raw)
+  if not raw or not matchup.dex then return end
+  local tokens={}
+  for token in raw:gmatch("[^,]+") do tokens[#tokens+1]=token end
+  while #tokens>0 and (tokens[#tokens]=="304:94" or tokens[#tokens]=="292:94") do
+    table.remove(tokens)
+  end
+  if #tokens==0 then return end
+  local name=battleName(table.concat(tokens,","))
+  if name then return matchup.dex[name] end
+end
+function matchup.trainerHit(who,key,actual,level,hp,foe,active)
+  local player=matchup.dex and matchup.dex[who]
+  local book=key and matchup.book[key]
+  if not player or not player.base or not foe or not foe.base or not book or not Data.effectiveness then return end
+  local peak,label,known=0,nil,0
+  for _,id in pairs(book) do
+    local m=Moves[id]
+    if m then known=known+1 end
+    if m and m.type and m.cat~="sta" and not (m.fakeOut or m.selfKO or m.ohko or m.fixedDamage or m.charge or m.recharge
+        or (matchup.empty[key] and matchup.empty[key][id])) then
+      local lo,hi=matchup.range(foe,function(form)
+        if not form.types or not form.types[1] then return end
+        local ok,v=pcall(Data.effectiveness,m.type,form.types)
+        if ok and type(v)=="number" then return v end
+      end)
+      if not lo and active then return end
+      -- Give the incumbent the benefit of the doubt on unidentified forms.
+      local factor=active and hi or lo
+      if factor and factor>0 then
+        local o={id=id,preview=true,factor=factor}
+        local rank=matchup.rank(o,m,player,foe)
+        if rank and rank>0 then
+          local value=rank*matchup.itemFactor(actual,hp,m)*(.4*level+2)*level
+          if value>peak then peak=value label=(names[id] or id).." "..factor.."x" end
+        end
+      end
+    end
+  end
+  if active and known<4 then return end
+  if peak>0 or (active and known==4) then return peak,label end
+end
+function matchup.trainerBetter(plan,who,id,key,level,hp,cap)
+  if not id or id==plan.id or not level or not hp or not cap or cap<=0 or hp/cap<.5 then return end
+  if matchup.party and matchup.party[id]==false then return end
+  local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false)
+  if not dmg or dmg<plan.baseline*1.25 then return end
+  local _,_,_,endurance=matchup.reserve(who,hp,plan.foe,key,level,plan.level,1,nil,id,cap)
+  local hero=matchup.dex[who]
+  local fast=(hero.base.spe or 60)*level>(plan.foe.base.spe or 60)*plan.level
+  if not endurance or (not fast and endurance<=1) then return end
+  return dmg*(.85+.15*hp/cap)*(fast and 1.08 or 1),label.." | +"..math.floor((dmg/plan.baseline-1)*100).."% est."
+end
+function matchup.trainerPlan(raw,choice)
+  if not prefs.trainerSwitch or control.capture or control.rescue or not raw or raw=="" then return end
+  if control.declined==choice then return end
+  local player,_,hud,duo=matchup.read()
+  local incoming=matchup.announced(raw)
+  if duo or not player or not hud or not incoming or not incoming.base then return end
+  local level,hp,cap=matchup.stats(hud:FindFirstChild("playerBox"))
+  if not hp or hp<=0 or not cap or cap<=0 or not level then return end
+  local who=plain((matchup.labels and matchup.labels[player]) or player.name)
+  local id=matchup.identity(who,level,cap)
+  local key=matchup.lookup(who,level,cap)
+  local base=matchup.trainerHit(who,key,id,level,hp/cap,incoming,true)
+  if not base or (matchup.party and matchup.party[id]==false) then return end
+  base=math.max(1,base)
+  -- Estimate durability using the trainer's last level only when the new one is not shown.
+  local plan={trainer=true,choice=choice,hud=hud,id=id,who=who,foe=incoming,enemy=1,baseline=base,
+    level=matchup.stats(hud:FindFirstChild("foeBox")) or level,raw=raw}
+  local party=matchup.party
+  if party and party[id] then
+    for candidate,row in pairs(party) do
+      if row and matchup.trainerBetter(plan,row.who,candidate,matchup.lookup(row.who,row.level,row.cap),row.level,row.hp,row.cap) then return plan end
+    end
+  else
+    -- Before the first Party scan, the book can justify inspection only, never a send.
+    for candidate in pairs(matchup.book) do
+      local name,lv,max=candidate:match("^([^|]+)|(%d+)|(%d+)$")
+      if name and name~=who and matchup.trainerBetter(plan,name,candidate,candidate,tonumber(lv),tonumber(max),tonumber(max)) then return plan end
+    end
+  end
+end
 local function trainerChoice(c,d)
   local battle=c:FindFirstChild("Battle")
   local inner=battle and battle:FindFirstChild("Batalha")
   if not visible(inner) then return end
-  local no=trainerPrompt(d)
-  if no and ready(no) then return no,"No, keep current hero","trainer" end
+  local no,yes,raw=trainerPrompt(d)
+  if no and ready(no) then
+    local plan=ready(yes) and matchup.trainerPlan(raw,d:FindFirstChild("Escolha"))
+    if plan then return yes,"Check matchup vs "..plan.foe.name,"trainer",nil,nil,plan end
+    return no,"No, keep current hero","trainer"
+  end
 end
 
 local chestOn,reportedEmpty=false,false
@@ -3127,6 +3226,7 @@ function control.gentleReserve(who,id,key,level,plan,hints)
 end
 function control.validSwitch(plan,hud)
   if plan.hud~=hud then return false end
+  if plan.trainer then return prefs.trainerSwitch and not control.capture end
   if not plan.catch then
     if plan.resisted then
       local _,foe,_,team=matchup.read()
@@ -3158,10 +3258,11 @@ local function pickReserve(c,team)
   local send
   for _,b in ipairs(buttons(selected)) do
     local action=battleName(letters(b))
-    if action=="sendout" or (rescue and (action=="switch" or action=="swap")) then send=b end
+    if action=="sendout" or (rescue and (action=="switch" or action=="swap" or (rescue.trainer and action=="choose"))) then send=b end
   end
   local function back()
     if not rescue or os.clock()-rescue.at<.85 then return end
+    if rescue.trainer then control.declined=rescue.choice end
     if rescue.catch then
       control.rescue=nil rescue.catch.plan=nil
       return control.captureStop("No gentler healthy reserve. Orbs saved.")
@@ -3195,6 +3296,13 @@ local function pickReserve(c,team)
   end
   if not next(names) then indexMoves() end
   local _,foe,_,team=matchup.read()
+  if rescue and rescue.trainer then
+    local row=matchup.party and matchup.party[rescue.id]
+    if not row or not row.hp or row.hp<=0 or team then return back() end
+    local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true)
+    if not live then return back() end
+    rescue.baseline=math.max(1,live)
+  end
   local enemyBox=hud:FindFirstChild("foeBox")
   local foeLevel=matchup.stats(enemyBox)
   local foeHP=matchup.health(enemyBox)
@@ -3234,7 +3342,10 @@ local function pickReserve(c,team)
           end
           if high then value=.7*high+.3*low end
         end
-        if rescue and rescue.catch then
+        if rescue and rescue.trainer then
+          value,reason=matchup.trainerBetter(rescue,who,id,remembered,level,hp,cap)
+          if not value or team or not matchup.party or not matchup.party[id] then value=0 end
+        elseif rescue and rescue.catch then
           value,reason=control.gentleReserve(who,id,remembered,level,rescue,hints)
         end
         ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",value)
@@ -3255,6 +3366,16 @@ local function pickReserve(c,team)
   end
   local selectedLevel=matchup.stats(selected)
   local matched=sameHP and sameName and (not selectedLevel or not chosenLevel or selectedLevel==chosenLevel)
+  if matched and rescue and rescue.trainer and not selectedLevel then
+    local identical=0
+    for _,row in pairs(matchup.party or {}) do
+      if row and row.who==name and row.hp==high then
+        local _,maximum=decodeHP(hpSig)
+        if row.cap==maximum then identical=identical+1 end
+      end
+    end
+    if identical~=1 then return back() end
+  end
   if rescue and matched and (not send or not ready(send)) then return back() end
   local target=matched and send or best
   if not ready(target) or os.clock()<teamAt then return end
@@ -3269,7 +3390,10 @@ local function pickReserve(c,team)
     if not control.validSwitch(rescue,hud) or rescue~=control.rescue or not visible(selected) then return end
   elseif not matchup.fainted(hud) then return end
   teamCount=teamCount+1 teamAt=os.clock()+.75
-  if target==send and matchup.history.active then matchup.history:event(rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name}) end
+  if target==send and matchup.history.active then matchup.history:event(rescue and rescue.trainer and "trainer_switch_attempt" or rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name}) end
+  if target==send and rescue and rescue.trainer then
+    control.declined=rescue.choice
+  end
   if target==send and rescue and rescue.catch then
     local cap=rescue.catch
     cap.plan=nil cap.switched=true cap.waitAt=nil cap.lastHP=nil cap.peak=nil
@@ -3957,7 +4081,7 @@ function control.guard()
     end
     control.readyAt=nil
     local d=c:FindFirstChild("Dialog")
-    if visible(d) and (trainerChoice(c,d) or visible(d:FindFirstChild("AprenderGolpe"))) then return true end
+    if visible(d) and (trainerPrompt(d) or visible(d:FindFirstChild("AprenderGolpe"))) then return true end
     if visible(d) and not visible(d:FindFirstChild("Escolha")) then
       local dia=d:FindFirstChild("Dialogo")
       local box=dia and dia:FindFirstChild("Caixa")
@@ -4102,6 +4226,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.3","Trainer matchups","Compare your team against the announced opponent. Switch for a clear damage advantage or select No. Change this in Battle."},
       {"8.0.2","Battle decisions","More reliable finishers and coverage. Emergency switch can check resisted attacks. Open Party to refresh held items."},
       {"8.0.1","Panel redesign","Home links to all four sections. Flat tabs and square controls replace the rounded layout. Use these arrows to browse updates."},
       {"8.0.0","Shared learning","Battle decisions use imported results and remember ineffective moves. Your own battle history stays local."}
@@ -4149,6 +4274,18 @@ do
     drawEmergency() log(emergency.Text)
   end)
   put("Battle",label(body,"EmergencyTip",16,326,338,20,"Once at low HP or if all attacks are resisted.",12,muted))
+  do
+    local switch=put("Battle",button(body,"TrainerSwitch",14,348,340,34,"",rail))
+    local function paint()
+      switch.Text="Trainer switch: "..(prefs.trainerSwitch and "On  /  25% more damage" or "Off  /  Always say No")
+      switch.TextColor3=prefs.trainerSwitch and mint or muted
+    end
+    switch.MouseButton1Click:Connect(function()
+      prefs.trainerSwitch=not prefs.trainerSwitch
+      paint() log(switch.Text)
+    end)
+    paint()
+  end
   end
 
   line("Explore",56,"Travel mode","Choose Farm for wild encounters or Quest to follow the tracked objective.")
@@ -4404,7 +4541,7 @@ local function step()
     return
   end
   if control.rescue then
-    if not control.rescue.opened and os.clock()-control.rescue.at<1.2 then show("Opening team") return end
+    if not control.rescue.opened and os.clock()-control.rescue.at<(control.rescue.trainer and 3 or 1.2) then show("Opening team") return end
     control.rescue=nil
   end
   teamPick,teamCount,teamAt=nil,0,0
@@ -4456,7 +4593,7 @@ local function step()
   elseif festival then
     b,msg,kind=festival,"Enter Sports Festival","festival"
   elseif choice then
-    b,msg,kind=trainerChoice(c,d)
+    b,msg,kind,comparison,delay,turn=trainerChoice(c,d)
     if not b then pending=nil show("Waiting for manual choice") return end
   else
     b,msg,kind,comparison,delay,turn=choose(d)
@@ -4539,14 +4676,15 @@ local function step()
     VIM:SendMouseMoveEvent(x,y,game)
     task.wait(0.12)
     if not alive or not enabled or token~=epoch then return end
-    local target,decision=trainerChoice(c,d)
+    local target,decision,_,_,_,checked=trainerChoice(c,d)
+    if turn and (not checked or checked.id~=turn.id or checked.hud~=turn.hud or checked.raw~=turn.raw or checked.choice~=turn.choice) then return end
     if target~=b or decision~=msg or visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("AprenderGolpe")) then return end
   end
   pending.time=now pending.count=pending.count+1
   attempts=attempts+1
   clickCount.Text=tostring(attempts)
   show(msg)
-  if kind=="text" then matchup.history:dialogue(b) end
+  if kind=="text" then control.declined=nil matchup.history:dialogue(b) end
   if kind=="throw" then matchup.history:event("throw_attempt",{orb=prefs.orb,rare=control.capture.rare,enemyHP=control.catchHP(control.capture.scene)}) end
   if comparison and pending.count==1 then
     matchup.history:move(turn,comparison,msg)
@@ -4565,6 +4703,9 @@ local function step()
         end
       end
     end
+  end
+  if kind=="trainer" and turn then
+    turn.at=os.clock() control.rescue=turn control.declined=turn.choice
   end
   if kind=="checkSwitch" then
     if not prefs.emergency or not turn or not control.guard() or control.capture or not b:FindFirstChild("ui_back",true) then return end
