@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.11
+-- Animemon Auto Battle v8.0.12
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.11"
+  local version="8.0.12"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -4488,7 +4488,7 @@ local function watchBattle()
     elseif inFight then
         if control.farm then control.retryAt=os.clock()+.85 control.stalls=0 end
         inFight=false
-        queued=afterBattle and not control.farm
+        queued=afterBattle and not control.farm and not control.rift
     end
     if queued and not chestBusy and not chestBlocked() then beginTrip() end
     return tripActive
@@ -4506,6 +4506,7 @@ end
 local visits,approaches={},{}
 local stage,recheck,errors=nil,0,0
 local function setQuest(on)
+  if on and control.rift then control.setRift(false) end
   if on and control.farm then control.setFarm(false) end
   questSerial=questSerial+1
   visits,approaches={},{}
@@ -5163,6 +5164,7 @@ function control.guard()
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
 function control.setFarm(on)
+  if on and control.rift then control.setRift(false) end
   control.stalls,control.retryAt=0,0
   control.farm=on
   control.lane=nil control.returning=nil
@@ -5335,7 +5337,7 @@ do
     home(label(body,"Features",8,52,160,18,"FEATURES",12,accent,Enum.Font.Code))
     for i,item in ipairs({
       {"Battle","Combat, move learning and healing"},
-      {"Explore","Farm, follow quests or collect chests"},
+      {"Explore","Farm, quest, raid or collect chests"},
       {"Catch","Rare encounters and orb selection"},
       {"Activity","Battle logs and shared learning"}
     }) do
@@ -5349,6 +5351,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.12","Auto Raid","Choose Easy or Hard in Explore, then turn on Auto Raid at the Garganta rift. Repeat Ulquiorra with Rimuru. F8 pauses."},
       {"8.0.11","Smarter opening turns","Prefer reliable knockouts. Use Opening Strike for speed, survival or a two-hit finish. Check resistance and regeneration first."},
       {"8.0.10","Passive effects","Intel shows observed charges and healing. Move and reserve estimates account for form bonuses, priority and protection."},
       {"8.0.9","Adaptive farming","Checks lead matchups using Team and Swap. Reads portraits, tracks enemy attacks and returns to the grass after a wipeout."},
@@ -5419,11 +5422,32 @@ do
   end
   end
 
-  line("Explore",56,"Travel mode","Choose Farm for wild encounters or Quest to follow the tracked objective.")
-  put("Explore",control.farmButton,14,132,340,46)
-  put("Explore",questButton,14,188,340,46)
-  put("Explore",chestBtn,14,258,340,42)
-  put("Explore",label(body,"ChestTip",16,304,336,26,"Chest collection waits while farming or questing.",12,muted))
+  line("Explore",52,"Travel and raids","Farm, Quest and Raid run one at a time. Chest collection waits while any is active.")
+  put("Explore",control.farmButton,14,126,340,40)
+  put("Explore",questButton,14,174,340,40)
+  put("Explore",chestBtn,14,222,340,40)
+  control.riftButton=put("Explore",button(body,"AutoRaid",14,278,176,42,"Auto Raid: Off",rail))
+  control.riftMode="Easy"
+  local levels={}
+  for i,level in ipairs({"Easy","Hard"}) do
+    local btn=put("Explore",button(body,"Raid"..level,198+(i-1)*80,278,76,42,level,rail))
+    levels[level]=btn
+    btn.BackgroundColor3=i==1 and mint or rail
+    btn.TextColor3=i==1 and dark or ink
+    btn.MouseButton1Click:Connect(function()
+      if control.riftMode==level then return end
+      control.riftMode=level
+      for key,item in pairs(levels) do
+        item.BackgroundColor3=key==level and mint or rail
+        item.TextColor3=key==level and dark or ink
+      end
+      if control.rift then control.rift.confirmed=nil control.rift.tries=0 end
+      log("Next raid: "..level)
+    end)
+  end
+  control.riftButton.MouseButton1Click:Connect(function() control.setRift(not control.rift) end)
+  put("Explore",label(body,"RaidTip",16,325,338,24,"Stand at the Garganta rift to repeat Ulquiorra.",13,muted))
+  put("Explore",label(body,"RaidHero",16,348,338,24,"Rimuru  /  Solo or ready party  /  F8 to pause",13,muted))
   line("Catch",56,"Shiny & Alpha encounters","Auto Catch may knock out a target. It throws up to 3 orbs at 38% HP or below.")
   local auto=put("Catch",button(body,"CatchMode",14,130,150,42,"",rail))
   put("Catch",control.rareButton,172,130,182,42)
@@ -5825,6 +5849,151 @@ function control.inviteNo(w)
   end
   if invite then return no end
 end
+-- Ulquiorra at the Garganta rift. Re-read the lobby after every click.
+do
+  local title="218:67,1:67,105:67,40:67,322:94,257:67,140:67,205:67,257:67,105:67,179:67,218:67,218:67,1:67"
+  local rim="218:67,164:94,498:67,49:94,27:94,49:94"
+  local function atRift()
+    if not workspace:FindFirstChild("Mapa3D_r10_garganta") then return false end
+    local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    local origin=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN.r10_garganta
+    if not root or not origin then return false end
+    local p=root.Position-origin
+    local x,y=math.floor(p.X/4),math.floor(p.Z/4)
+    return (x==4 or x==5) and y==2
+  end
+  local function readPanel(panel)
+    local t={}
+    for _,v in ipairs(panel:GetDescendants()) do
+      if v.Name=="Miolo" and visible(v) then
+        local b=v:FindFirstAncestorWhichIsA("GuiButton")
+        if v.Parent.Name=="Texto" then
+          local sig=letters(v.Parent)
+          if sig==title then t.boss=true
+          elseif sig=="53:67,1:67,231:67,309:67" then t.easy=b
+          elseif sig=="92:67,1:67,218:67,40:67" then t.hard=b
+          elseif sig==rim then
+            if b and b.Name:match("^Card_") then t.card=b
+            elseif v.Parent.Parent.Name=="Escolhido" then t.selected=true end
+          elseif sig=="27:67,92:67,179:67,179:67,231:67,53:67" then t.choose=b
+          elseif sig=="218:67,461:67,164:94,127:94,1:67,1:94,164:94,498:67,14:94,1:94" then t.picker=true end
+        elseif v.Parent.Name=="TextoPixel" then
+          local s=word(v,setmetatable({},{__index=function() return "?" end})) or ""
+          if s:match("^yours") then t.hero=s:match("^yours.rimurulv") and "rimuru" or "other"
+          elseif s=="notready" then t.waiting=true
+          elseif s=="leader" then t.leader=true
+          elseif s=="solo" or s=="begin" or s=="chooseanimon" then t[s]=b end
+        end
+      end
+    end
+    local function blue(b)
+      local face=b and b:FindFirstChild("Corpo")
+      local img=face and face:FindFirstChild("button")
+      return img and img.ImageColor3.G
+    end
+    local a,h=blue(t.easy),blue(t.hard)
+    if a and h and math.abs(a-h)>.18 then t.mode=a>h and "Easy" or "Hard" end
+    return t
+  end
+  function control.riftChoice(t)
+    if t.picker then
+      if t.selected then return t.choose,"Confirm Rimuru" end
+      return t.card,t.card and "Select Rimuru" or "Rimuru missing from team"
+    end
+    if not t.boss or not t.mode then return nil,"Waiting for Ulquiorra lobby" end
+    local level=control.riftMode
+    if t.mode~=level then
+      if not t.leader then return nil,"Waiting for raid leader" end
+      if level=="Hard" then return t.hard,"Set difficulty to Hard" end
+      return t.easy,"Set difficulty to Easy"
+    end
+    if not t.hero then return nil,"Reading raid hero" end
+    if not t.confirmed or t.hero~="rimuru" then return t.chooseanimon,"Choose raid hero" end
+    if t.waiting then return nil,"Waiting for players to ready up" end
+    if not t.leader then return nil,"Waiting for raid leader" end
+    return t.solo or t.begin,level..(t.solo and " solo with Rimuru" or " with ready party"),true
+  end
+  function control.setRift(on)
+    if on then
+      if questOn then setQuest(false) end
+      if control.farm then control.setFarm(false) end
+      queued=false stopTrip=true
+    end
+    control.rift=on and {count=0,at=0} or nil
+    control.riftButton.Text=on and "Auto Raid: On" or "Auto Raid: Off"
+    control.riftButton.TextColor3=on and mint or ink
+    log(on and control.riftMode.." raid: Ulquiorra / Rimuru" or "Auto Raid off")
+  end
+  function control.riftStep(c)
+    local r=control.rift
+    if not r or not c then return false end
+    local battle=c:FindFirstChild("Battle")
+    if control.raid(battle) then
+      if not r.fighting then
+        r.confirmed=nil r.selecting=nil r.fighting=true r.count=r.count+1 r.last=nil r.tries=0
+        control.riftButton.Text="Auto Raid: On  /  #"..r.count
+        log("Raid started #"..r.count)
+      end
+      return false
+    end
+    if visible(battle and battle:FindFirstChild("Batalha")) then return false end
+    if r.fighting then r.fighting=false r.at=os.clock()+1.2 end
+    if os.clock()<r.at or UIS:GetFocusedTextBox() or chestBusy or control.moving then return true end
+    r.at=os.clock()+.45
+    local m=c:FindFirstChild("Menu")
+    local party=m and m:FindFirstChild("Equipe")
+    local lobby=m and m:FindFirstChild("RaidScreen")
+    local b,note,starting
+    local dialog=c:FindFirstChild("Dialog")
+    local reward=dialog and dialog:FindFirstChild("RaidBau")
+    if visible(reward) then
+      note="Waiting for free Continue"
+      for _,v in ipairs(reward:GetDescendants()) do
+        if v:IsA("GuiButton") and visible(v) and letters(v)=="27:67,179:67,166:67,244:67,105:67,166:67,257:67,53:67" then
+          b=v note="Raid reward: Continue"
+          break
+        end
+      end
+    elseif visible(party) then
+      if r.selecting then
+        local t=readPanel(party)
+        b,note=control.riftChoice(t)
+        if not t.picker then b=nil note="Waiting for raid picker" end
+      end
+    elseif visible(lobby) then
+      local t=readPanel(lobby)
+      t.confirmed=r.confirmed and os.clock()-r.confirmed<120
+      b,note,starting=control.riftChoice(t)
+      r.selecting=b~=nil and b==t.chooseanimon
+    else
+      local d=c:FindFirstChild("Dialog")
+      local dia=d and d:FindFirstChild("Dialogo")
+      if d and (visible(dia and dia:FindFirstChild("Caixa")) or visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("Escolha"))) then return false end
+      local prompt=c:FindFirstChild("AvisoInteracao")
+      if atRift() and visible(prompt) then r.confirmed=nil r.selecting=nil b=prompt:FindFirstChild("Toque") note="Open Garganta rift" end
+    end
+    show(note or "Stand at the Garganta rift")
+    if not b or not ready(b) then return true end
+    if r.last~=note then r.last=note r.tries=0 end
+    if r.tries>=4 then show("Raid stalled: "..note) r.at=os.clock()+12 r.tries=0 return true end
+    local p=b.AbsolutePosition+b.AbsoluteSize*.5
+    for _,hit in ipairs(PlayerGui:GetGuiObjectsAtPosition(p.X,p.Y)) do
+      if hit==b or hit:IsDescendantOf(b) then break end
+      if hit.Active then show("Uncover the raid button") return true end
+    end
+    p=p+GuiService:GetGuiInset()
+    r.tries=r.tries+1
+    r.at=os.clock()+1.4
+    if note=="Confirm Rimuru" then r.confirmed=os.clock() end
+    if note=="Choose raid hero" then r.confirmed=nil end
+    if starting then r.at=os.clock()+4 end
+    log(note)
+    VIM:SendMouseMoveEvent(p.X,p.Y,game)
+    local up=control.mouse(p.X,p.Y)
+    task.delay(.08,up)
+    return true
+  end
+end
 function control.dismissInvite()
   if not enabled or not (control.farm or questOn) then return false end
   local c=getCanvas()
@@ -6179,8 +6348,13 @@ local loopConn=RunService.Heartbeat:Connect(function()
   matchup.history:watch()
   if not control.guard() then return end
   if control.dismissInvite() then return end
+  if control.rift and not questBusy and not tripActive then
+    local ok,handled=pcall(control.riftStep,canvas)
+    if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end
+    if handled then return end
+  end
   if questBusy or watchBattle() then return end
-  if matchup.history.mode~="raid" or not matchup.history.active then
+  if not control.rift and (matchup.history.mode~="raid" or not matchup.history.active) then
     if control.runFarm() then return end
     if handleQuest() then return end
     if chestOn and not questOn and handleChest() then return end
