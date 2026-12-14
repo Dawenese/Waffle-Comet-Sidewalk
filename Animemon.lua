@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.10
+-- Animemon Auto Battle v8.0.11
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.10"
+  local version="8.0.11"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -2418,12 +2418,88 @@ function matchup.reliable(best,options,t)
     return winner.o,winner.acc>base.acc and "higher accuracy KO estimate" or "save PP"
   end
 end
+-- Compare a guaranteed entry flinch against damage that can end the fight now.
+function matchup.openingAllowed(m,eff,foe,health)
+  if not m or not m.fakeOut or m.flinch~=100 or matchup.hitAccuracy(m)<1 or not eff or eff<1 then return false end
+  local p=matchup.trait(foe)
+  if p.regen or p.serenity or (p.courage and (health or 1)<=p.courage.below) then return false end
+  for _,id in ipairs(foe and foe.abilities or {}) do
+    local a=Data.Abilities and Data.Abilities[id]
+    if id=="corpo_homunculo" or id=="regeneracao_demoniaca" or id=="regeneracao_hollow" or
+      (a and (a.regen or a.serenity or (a.waterBody and m.contact and m.cat=="fis"))) then return false end
+  end
+  return true
+end
+function matchup.openingReason(t,opening,follow,life)
+  if not t.foe or not t.player or not t.level or not t.enemyLevel or life<=0 then return end
+  if opening>=life*1.15 then return "priority KO" end
+  if follow<=0 then return end
+  local a,b=t.player.base or {},t.foe.base or {}
+  if t.hp and t.hp>0 then
+    local hp=t.cap or (a.hp and ((2*a.hp+30)*t.level/100+t.level+10))
+    local incoming=0
+    if hp and a.def and a.spd and b.atk and b.spa then
+      local ratio=math.max((b.atk+20)/(a.def+20),(b.spa+20)/(a.spd+20))
+      local danger=0
+      for _,kind in ipairs(t.foe.types or {}) do danger=math.max(danger,matchup.chart(t.player,kind) or 1) end
+      local risk=matchup.history:threat(t.foe,t.key and t.key:match("^([^|]+)")) or 1
+      incoming=((.4*t.enemyLevel+2)*80/50*ratio*t.enemyLevel/t.level+2)*1.35*math.max(.55,danger)*risk/hp
+    end
+    if t.hp<=math.max(incoming,t.loss or 0) then return "flinch against KO risk" end
+  end
+  if a.spe and b.spe and b.spe*t.enemyLevel>a.spe*t.level then return "flinch faster foe" end
+  if follow<life and opening+follow>=life*1.08 then return "flinch into two-hit KO" end
+end
+function matchup.entryChoice(options,t)
+  local opener,other,plainOptions=nil,nil,{}
+  for _,o in ipairs(options) do
+    if o.m and o.m.fakeOut then
+      if o.entry and o.ready~=false and not o.cursed and (o.pp or 0)>0 and o.rank and o.rank>0 and
+        (not opener or o.rank>opener.rank) then opener=o end
+    else
+      plainOptions[#plainOptions+1]=o
+      if o.rank and o.rank>0 and (not other or o.rank>other.rank) then other=o end
+    end
+  end
+  if not opener or not other or control.capture then return end
+  if not t.enemy or t.enemy<=0 or not t.foe or not t.foe.base or not t.foe.base.hp
+    or not t.enemyLevel or t.enemyLevel<=0 or not t.level then return other,plainOptions end
+  local lv=t.enemyLevel
+  local life=((2*t.foe.base.hp+30)*lv/100+lv+10)*t.enemy
+  local scale=(.4*t.level+2)/50*t.level/lv
+  local function hit(o)
+    local _,hits=matchup.strikes(o.m)
+    return (math.min(o.rank,o.baseRank or o.rank)*scale/math.max(.01,matchup.hitAccuracy(o.m))+2*hits)*(t.defense or 1)
+  end
+  local ko,follow=nil,0
+  for _,o in ipairs(plainOptions) do
+    if matchup.direct(o) then
+      local acc=matchup.hitAccuracy(o.m)*(1-(o.dodge or 0))
+      local damage=hit(o)
+      local rate,n=matchup.history:finishRate(t,o)
+      if acc>=.85 then follow=math.max(follow,damage) end
+      if acc>=.95 and ((rate and n>=5 and rate>=.85) or (damage>=life*1.15 and (not rate or rate>=.75))) then
+        local c={o=o,acc=acc,hit=damage,pp=o.pp}
+        if not ko or matchup.prefer(c,ko) then ko=c end
+      end
+    end
+  end
+  if ko then return ko.o,plainOptions,"direct KO over flinch" end
+  if not opener.dodge and matchup.openingAllowed(opener.m,opener.effective,t.foe,t.enemy) then
+    local why=matchup.openingReason(t,hit(opener),follow,life)
+    if why then return opener,plainOptions,why end
+  end
+  return other,plainOptions
+end
 function matchup.tactics(best,options,t)
   if not best or best.rank<=0 or not best.m then return best end
   local function note(o,why)
     o.reason=(o.reason and o.reason.." | " or "")..why
     return o
   end
+  local selected,rest,whyEntry=matchup.entryChoice(options,t)
+  if whyEntry then return note(selected,whyEntry) end
+  if selected then best=selected options=rest end
   local urgent=t.hp and (t.hp<=.35 or (t.loss and t.loss*1.4>=t.hp))
   local finish=t.enemy and (t.enemy<=.30 or (t.previous==best.id and t.dealt and t.dealt>=t.enemy))
   if not control.capture and t.level and t.enemyLevel and t.enemyLevel>0 and t.enemy and t.foe and t.foe.base then
@@ -2488,9 +2564,6 @@ function matchup.tactics(best,options,t)
       end
     end
     return note(pick,pick==best and "finish" or "higher accuracy finish")
-  end
-  for _,o in ipairs(options) do
-    if o.entry and o.m and o.m.fakeOut and o.m.flinch==100 and o.rank>0 then return note(o,"entry flinch") end
   end
   if urgent then
     local fast
@@ -2642,7 +2715,7 @@ function matchup.duoPick(team,slots)
     local life=((2*(base.hp or 75)+30)*enemy/100+enemy+10)*(f.hp or 1)
     local prior=prev and prev.target==f.i and prev.damage or 0
     local left=math.max(1,life-prior)
-    local choice
+    local choice,entry,lethal,follow=nil,nil,false,0
     for _,o in ipairs(slots) do
       if o.ready and not o.cursed and o.pp~=0 and o.m then
         local probe={id=o.id,duo=true,hp=hero and hero.hp,entry=hero and matchup.entry==plain(hero.name)}
@@ -2663,7 +2736,14 @@ function matchup.duoPick(team,slots)
           local candidate={value=value,o=o,why=why,f=f,damage=damage,acc=acc,pp=o.pp,
             hit=damage/math.max(.01,acc),safe=safe}
           candidate.confirmed=probe.effective and probe.effective>=1 and not why:find("form estimate",1,true)
-          if choice and safe and choice.safe and candidate.confirmed~=choice.confirmed
+          if not o.m.fakeOut and matchup.direct({m=o.m,rank=rank,effective=probe.effective,pp=o.pp}) then
+            if acc>=.95 and candidate.hit>=left*1.15 then lethal=true end
+            if acc>=.85 then follow=math.max(follow,candidate.hit) end
+          end
+          if o.m.fakeOut then
+            entry=candidate
+            entry.allowed=not probe.dodge and matchup.openingAllowed(o.m,probe.effective,f.sp,f.hp)
+          elseif choice and safe and choice.safe and candidate.confirmed~=choice.confirmed
             and (f.hp or 1)<=.20 and acc==choice.acc then
             if candidate.confirmed then choice=candidate end
           elseif choice and safe and choice.safe and (acc~=choice.acc or math.min(candidate.hit,choice.hit)>=math.max(candidate.hit,choice.hit)*.82) then
@@ -2673,6 +2753,15 @@ function matchup.duoPick(team,slots)
             end
           elseif not choice or value>choice.value then choice=candidate end
         end
+      end
+    end
+    if entry and not choice then choice=entry
+    elseif entry and entry.allowed and not lethal and hero and prior<life then
+      local why=matchup.openingReason({player=hero.sp,level=hero.level,hp=hero.hp,cap=hero.cap,foe=f.sp,enemyLevel=f.level},entry.hit,follow,left)
+      if why then
+        entry.why=(entry.why or f.name).." | "..why
+        entry.value=math.max(entry.value,math.min(choice.value,140))
+        choice=entry
       end
     end
     rows[#rows+1]=f.name.." #"..f.i.." "..(choice and (choice.o.label.." "..math.floor(choice.value)) or "no hit")
@@ -3111,7 +3200,7 @@ local function choose(d)
       matchup.sync(plain(matchup.labels[player] or player.name),level,liveHP,cap,player)
       turn.key=matchup.identity(plain((matchup.labels and matchup.labels[player]) or player.name),level,cap)
       turn.slots=slots
-      turn.level=level
+      turn.level=level turn.cap=cap
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
       if not team then
         pick=matchup.applyGear(turn,options,pick)
@@ -3991,6 +4080,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   end
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
+  local lethalHit,follow=false,0
   local coverage=0
   local count=0
   local book,excluded=matchup.previewBook(who,key,level,cap)
@@ -4016,15 +4106,27 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           coverage=math.max(coverage,rank*(.4*level+2)*level)
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
-        if m.fakeOut and m.flinch==100 then opening=math.max(opening,dmg)
+        if m.fakeOut then
+          if not us and not o.dodge and matchup.openingAllowed(m,o.effective,opponent,enemyHP) then opening=math.max(opening,dmg) end
         elseif dmg>best then
           best=dmg
           label=(names[id] or id).." "..(o.effective or "?").."x"
         end
-        if matchup.priority(o)>0 then priority=math.max(priority,dmg) end
+        if not m.fakeOut then
+          if matchup.priority(o)>0 then priority=math.max(priority,dmg) end
+          local acc=matchup.hitAccuracy(m)
+          if acc>=.85 and o.effective and not (m.selfKO or m.charge or m.recharge or m.fixedDamage or m.ohko) then
+            follow=math.max(follow,dmg/acc)
+            if acc>=.95 and dmg/acc>=foeLife*1.15 then lethalHit=true end
+          end
+        end
       end
     end
   end
+  if opening>0 and (lethalHit or not (opening>=foeLife*1.15 or
+    (follow>0 and (endurance<=1 or speed*enemyLevel>(a.spe or 60)*level or
+      (follow<foeLife and opening+follow>=foeLife*1.08))))) then opening=0 end
+  if opening>0 and best>0 then label="Opening Strike + "..(label or "follow-up") end
   if count<4 and best==0 then best=20 label="partial data" end
   if best<=0 and opening<=0 then return hp*.001,"no known damage" end
   if excluded and label then label=label.." | matching movesets" end
@@ -5247,6 +5349,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.11","Smarter opening turns","Prefer reliable knockouts. Use Opening Strike for speed, survival or a two-hit finish. Check resistance and regeneration first."},
       {"8.0.10","Passive effects","Intel shows observed charges and healing. Move and reserve estimates account for form bonuses, priority and protection."},
       {"8.0.9","Adaptive farming","Checks lead matchups using Team and Swap. Reads portraits, tracks enemy attacks and returns to the grass after a wipeout."},
       {"8.0.8","Enemy Intel","Open Intel for weaknesses, resistances and a team counter. Battle logs now record traits and separate confirmed forms."},
