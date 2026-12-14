@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.9
+-- Animemon Auto Battle v8.0.10
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.9"
+  local version="8.0.10"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -1117,6 +1117,155 @@ function matchup.strikes(m)
   local n=math.max(1,tonumber(m.hits) or 1)
   return n,n
 end
+-- Conditional bonuses belong to one actor and one battle. Never mutate shared move definitions.
+function matchup.trait(s)
+  return (s and s.passive and Data.Abilities and Data.Abilities[s.passive]) or {}
+end
+function matchup.hasTag(m,tag)
+  if not tag then return false end
+  if m.tag==tag then return true end
+  for _,v in ipairs(m.tags or {}) do if v==tag then return true end end
+  return false
+end
+function matchup.charges(s)
+  local base=matchup.ability(s)
+  return matchup.trait(s).charges or (base and base.charges)
+end
+function matchup.newSide(s)
+  local p=matchup.trait(s)
+  return {sp=s,charge=0,impulse=0,flow=0,ash=0,plates=p.plates and p.plates.start or 0,
+    fresh=true,physical=true,shield=true}
+end
+function matchup.bindEffects(hud,player,foe,key)
+  if control.capture or not hud or not player or not foe or not key or hud.Name=="RaidHUD" then return end
+  local state=matchup.effects
+  if not state or state.hud~=hud then state={hud=hud} matchup.effects=state end
+  if not state.us or state.key~=key or state.us.sp~=player then
+    if state.them then state.them.ash=0 state.them.ashLife=nil end
+    state.us=matchup.newSide(player) state.key=key
+  end
+  if not state.them or state.them.sp~=foe then
+    state.them=matchup.newSide(foe)
+    state.us.ash=0 state.us.ashLife=nil
+  end
+  return state
+end
+function matchup.readEffect(t,text,event)
+  local state=matchup.effects
+  if not state or not t or t.capture or control.capture or t.duo or t.hud~=state.hud or t.key~=state.key
+      or not state.us or not state.them or state.them.sp~=t.foe then return end
+  if event=="knockout" then state.us=nil return end
+  if event=="opponent_ko" then state.them=nil return end
+  local who=state.key:match("^([^|]+)")
+  local enemy=plain(matchup.labels and matchup.labels[t.foe] or t.foe.name)
+  local other=text:find("thefoe",1,true) or text:find("thewild",1,true) or text:find("theopposing",1,true)
+  local actor=other and enemy or who
+  local s=other and state.them or state.us
+  local target=other and state.us or state.them
+  local p=matchup.trait(s.sp)
+  if event=="move_message" and text:find(actor.."used",1,true) then
+    local m
+    if other then
+      if not next(names) then indexMoves() end
+      local action=text:match("used(.+)[!?]$")
+      m=action and Moves[byName[action]]
+    elseif t.usedConfirmed then m=Moves[t.id] end
+    if not m then return end
+    if target.ashLife then
+      target.ashLife=target.ashLife-1
+      if target.ashLife<=0 then target.ash=0 target.ashLife=nil end
+    end
+    if m.cat=="fis" then s.physical=false end
+    if m.cat=="sta" then return end
+    if s.impulse>=2 and m.type=="Elétrico" then s.impulse=0 end
+    if m.flowSpend then s.flow=0 end
+    if m.ashPower then s.ash=0 s.ashLife=nil end
+    if m.chargeSpend and m.chargeSpend.need and s.charge>=m.chargeSpend.need then s.charge=s.charge-m.chargeSpend.need end
+    if other then t.enemyAttack=m else t.ourAttack=m end
+    return
+  end
+  if event=="enemy_miss" then t.enemyAttack=nil return end
+  if event=="player_miss" then t.ourAttack=nil return end
+  if not text:find(actor,1,true) then return end
+  local function has(v) return text:find(v,1,true) end
+  local function once(tag)
+    local id=(other and "foe" or "self")..tag
+    t.signals=t.signals or {}
+    if t.signals[id] then return false end
+    t.signals[id]=true return true
+  end
+  local c=matchup.charges(s.sp)
+  if p.rmImpulse and has("builtupboost") and once("impulse") then s.impulse=math.min(2,s.impulse+1)
+  elseif p.rmImpulse and has("spent") and has("boost") then s.impulse=0
+  elseif p.rmFlow and has("builtupflow") and once("flow") then s.flow=math.min(2,s.flow+1)
+  elseif p.rmFlow and has("spent") and has("flow") and once("flowSpent") then s.flow=math.max(0,s.flow-1) t.flowSpent=true
+  elseif c and (has("builtupexplosivereserve") or has("builtupmomentum") or has("gained") and has("visualfocus")) and once("charge") then
+    s.charge=math.min(c.max or 3,s.charge+1)
+  elseif has("waspoisoned") or has("badlypoisoned") then s.poison=true
+  elseif has("washealedofpoison") then s.poison=false
+  elseif has("fell!") or has("sharplyfell") then s.lowered=true
+  end
+end
+function matchup.damageEffect(source,target,m)
+  if not m or not source or not target or m.cat=="sta" then return end
+  local p=matchup.trait(source.sp)
+  if p.rmAsh and m.type=="Fogo" and not m.ashPower then
+    source.ash=math.min(2,source.ash+1) source.ashLife=source.ashLife or 3
+  end
+  if target.plates>0 then target.plates=target.plates-1 end
+  if m.cat=="fis" then target.shield=false end
+  target.fresh=false
+end
+function matchup.settleEffects(state,hp,enemy)
+  local t=matchup.history and matchup.history.current
+  if not state or not t or t.settled or t.duo or t.capture or t.key~=state.key or t.hud~=state.hud or
+      t.foe~=state.them.sp or not t.submittedEffects then return end
+  if not (t.ourAttack or t.enemyAttack) then return end
+  t.settled=true
+  if not t.noisy and t.enemy and enemy and t.enemy>enemy and t.ourAttack and not t.missed then
+    matchup.damageEffect(state.us,state.them,t.ourAttack)
+    if state.them.flow>0 and not t.flowSpent then state.them.flow=state.them.flow-1 end
+  end
+  if t.hp and hp and t.hp>hp and t.enemyAttack then
+    matchup.damageEffect(state.them,state.us,t.enemyAttack)
+    if state.us.flow>0 and not t.flowSpent then state.us.flow=state.us.flow-1 end
+  end
+end
+function matchup.priority(o)
+  return o.priority or tonumber(o.m and o.m.prio) or 0
+end
+function matchup.modifier(o,m,hero,foe,hits)
+  local p,q=matchup.trait(hero),matchup.trait(foe)
+  local s,r=o.actor or {},o.targetState or {}
+  local mult,guard=1,matchup.guard(foe)/hits
+  local charge=s.charge or 0
+  local boost=matchup.charges(hero)
+  local spend=m.chargeSpend
+  if spend and spend.need and charge>=spend.need then
+    if spend.power then mult=mult*spend.power/m.power
+    elseif spend.mult then mult=mult*(1+((spend.byForm and hero and spend.byForm[hero.formId]) or spend.mult)) end
+    if spend.prio then o.priority=spend.prio end
+  elseif not spend and boost and boost.boost and charge>=boost.boost.min and matchup.hasTag(m,boost.boost.tag) then
+    mult=mult*(1+boost.boost.add)
+  end
+  if p.rmImpulse and (s.impulse or 0)>=2 and m.type=="Elétrico" then o.priority=(tonumber(m.prio) or 0)+1 end
+  if p.rmFlow and m.flowSpend then mult=mult*(1+math.min(s.flow or 0,m.flowSpend.max)*m.flowSpend.per/m.power) end
+  if p.rmAsh and m.ashPower then mult=mult*(m.ashPower[(s.ash or 0)+1] or m.power)/m.power end
+  if p.lowHPBoost and o.hp and o.hp<=p.lowHPBoost.below and m.cat==p.lowHPBoost.cat then mult=mult*(1+p.lowHPBoost.bonus) end
+  if p.frost then
+    if p.frost.firstPhys and (s.physical or o.entry) and m.cat=="fis" then mult=mult*(1+p.frost.firstPhys) end
+    if p.frost.vsPoison and r.poison then mult=mult*(1+p.frost.vsPoison) end
+  end
+  if p.wolfScent and r.lowered and m.cat=="fis" then mult=mult*(1+p.wolfScent) end
+  local g=q.firstContact
+  if g and (not g.cat or g.cat==m.cat) and (not g.once or r.shield) then guard=math.max(guard,(g.reduce or 0)/hits) end
+  if q.plates and (r.plates or 0)>0 then guard=math.max(guard,q.plates.reduce) end
+  if q.rmFlow and (r.flow or 0)>0 then guard=math.max(guard,q.rmFlow.reduce) end
+  if q.futureSight and not m.sureHit and m.acc~=0 then o.dodge=q.futureSight.chance/100 end
+  o.regen=q.regen
+  o.passiveFactor=mult*(1-guard)
+  return o.passiveFactor
+end
 function matchup.rank(o,m,player,foe)
   if matchup.history and matchup.history:blocked(foe,o.id,not o.preview and (o.factor or o.normal)) then
     o.effective=0 o.blocked=true
@@ -1157,7 +1306,7 @@ function matchup.rank(o,m,player,foe)
   local value=power*matchup.strikes(m)
   if not control.capture and not m.fixedDamage and not m.ohko then
     local _,hits=matchup.strikes(m)
-    value=value*(1-matchup.guard(foe)/hits)
+    value=value*matchup.modifier(o,m,player,foe,hits)
   end
   local bonus=matchup.range(player,function(s)
     for _,t in ipairs(s.types or {}) do if t==m.type then return 1.5 end end
@@ -1177,6 +1326,9 @@ function matchup.rank(o,m,player,foe)
   end
   local reason=(foe and (matchup.labels and matchup.labels[foe] or foe.name) or "Foe").." "..(source and (factor.."x "..source) or "unknown matchup")
   if bonus==1.5 then reason=reason.." + same type" end
+  if o.passiveFactor and math.abs(o.passiveFactor-1)>.001 then reason=reason..string.format(" | traits %+.0f%%",(o.passiveFactor-1)*100) end
+  if o.priority then reason=reason.." | priority +"..o.priority end
+  if o.dodge then value=value*(1-o.dodge) end
   return value,reason
 end
 -- One record per submitted turn. A PP decrease confirms that a move was spent.
@@ -1660,7 +1812,7 @@ do
       if not ok then self.path=nil log("Battle storage unavailable. Session only.") end
     end
     self:status()
-    self:event("session_start",{schema=4,damageRules=4,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
+    self:event("session_start",{schema=5,damageRules=5,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
     if not pcall(self.readCatch,self) then self.catchData={} self.catchCount=0 self.catchPending=nil end
     self:importLogs(false)
     if self.path and Data.Species then
@@ -1679,6 +1831,7 @@ do
       matchup.pastIntel=true
       if control.paintIntel then control.paintIntel(1) end
     end
+    matchup.effects=nil
     if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil matchup.boosts={} end
     control.rescued=nil control.rescue=nil control.switchCheck=nil control.declined=nil
     self.active=nil self.scene=nil self.current=nil self.result=nil self.lastText=nil self.wild=nil
@@ -1869,7 +2022,7 @@ do
     local options,targets={},{}
     for i,o in ipairs(t.slots or {}) do
       local m=o.m or {}
-      options[i]={slot=o.slot or i,move=o.id,pp=o.pp,excluded=o.excluded,
+      options[i]={slot=o.slot or i,move=o.id,pp=o.pp,excluded=o.excluded,traitFactor=o.passiveFactor,priority=matchup.priority(o),
         type=m.type,category=m.cat,accuracy=m.acc,power=m.power,
         effectiveness=not t.duo and (o.effective or o.factor) or nil,
         baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
@@ -1901,7 +2054,7 @@ do
       if not self.intelError then log("Enemy Intel unavailable for this turn") self.intelError=true end
       intel=nil
     end
-    self:event("move_attempt",{farmZone=control.farm and control.lane and control.lane.zone or nil,enemyIntel=intel,formEvidence=t.evidence,categoryOnly=t.categories,heroIntel=matchup.describe(t.player),raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
+    self:event("move_attempt",{traits=t.traits,farmZone=control.farm and control.lane and control.lane.zone or nil,enemyIntel=intel,formEvidence=t.evidence,categoryOnly=t.categories,heroIntel=matchup.describe(t.player),raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
       secondary=t.secondary or nil,previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
       move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
@@ -1922,7 +2075,7 @@ do
     local _,hits=matchup.strikes(m)
     t.hits=hits
     t.memoryKey=self:key(t,o)
-    t.expected=((o.baseRank or o.rank)/math.max(.01,acc)*(.4*t.level+2)/50*t.level/t.enemyLevel+2*hits)/hp
+    t.expected=((o.baseRank or o.rank)/math.max(.01,acc*(1-(o.dodge or 0)))*(.4*t.level+2)/50*t.level/t.enemyLevel+2*hits)/hp
   end
   function h:missSide(text,t)
     local avoided=text:find("avoided",1,true)
@@ -2050,6 +2203,7 @@ do
         end
       end
     end
+    matchup.readEffect(t,text,event)
     if event or #text>=6 then
       local reason
       if event=="opponent_ko" and t then
@@ -2192,7 +2346,7 @@ function matchup.provenFinish(best,options,t)
   local score=rate and rate*matchup.hitAccuracy(best.m) or nil
   local winner
   for _,o in ipairs(options) do
-    if o~=best and matchup.direct(o) and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0) then
+    if o~=best and matchup.direct(o) and matchup.priority(o)>=matchup.priority(best) then
       local r,n=h:finishRate(t,o)
       if r and n>=5 and r>=.85 and o.rank>=best.rank*.60 then
         local chance=r*matchup.hitAccuracy(o.m)
@@ -2218,7 +2372,7 @@ function matchup.cleanFinish(best,options,t)
   local pick
   for _,o in ipairs(options) do
     if o~=best and matchup.direct(o) and o.effective>=1 and not o.previewOnly
-      and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0) then
+      and matchup.priority(o)>=matchup.priority(best) then
       local a=matchup.hitAccuracy(o.m)
       local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/math.max(.01,a)+2)/life*(t.defense or 1)
       if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
@@ -2257,7 +2411,7 @@ function matchup.reliable(best,options,t)
     local accurate=c and c.acc>base.acc and t.enemy<=.35 and c.hit>=t.enemy*1.6
     if c and c.hit>=t.enemy*margin and (accurate or (c.hit>=base.hit*(t.missed==best.id and .7 or .82)
       and (c.hit>=base.hit*.94 or c.hit>=t.enemy*2 or (t.missed==best.id and c.acc>base.acc))))
-      and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0)
+      and matchup.priority(o)>=matchup.priority(best)
       and matchup.prefer(c,winner) then winner=c end
   end
   if winner.o~=best then
@@ -2272,10 +2426,20 @@ function matchup.tactics(best,options,t)
   end
   local urgent=t.hp and (t.hp<=.35 or (t.loss and t.loss*1.4>=t.hp))
   local finish=t.enemy and (t.enemy<=.30 or (t.previous==best.id and t.dealt and t.dealt>=t.enemy))
+  if not control.capture and t.level and t.enemyLevel and t.enemyLevel>0 and t.enemy and t.foe and t.foe.base then
+    local life=((2*(t.foe.base.hp or 75)+30)*t.enemyLevel/100+t.enemyLevel+10)*t.enemy
+    local quick
+    for _,o in ipairs(options) do
+      if o.priority and matchup.priority(o)>0 and matchup.direct(o) and matchup.hitAccuracy(o.m)>=.9
+        and o.rank*(.4*t.level+2)/50*t.level/t.enemyLevel>=life*1.2
+        and (not quick or o.rank>quick.rank) then quick=o end
+    end
+    if quick and (urgent or matchup.hitAccuracy(quick.m)>=matchup.hitAccuracy(best.m)) then return note(quick,"charged priority finish") end
+  end
   if finish and urgent and t.enemy<=.15 then
     local quick
     for _,o in ipairs(options) do
-      if o.m and (tonumber(o.m.prio) or 0)>0 and o.rank>=best.rank*.5 and
+      if o.m and matchup.priority(o)>0 and o.rank>=best.rank*.5 and
         (not quick or o.rank>quick.rank) then quick=o end
     end
     if quick then return note(quick,"priority finish") end
@@ -2284,7 +2448,7 @@ function matchup.tactics(best,options,t)
     local retry
     for _,o in ipairs(options) do
       if matchup.direct(o) and o.rank>=best.rank*.9 and matchup.hitAccuracy(o.m)>matchup.hitAccuracy(best.m)
-          and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0)
+          and matchup.priority(o)>=matchup.priority(best)
           and (not retry or matchup.hitAccuracy(o.m)>matchup.hitAccuracy(retry.m)
             or (matchup.hitAccuracy(o.m)==matchup.hitAccuracy(retry.m) and o.rank>retry.rank)) then retry=o end
     end
@@ -2303,7 +2467,7 @@ function matchup.tactics(best,options,t)
   if reliable and not (best.entry and best.m.fakeOut) then
     local priority=false
     for _,o in ipairs(options) do
-      if urgent and o.m and (tonumber(o.m.prio) or 0)>0 and o.rank>=best.rank*.9 then priority=true end
+      if urgent and o.m and matchup.priority(o)>0 and o.rank>=best.rank*.9 then priority=true end
     end
     if not priority then return note(reliable,why) end
   end
@@ -2331,13 +2495,13 @@ function matchup.tactics(best,options,t)
   if urgent then
     local fast
     for _,o in ipairs(options) do
-      if o.m and o.rank>=best.rank*.9 and (tonumber(o.m.prio) or 0)>0 and
+      if o.m and o.rank>=best.rank*.9 and matchup.priority(o)>0 and
         (not fast or o.rank>fast.rank) then fast=o end
     end
     return note(fast or best,fast and "low HP priority" or "low HP damage")
   end
   -- Spend at most one setup turn, and only after observing a slow exchange.
-  if not t.used and t.previous and t.previous==best.id and t.hp and t.loss and t.dealt and t.enemy and t.hp>=.75 and t.loss<=.15 and
+  if not best.regen and not t.used and t.previous and t.previous==best.id and t.hp and t.loss and t.dealt and t.enemy and t.hp>=.75 and t.loss<=.15 and
     t.enemy>=.6 and t.dealt>=.025 and t.dealt<=.22 and best.pp and best.pp>=3 then
     local turns=math.ceil(t.enemy/t.dealt)
     local setup,save,reason=nil,0,nil
@@ -2378,9 +2542,17 @@ function matchup.tactics(best,options,t)
     if m and o.rank>=.94*best.rank and not m.fakeOut then
       local chance=(tonumber(m.chance) or 100)/100
       local utility=math.max(0,matchup.stages(m,best.m))*.06
+      if o.actor and o.actor.sp then
+        local p=matchup.trait(o.actor.sp)
+        if p.rmImpulse and m.type=="Elétrico" and o.actor.impulse==1 then utility=utility+.05 end
+        if p.rmFlow and m.type=="Água" and not m.flowSpend and o.actor.flow==0 then utility=utility+.045 end
+        if p.rmAsh and m.type=="Fogo" and not m.ashPower and o.actor.ash<2 then utility=utility+.035 end
+        local c=matchup.charges(o.actor.sp)
+        if c and c.gainTag and not m.chargeSpend and matchup.hasTag(m,c.gainTag) and o.actor.charge<(c.max or 3) then utility=utility+.04 end
+      end
       if m.status then utility=utility+chance*((m.status=="SLP" or m.status=="FRZ") and .09 or .05) end
       utility=utility+(tonumber(m.flinch) or 0)*.0007
-      if (tonumber(m.prio) or 0)>0 then utility=utility+.035 end
+      if matchup.priority(o)>0 then utility=utility+.035 end
       if t.hp and t.hp<.8 and m.drain then utility=utility+.03 end
       local total=o.rank*(1+math.min(.08,utility))
       if total>value then pick,value=o,total end
@@ -2473,7 +2645,7 @@ function matchup.duoPick(team,slots)
     local choice
     for _,o in ipairs(slots) do
       if o.ready and not o.cursed and o.pp~=0 and o.m then
-        local probe={id=o.id,duo=true,entry=hero and matchup.entry==plain(hero.name)}
+        local probe={id=o.id,duo=true,hp=hero and hero.hp,entry=hero and matchup.entry==plain(hero.name)}
         if #team.foes==1 then probe.factor,probe.normal=o.factor,o.normal end
         local rank,why=matchup.rank(probe,o.m,hero and hero.sp,f.sp)
         if rank and rank>0 then
@@ -2855,6 +3027,15 @@ local function choose(d)
       foe=matchup.reserveForm(shown,hints,coarse) or shown
       if clue and clue.hud==hud and clue.shown==shown and foe==shown then foe=clue.profile end
     end
+    local effects,hp
+    if not team and player and foe and hud and hud.Name~="RaidHUD" and not control.capture then
+      local selfBox=hud:FindFirstChild("playerBox")
+      local lv,cur,cap=matchup.stats(selfBox)
+      hp=cur and cap and cap>0 and cur/cap or matchup.health(selfBox)
+      local key=matchup.identity(plain(matchup.labels[player] or player.name),lv,cap)
+      effects=matchup.bindEffects(hud,player,foe,key)
+      matchup.settleEffects(effects,hp,matchup.health(hud:FindFirstChild("foeBox")))
+    end
     local slots,options={},{}
     local pick,rows,incomplete=nil,{},false
     for _,o in ipairs(scans) do
@@ -2862,6 +3043,8 @@ local function choose(d)
         local b=o.button
         local m=Moves[o.id]
         o.entry=player and matchup.entry and matchup.entry==plain((matchup.labels and matchup.labels[player]) or player.name)
+        o.hp=hp
+        if effects then o.actor=effects.us o.targetState=effects.them end
         o.m=m slots[#slots+1]=o
         o.slot=#rows+1
         o.label=names[o.id] or o.id or ("Slot "..o.slot)
@@ -2909,6 +3092,13 @@ local function choose(d)
       end
     end
     local turn=matchup.context(player,foe,hud,slots)
+    if effects then
+      turn.submittedEffects=true
+      local function summary(a)
+        return {charges=a.charge,impulse=a.impulse,flow=a.flow,ash=a.ash,plates=a.plates,passive=a.sp.passive,regen=matchup.trait(a.sp).regen}
+      end
+      turn.traits={hero=summary(effects.us),foe=summary(effects.them)}
+    end
     if foe and foe.portrait then turn.formSource="portrait"
     elseif foe~=shown then turn.formSource=clue and clue.profile==foe and clue.source or "HUD match" turn.shown=shown end
     turn.evidence=hints turn.categories=coarse
@@ -3036,7 +3226,8 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
       -- Give the incumbent the benefit of the doubt on unidentified forms.
       local factor=active and hi or lo
       if factor and factor>0 then
-        local o={id=id,preview=true,factor=factor}
+        local state=matchup.effects
+        local o={id=id,preview=true,factor=factor,hp=hp,actor=active and state and state.key==actual and state.us or nil}
         local rank=matchup.rank(o,m,player,foe)
         if rank and rank>0 then
           local value=rank*matchup.itemFactor(actual,hp,m)*(.4*level+2)*level
@@ -3778,10 +3969,26 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   end
   assess(opponent)
   for _,f in pairs(opponent.forms or {}) do assess(f) end
+  local state=not control.capture and matchup.effects
+  local us=state and state.key==gearKey and state.us or nil
+  local them=state and state.them and state.them.sp==opponent and state.them or nil
+  local ours,theirs=matchup.trait(hero),matchup.trait(opponent)
   local fast=(a.spe or 60)*level>speed*enemyLevel
   local risk,move=matchup.history:threat(opponent,who)
-  if not control.capture then incoming=incoming*(1-matchup.guard(hero))*risk end
+  if not control.capture then
+    local guard=matchup.guard(hero)
+    if us and us.flow>0 and ours.rmFlow then guard=math.max(guard,ours.rmFlow.reduce) end
+    if ours.plates and (not us or us.plates>0) then guard=math.max(guard,ours.plates.reduce) end
+    if theirs.lowHPBoost and enemyHP and enemyHP<=theirs.lowHPBoost.below and (b.atk or 0)>=(b.spa or 0) then
+      incoming=incoming*(1+theirs.lowHPBoost.bonus)
+    end
+    if them and them.impulse>=2 then fast=false end
+    incoming=incoming*(1-guard)*risk
+  end
   local endurance=hp/math.max(1,incoming)
+  if not control.capture and ours.regen and cap and hp>incoming then
+    endurance=1+(hp-incoming)/math.max(incoming*.25,incoming-cap*ours.regen,1)
+  end
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
   local coverage=0
@@ -3791,7 +3998,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     local m=Moves[id]
     if m then count=count+1 end
     if m and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
-      local o={id=id,preview=true,entry=true,factor=hints and hints[m.type]}
+      local o={id=id,preview=true,entry=true,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
         rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m)
@@ -3814,7 +4021,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           best=dmg
           label=(names[id] or id).." "..(o.effective or "?").."x"
         end
-        if (tonumber(m.prio) or 0)>0 then priority=math.max(priority,dmg) end
+        if matchup.priority(o)>0 then priority=math.max(priority,dmg) end
       end
     end
   end
@@ -3825,6 +4032,11 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   if move and label then label=label.." | risk: "..move end
   local first=fast or priority>=foeLife
   local turns=math.max(1,(foeLife-opening)/math.max(best,1))
+  if not control.capture and theirs.regen and turns>1 then
+    local healing=theirs.regen*((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)
+    turns=1+(foeLife-opening-best)/math.max(1,best-healing)
+    label=(label or "opener").." | regen"
+  end
   local margin=endurance-turns+(first and 1 or 0)
   local value=(first and 1 or 0)+endurance
   local lethal=endurance<=1.10
@@ -3874,6 +4086,7 @@ function matchup.intel(s,level,hp,source)
     end
   end
   for _,list in ipairs({info.weak,info.resist,info.variable}) do table.sort(list) end
+  info.regen=matchup.trait(s).regen
   info.counter=matchup.counter(s,level,hp)
   info.threats={}
   for id,r in pairs(matchup.party or {}) do
@@ -3897,6 +4110,7 @@ function matchup.report(t)
   else
     list[1]=matchup.intel(t.foe,t.enemyLevel,t.enemy,t.formSource)
   end
+  if list[1] and t.traits then list[1].traits=t.traits end
   matchup.lastIntel=list matchup.pastIntel=false
   if control.paintIntel then control.paintIntel(1) end
   return list
@@ -4994,6 +5208,17 @@ do
       resist.Text="Resists / immune    "..(#v.resist>0 and table.concat(v.resist,", ") or "None confirmed")
       trait.Text="Possible ability    "..(#skills>0 and table.concat(skills," / ") or "Unknown")..
         (#v.variable>0 and ("\nVaries by form    "..table.concat(v.variable,", ")) or "")
+      local active={}
+      if v.regen then table.insert(active,"Regen "..(v.regen*100).."%") end
+      if v.traits then
+        for _,side in ipairs({"hero","foe"}) do
+          local a=v.traits[side]
+          for _,k in ipairs({"charges","impulse","flow","ash","plates"}) do
+            if a and (a[k] or 0)>0 then table.insert(active,side.." "..k.." "..a[k]) end
+          end
+        end
+      end
+      if #active>0 then trait.Text=table.concat(skills," / ").."\n"..table.concat(active,"  ·  ") end
       local b=v.base or {}
       stats.Text=string.format("%s HP %s    Atk %s    Def %s\nSp. Atk %s    Sp. Def %s    Speed %s",
         v.uncertain and "Base form" or "Base",b.hp or "?",b.atk or "?",b.def or "?",b.spa or "?",b.spd or "?",b.spe or "?")
@@ -5022,6 +5247,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.10","Passive effects","Intel shows observed charges and healing. Move and reserve estimates account for form bonuses, priority and protection."},
       {"8.0.9","Adaptive farming","Checks lead matchups using Team and Swap. Reads portraits, tracks enemy attacks and returns to the grass after a wipeout."},
       {"8.0.8","Enemy Intel","Open Intel for weaknesses, resistances and a team counter. Battle logs now record traits and separate confirmed forms."},
       {"8.0.7","Safer send-outs","Compare speed and survival, rescue weakened leads, favor accurate finishes and recover missing names in doubles."},
