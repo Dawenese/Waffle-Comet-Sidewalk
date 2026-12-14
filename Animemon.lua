@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.5
+-- Animemon Auto Battle v8.0.6
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -112,7 +112,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.5"
+  local version="8.0.6"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -683,6 +683,9 @@ end
 battleGlyph["88:94"]="x"
 battleGlyph["75:94"]="w"
 battleGlyph["334:94"]="-"
+battleGlyph["224:94"]="q"
+battleGlyph["304:94"]="!"
+battleGlyph["292:94"]="."
 battleGlyph["322:94"]=":"
 battleGlyph["27:121"]=utf8.char(233)
 function control.moveLabel(sig,cap)
@@ -865,11 +868,16 @@ function matchup.speciesLabel(layer)
   local key=word(layer,digits)
   return key and matchup.dex[key] or nil
 end
+function control.raid(battle)
+  local hud=battle and battle:FindFirstChild("RaidHUD")
+  if visible(hud) and visible(hud:FindFirstChild("Chefe")) then return hud end
+end
 function matchup.read()
   local canvas=getCanvas()
   local battle=canvas and canvas:FindFirstChild("Battle")
   local scene=battle and battle:FindFirstChild("Batalha")
-  local hud=scene and scene:FindFirstChild("HUD")
+  local raid=control.raid(battle)
+  local hud=raid or (scene and scene:FindFirstChild("HUD"))
   if not visible(hud) or not Data.Species then return end
   if not matchup.dex then
     local dex={}
@@ -890,6 +898,25 @@ function matchup.read()
       end
     end
     matchup.dex=dex
+  end
+  if raid then
+    local foe,hero
+    for _,layer in ipairs(raid.Chefe:GetDescendants()) do
+      if layer.Name=="Miolo" and visible(layer) then
+        foe=foe or matchup.dex[battleName(letters(layer)) or ""] or matchup.speciesLabel(layer)
+      end
+    end
+    local dialog=canvas:FindFirstChild("Dialog")
+    local box=dialog and dialog:FindFirstChild("Dialogo")
+    if visible(box) then
+      for _,layer in ipairs(box:GetDescendants()) do
+        if layer.Name=="Miolo" and visible(layer) then
+          local name=(battleName(letters(layer)) or ""):match("^whatwill(.+)do%?$")
+          if name then hero=matchup.dex[name] end
+        end
+      end
+    end
+    return hero or matchup.dex[matchup.history.raidSelf or ""],foe,hud
   end
   local function identify(box)
     if not visible(box) then return end
@@ -935,7 +962,7 @@ function matchup.rank(o,m,player,foe)
   end
   local factor=o.factor
   if factor==nil and o.normal then factor=1 end
-  local source=factor and "UI" or nil
+  local source=factor and (o.raidHint and "raid feedback" or "UI") or nil
   if not factor and m and m.type and Data.effectiveness and foe then
     local lo,hi=matchup.range(foe,function(s)
       if type(s.types)~="table" or not s.types[1] then return end
@@ -1160,6 +1187,7 @@ do
           local ok,v=pcall(self.json.JSONDecode,self.json,line)
           if ok and type(v)=="table" then
             self:trackResult(self,v,false) self:observeCatch(v)
+            if v.event=="raid_effectiveness" then self:addRaid(v) end
             if v.session and v.battle and type(v.glyphText)=="string" and v.glyphText:find("outofusableanimon",1,true) then
               losses[v.session.."/"..v.battle]=true
             end
@@ -1412,16 +1440,95 @@ do
     control.rescued=nil control.rescue=nil control.switchCheck=nil control.declined=nil
     self.active=nil self.scene=nil self.current=nil self.result=nil self.lastText=nil self.wild=nil
   end
+  -- Raid feedback is categorical. Never infer personal damage from shared HP changes.
+  h.raidEvidence={}
+  function h:raidHint(foe,kind)
+    if not self.enabled or not foe or not kind then return end
+    local v=self.raidEvidence[foe.."/"..kind]
+    if v and v.n>=2 and not v.conflict then return v.result end
+  end
+  function h:addRaid(v)
+    if type(v.foe)~="string" or type(v.move)~="string" or not Moves[v.move] or not v.kind
+      or Moves[v.move].type~=v.kind or (v.result~="strong" and v.result~="resisted") then return end
+    local k=v.foe.."/"..v.kind
+    local row=self.raidEvidence[k] or {n=0,result=v.result}
+    self.raidEvidence[k]=row
+    row.n=row.n+1
+    if v.result~=row.result then row.conflict=true end
+  end
+  function h:raidLine(line,boss,now)
+    if self.raidBoss~=boss then self.raidBoss=boss self.raidPending=nil self.raidSelf=nil end
+    if not boss or not line then self.raidPending=nil return end
+    local prompt=line:match("^whatwill(.+)do%?$")
+    if prompt then self.raidSelf=prompt self.raidPending=nil return end
+    local actor,move=line:match("^(.+)used(.+)[!.]$")
+    if actor then
+      self.raidPending=nil
+      if actor:match("^thefoe") or actor:match("^enemy") or actor==plain(boss) then return end
+      local sp=matchup.dex and matchup.dex[actor]
+      if not sp then return end
+      if not next(names) then indexMoves() end
+      local id=byName[move]
+      if id==nil then
+        for key in pairs(Moves) do
+          if key:gsub("_","")==move then
+            if id then id=false break end
+            id=key
+          end
+        end
+      end
+      local m=id and Moves[id]
+      local row={foe=boss,actor=sp.name,move=id or nil,label=move,kind=m and m.type,
+        side=self.raidSelf and (actor==self.raidSelf and "self" or "ally") or "team"}
+      self:event("raid_attack",row)
+      if m and m.cat~="sta" and m.type then
+        self.raidPending={foe=boss,actor=sp.name,move=id,kind=m.type,side=row.side,at=now}
+      end
+      return
+    end
+    local p=self.raidPending
+    if not p then return end
+    if now-p.at>6 or line:find("used",1,true) then self.raidPending=nil return end
+    local result
+    if line:match("^it'?ssupereffective[!.]+$") then result="strong"
+    elseif line:match("^it'?snotveryeffective[!.]+$") or line:match("^it'?snotveryeffective%.%.%.$") then result="resisted"
+    elseif line:find("criticalhit",1,true) then return end
+    self.raidPending=nil
+    if not result then return end
+    p.result=result p.at=nil
+    self:event("raid_effectiveness",p)
+    if self.enabled then self:addRaid(p) end
+  end
+  function h:raidWatch(c,raid)
+    local d=c:FindFirstChild("Dialog")
+    local dia=d and d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local layer=box and box:FindFirstChild("Texto")
+    local sig=visible(layer) and letters(layer) or ""
+    if sig==self.raidSig then return end
+    self.raidSig=sig
+    if sig=="" then return end
+    local line=battleName(sig)
+    if not line then self.raidPending=nil return end
+    if not line:match("[!.?]$") then return end
+    local _,foe=matchup.read()
+    self:raidLine(line,foe and foe.name,os.clock())
+  end
   function h:watch()
     local c=getCanvas()
     local b=c and c:FindFirstChild("Battle")
-    local scene=b and b:FindFirstChild("Batalha")
+    local scene=control.raid(b) or (b and b:FindFirstChild("Batalha"))
     if not visible(scene) then self:finish("closed") return end
-    if self.scene==scene then return end
+    if self.scene==scene then
+      if self.mode=="raid" then self:raidWatch(c,scene) end
+      return
+    end
+    self.raidSig=nil self.raidPending=nil self.raidSelf=nil self.raidBoss=nil
     self:finish("changed")
     self.scene=scene self.count=self.count+1 self.active=self.count self.turns=0
-    self.started=os.clock() self.mode="unknown" self.switchTo=nil
+    self.started=os.clock() self.mode=control.raid(b) and "raid" or "unknown" self.switchTo=nil
     self:event("battle_start",{farm=control.farm==true,trainerSwitch=prefs.trainerSwitch})
+    if self.mode=="raid" then self:raidWatch(c,scene) end
   end
   function h:key(t,o)
     if not t.key or not t.foe or not t.enemyLevel or not o.id or not o.effective or o.effective<=0 then return end
@@ -1541,7 +1648,7 @@ do
         end
       end
     end
-    self:event("move_attempt",{unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
+    self:event("move_attempt",{raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
       secondary=t.secondary or nil,previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
       move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
@@ -2398,6 +2505,10 @@ local function choose(d)
             end
           end
         else
+          if hud and hud.Name=="RaidHUD" and foe and not o.factor and not o.normal then
+            local hint=matchup.history:raidHint(foe.name,m.type)
+            if hint then o.factor=hint=="strong" and 2 or .5 o.raidHint=true end
+          end
           o.rank,o.reason=matchup.rank(o,m,player,foe)
           if not o.rank then skip="immune"
           else
@@ -2422,6 +2533,7 @@ local function choose(d)
       end
     end
     local turn=matchup.context(player,foe,hud,slots)
+    if hud and hud.Name=="RaidHUD" then turn.slots=slots turn.raidHero=player and player.name end
     if foe and hud then
       if not matchup.hints or matchup.hints.foe~=foe or matchup.hints.hud~=hud then
         matchup.hints={hud=hud,foe=foe,types={}}
@@ -2432,7 +2544,7 @@ local function choose(d)
         end
       end
     end
-    if player and hud then
+    if player and hud and hud.Name~="RaidHUD" then
       local level,_,cap=matchup.stats(hud:FindFirstChild("playerBox"))
       turn.key=matchup.identity(plain((matchup.labels and matchup.labels[player]) or player.name),level,cap)
       turn.slots=slots
@@ -2484,6 +2596,14 @@ local function choose(d)
   end
   local a=d:FindFirstChild("Acoes")
   if visible(a) then
+    if control.raid(d.Parent and d.Parent:FindFirstChild("Battle")) then
+      for _,b in ipairs(buttons(a)) do
+        if ready(b) and b:FindFirstChild("tab_moves",true) and battleName(letters(b))=="fight" then
+          return b,"Raid: Fight","attack"
+        end
+      end
+      return nil,"Waiting for raid fight button"
+    end
     local rescue=control.rescuePlan()
     if rescue then
       for _,b in ipairs(buttons(a)) do
@@ -2501,6 +2621,7 @@ local function choose(d)
     end
     return nil,"Waiting for attack button"
   end
+  if control.raid(d.Parent and d.Parent:FindFirstChild("Battle")) then return nil,"Waiting for raid turn" end
   local dia=d:FindFirstChild("Dialogo")
   local box=dia and dia:FindFirstChild("Caixa")
   local t=buttons(box)
@@ -2724,6 +2845,7 @@ local function chestBlocked()
     if not c or UIS:GetFocusedTextBox() then return true end
     local d=c:FindFirstChild("Dialog")
     local battle=c:FindFirstChild("Battle")
+    if control.raid(battle) then return true end
     if battle and battle.Visible and battle:FindFirstChild("Batalha") and battle.Batalha.Visible then return true end
     if not d then return true end
     for _,name in ipairs({"Escolha","AprenderGolpe","Confirmar"}) do
@@ -3209,6 +3331,32 @@ function matchup.reserveForm(foe,hints)
     return {name=foe.name,types=found.types,base=found.base or foe.base}
   end
 end
+-- Preview only. Never merge identities, damage history, gear or move books.
+function matchup.previewBook(who,key,level,cap)
+  if matchup.book[key] then return matchup.book[key] end
+  if not who or not level or not cap or key~=matchup.identity(who,level,cap) then return end
+  local agreed,empty
+  for old,row in pairs(matchup.book) do
+    local name,lv,max=old:match("^([^|]+)|(%d+)|(%d+)$")
+    if name==who then
+      local gap,gain=level-tonumber(lv),cap-tonumber(max)
+      if gap>0 and gap<=3 and gain>=0 and gain<=6*gap then
+        local current={}
+        for _,id in pairs(row) do
+          if type(id)~="string" or not Moves[id] then return end
+          current[#current+1]=id
+        end
+        if #current~=4 then return end
+        table.sort(current)
+        if agreed then
+          for i,id in ipairs(current) do if id~=agreed[i] then return end end
+        else agreed=current empty={} end
+        for id,out in pairs(matchup.empty[old] or {}) do if out then empty[id]=true end end
+      end
+    end
+  end
+  return agreed,empty
+end
 function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap)
   local hero=matchup.dex and matchup.dex[who]
   if not hero or not hero.base then return hp,"HP estimate" end
@@ -3242,10 +3390,11 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   local best,opening,label,priority=0,0,nil,0
   local coverage=0
   local count=0
-  for _,id in pairs(matchup.book[key] or {}) do
+  local book,excluded=matchup.previewBook(who,key,level,cap)
+  for _,id in pairs(book or {}) do
     local m=Moves[id]
     if m then count=count+1 end
-    if m and not (matchup.empty[key] and matchup.empty[key][id]) then
+    if m and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
       local o={id=id,preview=true,entry=true,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
@@ -3275,6 +3424,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   end
   if count<4 and best==0 then best=20 label="partial data" end
   if best<=0 and opening<=0 then return hp*.001,"no known damage" end
+  if excluded and label then label=label.." | matching movesets" end
   if form and label then label=label.." | form from HUD" end
   local first=fast or priority>=foeLife
   local turns=math.max(1,(foeLife-opening)/math.max(best,1))
@@ -3537,6 +3687,7 @@ local function watchBattle()
     local battle=c and c:FindFirstChild("Battle")
     if not battle then return false end
     if control.training() then inFight=false queued=false return false end
+    if control.raid(battle) then queued=false inFight=false return false end
     if visible(battle:FindFirstChild("Batalha")) then
         inFight=true
         queued=false
@@ -4345,6 +4496,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.6","Raids and Pillar Guard","Auto Battle handles raids and Pillar Guard. Raid logs track ally attacks. Reserve checks use matching movesets after level-ups."},
       {"8.0.5","Matchups and learning","Read names more accurately, compare reserves using visible type matchups and learn from clean hits even if a move can burn."},
       {"8.0.4","Better battle logs","Review move scores, switch decisions and battle endings in daily logs. Auto Learn now retries interrupted clicks safely."},
       {"8.0.3","Trainer matchups","Compare your team against the announced opponent. Switch for a clear damage advantage or select No. Change this in Battle."},
@@ -4683,7 +4835,7 @@ local function step()
 
   offerKey=nil
   local battle=c:FindFirstChild("Battle")
-  local active=visible(battle and battle:FindFirstChild("Batalha"))
+  local active=control.raid(battle)~=nil or visible(battle and battle:FindFirstChild("Batalha"))
   local festival=not active and choice and festivalReady(d)
   local train=not active and choice and control.hosuTrain(d)
   if not active and not festival and not train then
@@ -4869,6 +5021,67 @@ function control.cancel()
   advice.Visible=false
   nurseButton.Text="Heal now"
 end
+function control.pillarStep(menu)
+  local window
+  if menu then
+    for _,v in ipairs(menu:GetChildren()) do
+      if v.Name:match("^PillarGuard%d*$") and visible(v) then window=v break end
+    end
+  end
+  local s=control.pillar
+  if s and (s.window~=window or s.epoch~=epoch or not visible(window) or UIS:GetFocusedTextBox()) then
+    if s.up then s.up() end
+    control.pillar=nil s=nil
+  end
+  if not visible(window) then return false end
+  if UIS:GetFocusedTextBox() then return true end
+  if not s then
+    local board=window:FindFirstChild("Prancha")
+    local panel=board and board:FindFirstChild("Painel")
+    local field=panel and panel:FindFirstChild("Campo")
+    if not visible(field) then return true end
+    local keys={}
+    for _,b in ipairs(panel:GetChildren()) do
+      if b:IsA("ImageButton") and b.Visible then keys[#keys+1]=b end
+    end
+    if #keys~=3 then return true end
+    table.sort(keys,function(a,b) return a.AbsolutePosition.X<b.AbsolutePosition.X end)
+    s={window=window,field=field,keys=keys,seen={},epoch=epoch}
+    control.pillar=s
+    show("Pillar Guard")
+  end
+  local now=os.clock()
+  local beam,orb,dist
+  for _,v in ipairs(s.field:GetChildren()) do
+    if v:IsA("ImageLabel") and v.Visible then
+      local w,h=v.Size.X.Offset,v.Size.Y.Offset
+      if w>=31 and v.ImageRectOffset.X==78 then beam=v
+      elseif ((w==30 and v.ImageRectOffset.X==34) or (w==22 and v.ImageRectOffset.X==0)) and not s.seen[v] then
+        local x,y=v.Position.X.Offset,v.Position.Y.Offset
+        local gap=math.abs(x-198)<3 and 86-y or math.abs(x-198)-34
+        if gap>=-2 and gap<=(w==30 and 9 or 5) and (not dist or gap<dist) then orb=v dist=gap end
+      end
+    end
+  end
+  if s.up then
+    if s.beam and beam==s.beam then return true end
+    if not beam and not s.beam and now<s.untilAt and not orb then return true end
+    s.up() s.up=nil s.beam=nil
+  end
+  local v=beam or orb
+  if not v or control.held.mouse then return true end
+  local x=v.Position.X.Offset
+  local i=x<180 and 1 or x>216 and 3 or 2
+  local b=s.keys[i]
+  if not ready(b) then return true end
+  local q=b.AbsolutePosition+b.AbsoluteSize*.5+GuiService:GetGuiInset()
+  VIM:SendMouseMoveEvent(q.X,q.Y,game)
+  s.up=control.mouse(q.X,q.Y,true)
+  s.beam=beam s.untilAt=now+.075
+  if orb and not beam then s.seen[orb]=true end
+  show("Pillar Guard | "..(beam and "Hold " or "Block ")..({"left","up","right"})[i])
+  return true
+end
 do
 local loopConn=RunService.Heartbeat:Connect(function()
   if not alive then return end
@@ -4882,6 +5095,19 @@ local loopConn=RunService.Heartbeat:Connect(function()
     if visible(party) then matchup.scanGear(party) end
   end
   if not enabled then return end
+  local canvas=getCanvas()
+  if not busy then
+    local ok,active=pcall(control.pillarStep,canvas and canvas:FindFirstChild("Menu"))
+    if not ok then
+      local state=control.pillar
+      if state and state.up then pcall(state.up) end
+      control.pillar=nil
+      log("Pillar Guard: "..tostring(active))
+      enable(false)
+      return
+    end
+    if active then return end
+  end
   if busy or os.clock()<nextTick then return end
   -- Apply the budget even when a guard, farm or quest returns early.
   nextTick=os.clock()+.10
@@ -4898,9 +5124,11 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not control.guard() then return end
   if control.dismissInvite() then return end
   if questBusy or watchBattle() then return end
-  if control.runFarm() then return end
-  if handleQuest() then return end
-  if chestOn and not questOn and handleChest() then return end
+  if matchup.history.mode~="raid" or not matchup.history.active then
+    if control.runFarm() then return end
+    if handleQuest() then return end
+    if chestOn and not questOn and handleChest() then return end
+  end
   if advice.Visible then
     local canvas=getCanvas()
     local dialog=canvas and canvas:FindFirstChild("Dialog")
