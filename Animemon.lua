@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.13
+-- Animemon Auto Battle v8.0.14
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.13"
+  local version="8.0.14"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -3051,6 +3051,14 @@ function control.rescuePlan()
   local who=plain(matchup.labels[player] or player.name)
   return {id=matchup.identity(who,level,cap),who=who,foe=foe,enemy=ratio,level=matchup.stats(enemy),hud=hud}
 end
+function control.raidText(d,box,t)
+  if #t~=1 or t[1].Name~="TextButton" or not ready(t[1]) then return false end
+  for _,name in ipairs({"Acoes","Golpes","Alvos","Confirmar","Escolha","AprenderGolpe","RaidBau"}) do
+    if visible(d:FindFirstChild(name)) then return false end
+  end
+  local layer=box and box:FindFirstChild("Texto")
+  return visible(layer) and letters(layer)~=""
+end
 local function choose(d)
   if control.capture then
     if visible(d:FindFirstChild("Alvos")) then return control.captureStop("Multiple targets") end
@@ -3273,10 +3281,14 @@ local function choose(d)
     end
     return nil,"Waiting for attack button"
   end
-  if control.raid(d.Parent and d.Parent:FindFirstChild("Battle")) then return nil,"Waiting for raid turn" end
+  local raid=control.raid(d.Parent and d.Parent:FindFirstChild("Battle"))
   local dia=d:FindFirstChild("Dialogo")
   local box=dia and dia:FindFirstChild("Caixa")
   local t=buttons(box)
+  if raid then
+    if control.raidText(d,box,t) then return t[1],"Advance raid text","text" end
+    return nil,"Waiting for raid turn"
+  end
   if #t==1 and ready(t[1]) then return t[1],"Advance text","text" end
   return nil,"Waiting for battle controls"
 end
@@ -5351,6 +5363,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.14","Faster raid dialogue","Advance raid text when the game accepts a tap. Wait during forced animations and leave moves and rewards to their own controls."},
       {"8.0.13","Optional farm lead","Auto Farm keeps your team order by default. Turn on Auto Lead in Explore to review Team for a stronger lead between fights."},
       {"8.0.12","Auto Raid","Choose Easy or Hard in Explore, then turn on Auto Raid at the Garganta rift. Repeat Ulquiorra with Rimuru. F8 pauses."},
       {"8.0.11","Smarter opening turns","Prefer reliable knockouts. Use Opening Strike for speed, survival or a two-hit finish. Check resistance and regeneration first."},
@@ -6119,19 +6132,20 @@ local function step()
     b,msg,kind,comparison,delay,turn=choose(d)
   end
   if not b then
-    if active and not choice then control.interval=.115 end
+    if active and not choice then control.interval=control.raid(battle) and .045 or .115 end
     pending=nil show(msg) return
   end
   local now=os.clock()
   local key=msg
   if comparison then key=msg.."|"..comparison end
+  local raidText=kind=="text" and msg=="Advance raid text"
   if kind=="text" then
     if UIS:GetFocusedTextBox() then pending=nil return end
-    control.interval=.075
-    key=control.dialogueKey(b)
+    control.interval=raidText and .035 or .075
+    key=raidText and matchup.history.raidSig or control.dialogueKey(b)
   end
   if pending and pending.b==b and pending.key==key then
-    local retry=kind=="text" and .32 or 1
+    local retry=raidText and .15 or (kind=="text" and .32 or 1)
     if pending.time and now-pending.time<retry then
       if kind~="text" then control.interval=.24 end
       return
@@ -6209,7 +6223,8 @@ local function step()
   attempts=attempts+1
   clickCount.Text=tostring(attempts)
   show(msg)
-  if kind=="text" then control.declined=nil matchup.history:dialogue(b) end
+  -- raidWatch already recorded the visible line before this tick's tap.
+  if kind=="text" and not raidText then control.declined=nil matchup.history:dialogue(b) end
   if kind=="throw" then matchup.history:event("throw_attempt",{orb=prefs.orb,rare=control.capture.rare,enemyHP=control.catchHP(control.capture.scene)}) end
   if comparison and pending.count==1 then
     matchup.history:move(turn,comparison,msg)
