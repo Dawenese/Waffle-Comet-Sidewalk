@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.19
+-- Animemon Auto Battle v8.0.20
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.19"
+  local version="8.0.20"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -5500,6 +5500,9 @@ do
     control.travelDetail.Text="To "..row.title
     log("Zone Travel: "..row.title.." / "..row.id)
   end
+  function control.busQuestion(dest,msg)
+    return (dest=="ua" and msg=="backtoua") or (dest=="usj_fora" and msg=="totheusj")
+  end
   function control.travelWalk(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
     local t=control.travel
     local id=here(maps,function(k) return origins[k] and onMap(k) end)
@@ -5516,12 +5519,13 @@ do
     for _,v in ipairs(edges(id,md)) do
       if v.to==dest then
         for _,d in ipairs(dirs) do
-          local ax,ay=v.x-d[1],v.y-d[2]
+          local span=(id=="ua" and dest=="ua_oficina" and d[3]=="up") and 2 or 1
+          local ax,ay=v.x-span*d[1],v.y-span*d[2]
           if ax>=0 and ay>=0 and ax<md.w and ay<md.h then
             local path=plan(md,x,y,ax,ay,{})
             if path then
               local cost=#path+(d[3]==v.dir and 0 or 1000)
-              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus} end
+              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,span=span} end
             end
           end
         end
@@ -5539,17 +5543,22 @@ do
         if onMap(dest) then return "entered" end
         local c=getCanvas()
         local d=c and c:FindFirstChild("Dialog")
-        local prompt=d and d:FindFirstChild("Confirmar")
-        if visible(prompt) then
-          local msg=matchup.history:raidDecode(letters(prompt)):lower():gsub("[^a-z]","")
-          if msg:match(dest=="ua" and "^totheua" or "^totheusj") or (dest=="ua" and msg:match("^backtoua")) then
-            key(Enum.KeyCode.E,.08,function() return onMap(id) and visible(prompt) end)
+        local choice=d and d:FindFirstChild("Escolha")
+        local menu=choice and choice:FindFirstChild("Menu")
+        local dia=d and d:FindFirstChild("Dialogo")
+        local box=dia and dia:FindFirstChild("Caixa")
+        if visible(menu) and visible(box) then
+          local msg=matchup.history:raidDecode(letters(box)):lower():gsub("[^a-z]","")
+          local opts=buttons(menu)
+          if control.busQuestion(dest,msg) and #opts==2 and ready(opts[1])
+            and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+            key(Enum.KeyCode.E,.08,function() return onMap(id) and visible(menu) end)
+            return "Interrupted"
           end
-          return "Interrupted"
         end
         task.wait(.1)
       end
-    elseif cross(id,dest,best.key) then return "entered" end
+    elseif cross(id,dest,best.key,best.span) then return "entered" end
     return chestBlocked() and "Interrupted" or "Exit blocked"
   end
   function control.runTravel()
@@ -5772,6 +5781,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.20","U.S.J. travel","Explore > Zone Travel now recognizes the school bus choice and approaches the Development Studio from the walkway."},
       {"8.0.19","Zone Travel","Open Explore to search destinations. Select one to start walking. Travel replaces Farm, Quest or Raid. F8 stops the trip."},
       {"8.0.18","Compact raids","The AFK summary appears only with Auto Raid on and the panel minimized. Expand the panel for the full controls."},
       {"8.0.17","AFK raid summary","See boss HP, results, coins, drops and estimated damage even in compact view. Wait for reward counters to settle."},
