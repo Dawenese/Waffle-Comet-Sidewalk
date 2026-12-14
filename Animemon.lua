@@ -1,0 +1,4411 @@
+-- Animemon Auto Battle v8.0.0
+-- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
+local function score(m, factor)
+  if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
+  local acc=tonumber(m.acc) or 100
+  if acc>1 then acc=acc/100 end
+  return tonumber(m.power)*math.min(1,math.max(0,acc))*(factor or 1)
+end
+
+local function bestAttack(options, moves)
+  local best, value=nil,0
+  for _,o in ipairs(options) do
+    local s=score(moves[o.id],o.factor)
+    if o.ready and s and s>value then best,value=o,s end
+  end
+  return best,value
+end
+
+local function learnScore(m)
+  local value=score(m)
+  if value then return value*math.max(1,tonumber(m.hits) or 1) end
+end
+local function replacement(ids, moves, keep)
+  local offer=ids[5]
+  local new=learnScore(moves[offer])
+  if not new then return nil,"Review status or unknown offer" end
+  local worst, low
+  for i=1,4 do
+    local id=ids[i]
+    if not id or not moves[id] then return nil,"Unreadable slot "..i end
+    if id==offer then return nil,"Duplicate offer" end
+    local m=moves[id]
+    local s=learnScore(m)
+    local covered=m.type==nil or m.type==moves[offer].type
+    for j=1,4 do
+      if j~=i and moves[ids[j]] and moves[ids[j]].type==m.type and score(moves[ids[j]]) then covered=true end
+    end
+    if s and not keep[id] and covered and (not low or s<low) then worst,low=i,s end
+  end
+  if not worst or new<=low then return nil,"No upgrade respecting protected moves and coverage" end
+  return worst,("Slot %d: %s (%.1f) -> %s (%.1f)"):format(worst,ids[worst],low,offer,new)
+end
+
+if _G.__AnimemonAutoBattle then _G.__AnimemonAutoBattle:Destroy() _G.__AnimemonAutoBattle=nil end
+
+local Players=game:GetService("Players")
+local UIS=game:GetService("UserInputService")
+local RunService=game:GetService("RunService")
+local VIM=game:GetService("VirtualInputManager")
+local GuiService=game:GetService("GuiService")
+local LP=Players.LocalPlayer
+local PlayerGui=LP:WaitForChild("PlayerGui")
+local Data=require(game.ReplicatedStorage.AventuraAnime.Data)
+local Moves=Data.Moves
+local function getCanvas() local g=PlayerGui:FindFirstChild("AventuraAnime"); return g and g:FindFirstChild("Canvas") end
+
+---------------- GUI ----------------
+local prefs=_G.AnimemonPreferences or {keep={},assist=true}
+_G.AnimemonPreferences=prefs
+prefs.keep=prefs.keep or {}
+local enabled,alive,busy=false,true,false
+local epoch,attempts,battles=0,0,0
+local pending,lastState,wasBattle,offerKey
+local rgb=Color3.fromRGB
+local ink,muted,accent,mint=rgb(245,245,255),rgb(170,178,208),rgb(185,159,255),rgb(80,241,192)
+local dark,card,rail=rgb(15,17,31),rgb(28,31,51),rgb(48,51,78)
+local bold=Enum.Font.GothamBold
+local gui=Instance.new("ScreenGui",PlayerGui)
+gui.Name="AnimemonAutoBattle"
+gui.ResetOnSpawn=false
+gui.DisplayOrder=15
+gui.ZIndexBehavior=Enum.ZIndexBehavior.Sibling
+local function box(parent,name,x,y,w,h,color,r,kind)
+  local o=Instance.new(kind or "Frame",parent)
+  o.Name=name
+  o.Position=UDim2.fromOffset(x,y)
+  o.Size=UDim2.fromOffset(w,h)
+  o.BorderSizePixel=0
+  o.BackgroundColor3=color or dark
+  o.BackgroundTransparency=color and 0 or 1
+  if r then Instance.new("UICorner",o).CornerRadius=UDim.new(0,r) end
+  return o
+end
+local function label(p,name,x,y,w,h,text,size,c,font,align)
+  local l=box(p,name,x,y,w,h,nil,nil,"TextLabel")
+  l.Text=text
+  l.Font=font or Enum.Font.GothamMedium
+  l.TextSize=size
+  l.TextColor3=c or ink
+  l.TextXAlignment=align or Enum.TextXAlignment.Left
+  l.TextTruncate=Enum.TextTruncate.AtEnd
+  return l
+end
+local function button(p,name,x,y,w,h,text,c)
+  local b=box(p,name,x,y,w,h,c,8,"TextButton")
+  b.Text=text
+  b.TextSize=13
+  b.TextColor3=ink
+  b.Font=bold
+  return b
+end
+local function gradient(p,a,b)
+  local g=Instance.new("UIGradient",p)
+  g.Color=ColorSequence.new(a,b)
+  g.Rotation=12
+end
+local frame=box(gui,"Panel",0,0,368,585,dark,16)
+frame.Active=true
+frame.Draggable=true
+local scale=Instance.new("UIScale",frame)
+local border=Instance.new("UIStroke",frame)
+border.Color=rgb(114,105,180)
+border.Transparency=0.22
+local header=box(frame,"Header",0,0,368,68,rgb(255,255,255),16)
+gradient(header,rgb(62,44,115),rgb(23,26,50))
+for i=0,4 do
+  local stripe=box(header,"Slash",220+i*13,8,7,51,accent,2)
+  stripe.Rotation=24
+  stripe.BackgroundTransparency=0.93-i*0.012
+end
+local mark=box(header,"Emblem",21,18,32,32,rgb(255,255,255),7)
+mark.Rotation=45
+gradient(mark,mint,rgb(131,162,255))
+box(mark,"Core",6,6,20,20,dark,4)
+box(mark,"Spark",11,11,10,10,mint,2)
+label(header,"Title",70,10,150,26,"Auto Battle",21,ink,bold)
+do
+  local version="8.0.0"
+  local subtitle=label(header,"Subtitle",71,36,188,18,"ANIMEMON   /   v"..version,11,rgb(207,192,255),bold)
+  local function checkVersion()
+    if not alive then return end
+    local ok,data=pcall(function()
+      return game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/main/version.txt",true)
+    end)
+    if not alive then return end
+    if ok and type(data)=="string" and #data<40 then
+      local latest=data:match("^(%d+%.%d+%.%d+)%s*$")
+      if latest then
+        local function number(v)
+          local a,b,c=v:match("^(%d+)%.(%d+)%.(%d+)$")
+          return tonumber(a)*1000000+tonumber(b)*1000+tonumber(c)
+        end
+        if number(latest)>number(version) then
+          subtitle.Text="v"..version.."  /  Update v"..latest
+          subtitle.TextColor3=mint
+          return
+        end
+      end
+    end
+    task.delay(900,checkVersion)
+  end
+  if type(task.delay)=="function" and type(game.JobId)=="string" then task.delay(15,checkVersion) end
+end
+local fold=button(header,"Compact",282,18,32,32,"-",rail)
+fold.TextSize=20
+local hide=button(header,"Hide",320,18,32,32,"×",rail)
+hide.TextSize=20
+hide.MouseButton1Click:Connect(function() gui.Enabled=false end)
+local strip=box(frame,"Control",14,79,340,71,card,11)
+local dot=box(strip,"Light",14,15,8,8,muted,4)
+local state=label(strip,"State",30,8,184,21,"Paused",15,ink,bold)
+local status=label(strip,"Detail",14,30,215,35,"",12,muted)
+status.TextWrapped=true
+local toggle=button(strip,"Run",238,15,89,41,"Start",mint)
+local body=box(frame,"Details",0,164,368,387)
+local row=box(body,"Learning",14,0,340,52,card,10)
+label(row,"Heading",14,5,192,21,"Move learning",14,ink,bold)
+label(row,"Hint",14,25,202,19,"Choose new abilities",12,muted)
+local mode=button(row,"Mode",222,9,105,34,"",rgb(62,48,105))
+mode.TextColor3=rgb(221,206,255)
+local function showMode()
+  mode.Text=prefs.assist and "Auto" or "Manual"
+end
+showMode()
+local function counter(x,name)
+  label(body,name,x,63,104,22,name,12,muted)
+  return label(body,name.."Count",x+92,62,54,24,"0",17,ink,bold,Enum.TextXAlignment.Right)
+end
+local screens=counter(22,"Battle screens")
+local clickCount=counter(198,"Click attempts")
+box(body,"Divider",183,64,1,20,rail)
+box(body,"Rule",16,95,336,1,rail)
+label(body,"Activity",20,100,176,28,"Activity",14,ink,bold)
+local clear=button(body,"Clear",291,101,58,25,"Clear",nil)
+clear.TextColor3=accent
+local logsFrame=box(body,"History",15,132,338,126,rgb(10,12,24),9,"ScrollingFrame")
+logsFrame.CanvasSize=UDim2.fromOffset(0,0)
+logsFrame.AutomaticCanvasSize=Enum.AutomaticSize.Y
+logsFrame.ScrollBarThickness=3
+logsFrame.ScrollBarImageColor3=accent
+local layout=Instance.new("UIListLayout",logsFrame)
+layout.SortOrder=Enum.SortOrder.LayoutOrder
+layout.Padding=UDim.new(0,3)
+local compact=prefs.compact==true
+local function resize()
+  local h=compact and 164 or 554
+  body.Visible=not compact
+  fold.Text=compact and "+" or "-"
+  frame.Size=UDim2.fromOffset(368,h)
+  local size=gui.AbsoluteSize
+  local s=math.min(1.38,(size.X-18)/368,(size.Y-18)/h)
+  if s<=0 then return end
+  scale.Scale=s
+  local pos=frame.Position
+  local x=pos.X.Offset+pos.X.Scale*size.X
+  local y=pos.Y.Offset+pos.Y.Scale*size.Y
+  frame.Position=UDim2.fromOffset(math.clamp(x,8,size.X-368*s-8),math.clamp(y,8,size.Y-h*s-8))
+end
+frame.Position=UDim2.new(0,20,0.5,compact and -102 or -292)
+resize()
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(resize)
+fold.MouseButton1Click:Connect(function()
+  compact=not compact
+  prefs.compact=compact
+  resize()
+end)
+local lines,seq={},0
+clear.MouseButton1Click:Connect(function()
+  for _,line in ipairs(lines) do line:Destroy() end
+  lines={}
+end)
+local control={held={}}
+local function log(msg,stamp)
+  if not stamp and control.recordLog then control.recordLog(msg) end
+  seq=seq+1
+  local c=msg:find("Stopped") and rgb(255,151,129) or msg:find("Attempt") and mint or accent
+  local line=box(logsFrame,"Event",0,0,330,25,nil)
+  line.LayoutOrder=seq
+  line.AutomaticSize=Enum.AutomaticSize.Y
+  label(line,"Time",10,5,64,17,stamp or os.date("%H:%M:%S"),12,muted,Enum.Font.Code)
+  box(line,"Dot",77,11,5,5,c,3)
+  local detail=label(line,"Message",91,5,234,17,msg,12,ink)
+  detail.TextTruncate=Enum.TextTruncate.None
+  detail.TextWrapped=true
+  detail.AutomaticSize=Enum.AutomaticSize.Y
+  table.insert(lines,line)
+  if #lines>80 then table.remove(lines,1):Destroy() end
+end
+layout:GetPropertyChangedSignal("AbsoluteContentSize"):Connect(function()
+  logsFrame.CanvasPosition=Vector2.new(0,layout.AbsoluteContentSize.Y)
+end)
+local function show(msg)
+  if lastState==msg then return end
+  lastState=msg
+  status.Text=msg=="Idle" and "Waiting for a battle" or msg=="Stopped" and "Press F8 or select Start" or msg
+end
+local nextTick=0
+-- Own only inputs sent by this script. Releasing twice is harmless.
+
+function control.press(id,send)
+  if not alive or not enabled then return function() end end
+  local function release()
+    if control.held[id]~=release then return end
+    control.held[id]=nil
+    send(false)
+  end
+  control.held[id]=release
+  send(true)
+  return release
+end
+function control.key(code)
+  return control.press(code,function(down) VIM:SendKeyEvent(down,code,false,game) end)
+end
+function control.mouse(x,y,checkedText,kind)
+  if not checkedText and control.guard and not control.guard() then return function() end end
+  if control.capture and (kind=="attack" or kind=="move" or kind=="foe" or kind=="rescue") then
+    pending=nil
+    return function() end
+  end
+  return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
+end
+local function enable(v)
+  epoch=epoch+1
+  enabled=v
+  if not v then
+    for _,release in pairs(control.held) do pcall(release) end
+    if control.cancel then control.cancel() end
+  end
+  pending=nil
+  nextTick=0
+  state.Text=v and "Running" or "Paused"
+  toggle.Text=v and "Pause" or "Start"
+  toggle.TextColor3=v and ink or dark
+  toggle.BackgroundColor3=v and rgb(83,60,156) or mint
+  dot.BackgroundColor3=v and mint or muted
+  show(v and "Watching battle" or "Stopped")
+end
+toggle.MouseButton1Click:Connect(function() enable(not enabled) end)
+mode.MouseButton1Click:Connect(function()
+  prefs.assist=not prefs.assist
+  offerKey=nil
+  showMode()
+  log(prefs.assist and "Automatic move learning on" or "Manual move selection")
+end)
+
+local function visible(x)
+  if not x then return false end
+  while x and x~=PlayerGui do
+    if x:IsA("ScreenGui") and not x.Enabled then return false end
+    if x:IsA("GuiObject") and not x.Visible then return false end
+    x=x.Parent
+  end
+  return x==PlayerGui
+end
+local function ready(b)
+  return visible(b) and b.Active and b.Interactable and b.AbsoluteSize.X>0 and b.AbsoluteSize.Y>0
+end
+local function buttons(parent)
+  local t={}
+  if parent then
+    for _,b in ipairs(parent:GetChildren()) do
+      if b:IsA("TextButton") and visible(b) then table.insert(t,b) end
+    end
+  end
+  table.sort(t,function(a,b)
+    local p,q=a.AbsolutePosition,b.AbsolutePosition
+    if p.Y==q.Y then return p.X<q.X end
+    return p.Y<q.Y
+  end)
+  return t
+end
+local function moveId(b)
+  local id
+  for _,x in ipairs(b:GetDescendants()) do
+    if x:IsA("ImageLabel") and x.Name:sub(1,3)=="mv_" and visible(x) then
+      local key=x.Name:sub(4)
+      if id and id~=key then return nil end
+      id=key
+    end
+  end
+  return id
+end
+
+-- Map the game's pixel font to localized move names. Never infer a missing slot.
+local glyphMap={}
+for i,x in ipairs({1,9,17,25,33,41,49,57,65,71,79,87,95,103,111,119,127,135,143,151,159,167,175,183,191,199}) do
+  glyphMap[x]=string.char(96+i)
+end
+for i,x in ipairs({285,386,293,394,300,402,440,409,417,370,421,428,308,316,324,448,456,332,339,433,346,354,362,378,464,472}) do
+  glyphMap[x]=string.char(96+i)
+end
+glyphMap[529]="-"
+glyphMap[499]="."
+local function word(layer,extra)
+  local chars={}
+  for _,x in ipairs(layer:GetChildren()) do
+    if x:IsA("ImageLabel") and x.Visible then
+      local off=x.ImageRectOffset
+      local char=glyphMap[off.X] or (extra and extra[off.X])
+      if off.Y~=0 or not char then return nil end
+      table.insert(chars,char)
+    end
+  end
+  return table.concat(chars)
+end
+local names,byName={},{}
+local function indexMoves()
+  local ok,lang=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.Lang) end)
+  for id,m in pairs(Moves) do
+    if type(m.name)=="string" then
+      local name=m.name
+      if ok and lang and lang.t then
+        local good,result=pcall(lang.t,name)
+        if good and type(result)=="string" then name=result end
+      end
+      names[id]=name
+      local key=name:lower():gsub("%s","")
+      if byName[key]==nil then byName[key]=id else byName[key]=false end
+    end
+  end
+end
+local largeMove,slotPP
+local function readSlot(b)
+  local id=moveId(b)
+  if not Moves[id] then id=nil end
+  local new=false
+  for _,v in ipairs(b:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) then
+      local key=word(v) or largeMove(v)
+      if key=="sandattack" and byName[key]==false then
+        local pp=slotPP(b)
+        if pp==20 then id="areia_nos_olhos" elseif pp==15 then id="areia_olhos" end
+      end
+      if key=="new" then new=true
+      elseif key and byName[key] then
+        if id and id~=byName[key] then return nil,false end
+        id=byName[key]
+      end
+    end
+  end
+  return id,new
+end
+
+local function advise(ids)
+  local slots={}
+  for i=1,5 do
+    local id=ids[i]
+    if not id or not Moves[id] or slots[id] then
+      return nil,"Check slot "..i,"Could not verify all five moves. No change made."
+    end
+    slots[id]=i
+  end
+  local offer=ids[5]
+  local function suggest(id,why)
+    if prefs.keep[id] then return nil,"Protected move",names[id] or id end
+    return slots[id],names[offer] or offer,why
+  end
+  if offer=="golpe_abertura" and slots.chute_simples and slots.collier and slots.mouton_shot then
+    return suggest("chute_simples","Use Opening Strike on entry for a flinch, then Mouton Shot. Collier is a stronger reliable kick. Keep Party Table for its three hits and Flying coverage.")
+  end
+  if offer=="sky_walk" and slots.collier and slots.mouton_shot then
+    return suggest("collier","Speed +2 helps Mouton Shot flinch first. Use Sky Walk before the kick chain. At level 21 it also boosts Concasse.")
+  end
+  if offer=="proteger" and slots.mouton_shot then
+    return nil,"Keep current moves","Protect resets Black Leg Rhythm. Keep your kicks for offense unless you need a defensive turn."
+  end
+  if offer=="concasse" and slots.sky_walk and (slots.collier or slots.party_table_kick_course) then
+    return suggest(slots.collier and "collier" or "party_table_kick_course","Sky Walk into Concasse gives +10% power. Use it within two actions. Keep Mouton Shot for Fighter damage.")
+  end
+  -- Compare complete four-move sets, retaining useful coverage and fast attacks.
+  local function setScore(change)
+    local value,types,cats,top=0,{},{},0
+    for i=1,4 do
+      local m=Moves[i==change and offer or ids[i]]
+      local power=learnScore(m)
+      if power then
+        if m.fakeOut then power=power*.55+27 end
+        if m.selfKO then power=power*.12 end
+        if m.charge==true then power=power*.6 end
+        if (tonumber(m.prio) or 0)>0 then power=power+9 end
+        if m.drain then power=power+6 end
+        if m.foeChance or m.status or m.flinch then power=power+4 end
+        if m.recoil or m.hpCost then power=power-6 end
+        local kind=m.type or "?"
+        if not types[kind] then value=value+27 types[kind]=true end
+        if m.cat and not cats[m.cat] then value=value+10 cats[m.cat]=true end
+        top=math.max(top,power)
+        value=value+power*.55
+      else
+        local stages=m.self or (m.timed and m.timed.stages) or {}
+        local points=9
+        if m.heal or m.stun or m.status=="SLP" then points=32 end
+        if type(stages)=="table" and (stages.atk or stages.spa or stages.spe) then points=23 end
+        if m.chargeOnUse then points=points+7 end
+        value=value+points
+      end
+    end
+    return value+top*.45
+  end
+  local baseline=setScore(0)
+  local best,high=nil,baseline+3
+  for i=1,4 do
+    if not prefs.keep[ids[i]] then
+      local value=setScore(i)
+      if value>high then best,high=i,value end
+    end
+  end
+  if best then
+    return suggest(ids[best],"Improves the four-move set based on power, accuracy, coverage and effects.")
+  end
+  return nil,"Keep current moves","No clear improvement over the current set."
+end
+local advice=box(body,"Advice",14,97,340,164,card,10)
+advice.ZIndex=4
+advice.Visible=false
+local heading=label(advice,"Heading",12,7,316,22,"",14,mint,bold)
+local swapLabel=label(advice,"Swap",12,31,316,36,"",13,ink,bold)
+swapLabel.TextWrapped=true
+local reason=label(advice,"Reason",12,69,316,88,"",13,muted)
+reason.TextWrapped=true
+reason.TextYAlignment=Enum.TextYAlignment.Top
+local function learn(ag)
+  advice.Visible=prefs.assist
+  if not prefs.assist then show("Manual move selection") return end
+  if not next(names) then indexMoves() end
+  local pr=ag:FindFirstChild("Prancha")
+  local slots=buttons(pr and pr:FindFirstChild("GolpeNovo"))
+  local ids={}
+  local marked=false
+  if #slots==5 then
+    for i,b in ipairs(slots) do
+      local id,isNew=readSlot(b)
+      ids[i]=id
+      if isNew then
+        if i~=5 then ids={} break end
+        marked=true
+      end
+    end
+  end
+  if not marked then ids[5]=nil end
+  local slot,title,why=advise(ids)
+  local msg=slot and ("Forget slot %d: %s"):format(slot,names[ids[slot]] or ids[slot]) or (title:find("Check slot") and "Reading moves" or "Keep current moves")
+  heading.Text=slot and ("Learn "..title) or title
+  swapLabel.Text=msg
+  reason.Text=why
+  local key=heading.Text.." / "..msg
+  if key~=offerKey then log(key) offerKey=key end
+  show(key)
+  return slot,ids,slots,pr
+end
+
+local function letters(root)
+  local t={}
+  if not root then return "" end
+  for _,x in ipairs(root:GetDescendants()) do
+    if x:IsA("ImageLabel") and x.Parent.Name=="Miolo" and x.Visible and x.Parent.Visible then
+      table.insert(t,x.ImageRectOffset.X..":"..x.ImageRectOffset.Y)
+    end
+  end
+  return table.concat(t,",")
+end
+local question="283:67,164:94,180:94,180:94,237:94,14:94,49:94,38:94,75:94,164:94,187:94,474:67,151:94,1:67,1:94,164:94,498:67,14:94,1:94,309:94"
+-- Pixel font signatures for "is about to send out" and "Will you switch Animon?"
+local intro="164:94,38:94,461:67,114:94,14:94,49:94,187:94,187:94,14:94,38:94,485:67,1:94,127:94,14:94,49:94,187:94"
+local function trainerPrompt(d)
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local choice=d:FindFirstChild("Escolha")
+  local menu=choice and choice:FindFirstChild("Menu")
+  if not visible(box) or not visible(menu) then return end
+  local text=letters(box)
+  if text:sub(-#question)~=question or not text:find(intro,1,true) then return end
+  local yes,no
+  local list=buttons(menu)
+  if #list~=2 then return end
+  for _,b in ipairs(list) do
+    local s=letters(b)
+    if s=="309:67,53:67,231:67" then yes=b end
+    if s=="166:67,179:67" then no=b end
+  end
+  if yes and no then return no,yes end
+end
+
+local digits={[207]="0",[215]="1",[221]="2",[229]="3",[237]="4",
+  [245]="5",[253]="6",[261]="7",[269]="8",[277]="9",[550]="/"}
+local function decodeHP(s)
+  local str=""
+  for token in s:gmatch("[^,]+") do
+    local digit=digits[tonumber(token:match("^(%d+):0$"))]
+    if not digit then return end
+    str=str..digit
+  end
+  local a,b=str:match("^(%d+)/(%d+)$")
+  a,b=tonumber(a),tonumber(b)
+  if a and b and b>0 and a<=b then return a,b end
+end
+-- The battle font and the learning font use different glyph atlases.
+local battleGlyph={}
+for i,x in ipairs({1,14,27,40,53,66,79,92,105,114,127,140,153,166,179,192,205,218,231,244,257,270,283,296,309,322}) do
+  battleGlyph[x..":67"]=string.char(96+i)
+end
+for i,x in ipairs({461,114,474,127,485,140,0,151,164,0,169,180,498,1,14,0,0,27,38,187,49,0,0,0,237,0}) do
+  if x>0 then battleGlyph[x..((i==1 or i==3 or i==5 or i==13) and ":67" or ":94")]=string.char(96+i) end
+end
+local function battleName(signature)
+  local chars={}
+  for token in signature:gmatch("[^,]+") do
+    if not battleGlyph[token] then return nil end
+    chars[#chars+1]=battleGlyph[token]
+  end
+  return table.concat(chars)
+end
+-- Only authorize confirmations matching the visible five-slot decision.
+battleGlyph["250:94"]="j"
+battleGlyph["198:94"]="g"
+battleGlyph["62:94"]="v"
+battleGlyph["211:94"]="p"
+battleGlyph["394:94"]="'"
+battleGlyph["309:94"]="?"
+battleGlyph["75:94"]="w"
+local function plain(s)
+  return (s or ""):lower():gsub("%s+","")
+end
+local function confirmMove(cf,oldName,newName)
+  local panel=cf:FindFirstChild("Painel")
+  if not visible(panel) then return end
+  local message=""
+  local yes,no
+  for _,x in ipairs(panel:GetDescendants()) do
+    if x.Name=="Miolo" and visible(x) then
+      local sig=letters(x)
+      local s=battleName(sig)
+      if s and s~="newmove" and s~="yes" and s~="no" then message=message..s end
+    end
+  end
+  for _,b in ipairs(buttons(panel)) do
+    local s=battleName(letters(b))
+    if s=="yes" then yes=b elseif s=="no" then no=b end
+  end
+  if not yes or not no or not ready(yes) then return end
+  if oldName and message=="forget"..plain(oldName).."andlearn"..plain(newName).."?" then return yes end
+  if not oldName and (message=="giveuponlearning"..plain(newName).."?" or message=="don'tlearn"..plain(newName).."?") then return yes end
+end
+local learnAttempt
+local function autoLearn(ag,cf)
+  local slot,ids,slots,pr=learn(ag)
+  if not prefs.assist or not enabled or not ids or not ids[5] then return end
+  for i=1,5 do if not ids[i] or not names[ids[i]] then return end end
+  local offer=names[ids[5]]
+  local old=slot and names[ids[slot]]
+  local action=old and ("Replace "..old.." with "..offer) or ("Keep moves, skip "..offer)
+  local target
+  local confirming=visible(cf)
+  if confirming then
+    target=confirmMove(cf,old,offer)
+    if not target then show("Checking confirmation: "..offer) return end
+  elseif slot then
+    target=slots[slot]
+  else
+    for _,b in ipairs(buttons(pr)) do
+      if battleName(letters(b))=="don'tlearn" then target=b break end
+    end
+  end
+  if not target or not ready(target) or UIS:GetFocusedTextBox() then return end
+  local now=os.clock()
+  if learnAttempt and learnAttempt.button==target and learnAttempt.action==action then
+    if now-learnAttempt.at<1.25 then return end
+    if learnAttempt.count>=3 then show("Learning prompt unchanged: "..offer) return end
+  else
+    learnAttempt={button=target,action=action,count=0}
+  end
+  local center=target.AbsolutePosition+target.AbsoluteSize*.5
+  local hits=PlayerGui:GetGuiObjectsAtPosition(center.X,center.Y)
+  local hit=false
+  for _,x in ipairs(hits) do
+    if x==target or x:IsDescendantOf(target) then hit=true break end
+    if x.Active then break end
+  end
+  if not hit then show("Learning button covered") return end
+  local point=center+GuiService:GetGuiInset()
+  local token=epoch
+  VIM:SendMouseMoveEvent(point.X,point.Y,game)
+  task.wait(.12)
+  if not alive or not enabled or epoch~=token or not prefs.assist or not ready(target) or not visible(ag) then return end
+  if (center-target.AbsolutePosition-target.AbsoluteSize*.5).Magnitude>2 then return end
+  local d=ag.Parent
+  if visible(d:FindFirstChild("Confirmar"))~=confirming then return end
+  for i=1,5 do
+    local id,isNew=readSlot(slots[i])
+    if id~=ids[i] or isNew~=(i==5) then return end
+  end
+  if confirming and confirmMove(cf,old,offer)~=target then return end
+  if slot and prefs.keep[ids[slot]] then return end
+  learnAttempt.at=now
+  learnAttempt.count=learnAttempt.count+1
+  show(action)
+  log((confirming and "Confirming: " or "Selecting: ")..action)
+  local release=control.mouse(point.X,point.Y)
+  task.wait(.08)
+  release()
+end
+
+largeMove=function(layer) return battleName(letters(layer)) end
+slotPP=function(b)
+  for _,x in ipairs(b:GetDescendants()) do
+    if x.Name=="Miolo" then
+      local sig=letters(x)
+      if sig:sub(1,12)=="119:0,119:0," then
+        local _,cap=decodeHP(sig:sub(13))
+        return cap
+      end
+    end
+  end
+end
+battleGlyph["88:94"]="x"
+battleGlyph["75:94"]="w"
+battleGlyph["334:94"]="-"
+battleGlyph["27:121"]=utf8.char(233)
+function control.moveLabel(sig,cap)
+  local clipped=sig:sub(-7)==",452:94"
+  local raw=clipped and sig:sub(1,-8) or sig
+  local exact=battleName(raw)
+  if exact and not clipped and byName[exact] then return byName[exact] end
+  local chars,missing={},0
+  for token in raw:gmatch("[^,]+") do
+    local ch=battleGlyph[token]
+    if not ch then missing=missing+1 ch="." else ch=ch:gsub("(%W)","%%%1") end
+    chars[#chars+1]=ch
+  end
+  if #chars<6 or missing>1 or (missing>0 and (not cap or #chars<8)) then return end
+  local pat="^"..table.concat(chars)..(clipped and "" or "$")
+  local found
+  for label,id in pairs(byName) do
+    if label:match(pat) then
+      if not id then
+        if not cap then return end
+        for candidate,name in pairs(names) do
+          if plain(name)==label and Moves[candidate] and Moves[candidate].pp==cap then
+            if found and found~=candidate then return end
+            found=candidate
+          end
+        end
+      elseif not cap or not Moves[id] or not Moves[id].pp or cap==Moves[id].pp then
+        if found and found~=id then return end
+        found=id
+      end
+    end
+  end
+  return found
+end
+local function battleOption(b)
+  local id=moveId(b)
+  local pp=tonumber(b:GetAttribute("PP"))
+  local factor=tonumber(b:GetAttribute("Effectiveness"))
+  local normal,cursed=false,false
+  for _,x in ipairs(b:GetDescendants()) do
+    if x.Name=="Miolo" and visible(x) then
+      local sig=letters(x)
+      -- The curse replaces the PP text while the button remains interactive.
+      if x.Parent.Name=="TextoPixel" and word(x)=="cursed" then
+        cursed=true
+      elseif sig:sub(1,12)=="119:0,119:0," then
+        pp=decodeHP(sig:sub(13)) or pp
+      elseif not Moves[id] and x.Parent.Name=="Texto" and sig~="" then
+        if not next(names) then indexMoves() end
+        id=control.moveLabel(sig,slotPP(b)) or id
+        if not id and battleName(sig)=="waterjet" then
+          local cap=slotPP(b)
+          if cap==35 then id="rim_jato_agua" elseif cap==30 then id="jato_agua" end
+        end
+        if not id and battleName(sig)=="sandattack" then
+          local cap=slotPP(b)
+          if cap==20 then id="areia_nos_olhos" elseif cap==15 then id="areia_olhos" end
+        end
+      end
+    elseif x:IsA("TextLabel") and visible(x) then
+      if plain(x.Text)=="cursed" then cursed=true end
+      pp=tonumber(x.Text:match("^%s*(%d+)%s*/%s*%d+%s*$") or x.Text:upper():match("PP%s*:?%s*(%d+)")) or pp
+    elseif x.Name=="eff_normal" and visible(x) then normal=true
+    elseif x.Name=="eff_super" and visible(x) then factor=factor or 2
+    elseif x.Name=="eff_weak" and visible(x) then factor=factor or .5
+    elseif x.Name=="eff_immune" and visible(x) then factor=0 end
+  end
+  local bar=b:FindFirstChild("bar",true)
+  local filled=visible(bar) and bar.AbsoluteSize.X>0
+  local usable=not cursed and ready(b) and (not pp or pp>0) and (not factor or factor>0)
+  return {button=b,id=id,ready=usable,cursed=cursed,pp=pp,factor=factor,normal=normal,filled=filled}
+end
+
+-- Estimate relative move strength from public species data and the active HUD.
+local matchup={}
+-- Store only move identifiers. Current PP and temporary curses are battle state.
+matchup.book={}
+matchup.empty={}
+function matchup.identity(who,level,cap)
+  if who and level and cap and level>0 and cap>0 then
+    return who.."|"..level.."|"..cap
+  end
+end
+-- A level-up changes both fields. Only reuse a unique nearby earlier record.
+function matchup.lookup(who,level,cap)
+  local exact=matchup.identity(who,level,cap)
+  if not exact or matchup.book[exact] then return exact end
+  local found
+  for key in pairs(matchup.book) do
+    local n,l,h=key:match("^([^|]+)|(%d+)|(%d+)$")
+    if n==who then
+      local levels=level-tonumber(l)
+      local gain=cap-tonumber(h)
+      if levels>0 and levels<=3 and gain>=0 and gain<=6*levels then
+        if found then return exact end
+        found=key
+      end
+    end
+  end
+  return found or exact
+end
+function matchup.stats(box)
+  if not box then return end
+  local level,hp,cap
+  for _,v in ipairs(box:GetDescendants()) do
+    if v.Name=="Miolo" and v.Visible then
+      local s=letters(v)
+      local n,max=decodeHP(s)
+      if n then hp,cap=n,max end
+      local lv=s:match("^87:0,354:0,(.+)$")
+      if lv then level=decodeHP(lv..",550:0,277:0,277:0,277:0") end
+    end
+  end
+  return level,hp,cap
+end
+function matchup.loadBook()
+  if not LP or not LP.UserId then return end
+  local path="AnimemonMoves_v1_"..LP.UserId..".json"
+  matchup.file=path
+  _G.AnimemonMoveBooks=_G.AnimemonMoveBooks or {}
+  local cache=_G.AnimemonMoveBooks
+  if cache[path] then matchup.book=cache[path] return end
+  cache[path]=matchup.book
+  if type(isfile)~="function" or type(readfile)~="function" or type(writefile)~="function" then
+    matchup.file=nil log("Move memory: session only") return
+  end
+  local ok=pcall(function()
+    if not isfile(path) then return end
+    local saved=game:GetService("HttpService"):JSONDecode(readfile(path))
+    for key,row in pairs(saved) do
+      if type(key)=="string" and type(row)=="table" then
+        local clean={}
+        for i=1,4 do
+          local id=row[tostring(i)]
+          if type(id)=="string" and Moves[id] then clean[tostring(i)]=id end
+        end
+        if next(clean) then matchup.book[key]=clean end
+      end
+    end
+  end)
+  if not ok then matchup.file=nil log("Could not read move memory. Using session only.") end
+end
+function matchup.saveBook()
+  if not matchup.file then return end
+  local ok=pcall(function()
+    writefile(matchup.file,game:GetService("HttpService"):JSONEncode(matchup.book))
+  end)
+  if not ok then matchup.file=nil log("Could not save move memory. Using session only.") end
+end
+function matchup.remember(key,slots)
+  if not key or #slots~=4 then return end
+  local row=matchup.book[key] or {}
+  local changed=false
+  local who,level,cap=key:match("^([^|]+)|(%d+)|(%d+)$")
+  local prior=who and matchup.lookup(who,tonumber(level),tonumber(cap))
+  if prior and prior~=key then
+    for k,v in pairs(matchup.book[prior]) do row[k]=v end
+  end
+  for i,o in ipairs(slots) do
+    if o.id and Moves[o.id] then
+      if row[tostring(i)]~=o.id then row[tostring(i)]=o.id changed=true end
+      matchup.empty[key]=matchup.empty[key] or {}
+      if o.pp~=nil then matchup.empty[key][o.id]=o.pp==0 end
+    end
+  end
+  if changed or (prior and prior~=key and next(row)) then
+    if prior and prior~=key then
+      if matchup.history then matchup.history:promote(prior,key) end
+      matchup.book[prior]=nil
+      matchup.empty[prior]=nil
+    end
+    matchup.book[key]=row
+    matchup.saveBook()
+    log("Moves updated: "..key)
+  end
+end
+
+function matchup.read()
+  local canvas=getCanvas()
+  local battle=canvas and canvas:FindFirstChild("Battle")
+  local scene=battle and battle:FindFirstChild("Batalha")
+  local hud=scene and scene:FindFirstChild("HUD")
+  if not visible(hud) or not Data.Species then return end
+  if not matchup.dex then
+    local dex={}
+    matchup.labels={}
+    local ok,lang=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.Lang) end)
+    for _,s in pairs(Data.Species) do
+      if type(s)=="table" and type(s.name)=="string" then
+        local name=s.name
+        if ok and lang and lang.t then
+          local good,translated=pcall(lang.t,name)
+          if good and type(translated)=="string" then name=translated end
+        end
+        matchup.labels[s]=name
+        local key=plain(name)
+        for _,alias in ipairs({key,plain(s.name)}) do
+          if dex[alias]==nil or dex[alias]==s then dex[alias]=s else dex[alias]=false end
+        end
+      end
+    end
+    matchup.dex=dex
+  end
+  local function identify(box)
+    if not visible(box) then return end
+    for _,v in ipairs(box:GetDescendants()) do
+      if v.Name=="Miolo" and visible(v) then
+        local key=word(v) or ""
+        local s=matchup.dex[key] or matchup.dex[key:gsub("z","j")]
+        if s then return s end
+      end
+    end
+  end
+  for _,box in ipairs(hud:GetChildren()) do
+    if visible(box) and (box.Name:match("^foeBox%d+$") or box.Name:match("^playerBox%d+$")) then
+      return nil,nil,hud,matchup.team(hud,identify)
+    end
+  end
+  return identify(hud:FindFirstChild("playerBox")),identify(hud:FindFirstChild("foeBox")),hud
+end
+function matchup.range(s,fn)
+  if not s then return end
+  local lo=fn(s)
+  if not lo then return end
+  local hi=lo
+  for _,form in pairs(s.forms or {}) do
+    local n=fn(form)
+    if not n then return end
+    lo,hi=math.min(lo,n),math.max(hi,n)
+  end
+  return lo,hi
+end
+function matchup.strikes(m)
+  if type(m.hitPowers)=="table" and #m.hitPowers>0 then
+    local sum=0
+    for _,p in ipairs(m.hitPowers) do sum=sum+(tonumber(p) or 0) end
+    if sum>0 and tonumber(m.power) and m.power>0 then return sum/m.power,#m.hitPowers end
+  end
+  local n=math.max(1,tonumber(m.hits) or 1)
+  return n,n
+end
+function matchup.rank(o,m,player,foe)
+  if matchup.history and matchup.history:blocked(foe,o.id,not o.preview and (o.factor or o.normal)) then
+    o.effective=0 o.blocked=true
+    return
+  end
+  local factor=o.factor
+  if factor==nil and o.normal then factor=1 end
+  local source=factor and "UI" or nil
+  if not factor and m and m.type and Data.effectiveness and foe then
+    local lo,hi=matchup.range(foe,function(s)
+      if type(s.types)~="table" or not s.types[1] then return end
+      local ok,n=pcall(Data.effectiveness,m.type,s.types)
+      if ok then return tonumber(n) end
+    end)
+    if lo and lo==hi then factor=lo source="chart"
+    elseif o.duo and lo and hi then
+      factor=lo*.75+hi*.25
+      source="form estimate"
+    end
+  end
+  o.effective=factor
+  if factor==0 then return end
+  local power=score(m,factor)
+  if not m and factor and factor>1 then return 40*factor,"unreadable move, "..factor.."x "..source.." (estimate)" end
+  if not power then return m and -2 or o.normal and -.5 or -1 end
+  if m.fakeOut and not o.entry then return -3 end
+  local value=power*matchup.strikes(m)
+  local bonus=matchup.range(player,function(s)
+    for _,t in ipairs(s.types or {}) do if t==m.type then return 1.5 end end
+    return 1
+  end)
+  value=value*(bonus or 1)
+  -- Use a bounded estimate only when physical vs special is known.
+  if player and foe and (m.cat=="fis" or m.cat=="esp") then
+    local function stat(s,k)
+      local lo,hi=matchup.range(s,function(f) return f.base and tonumber(f.base[k]) end)
+      if lo then return (lo+hi)/2 end
+    end
+    local physical=m.cat=="fis"
+    local atk=stat(player,physical and "atk" or "spa")
+    local def=stat(foe,physical and "def" or "spd")
+    if atk and def and def>0 then value=value*math.min(2,math.max(.5,(atk+20)/(def+20))) end
+  end
+  local reason=(foe and (matchup.labels and matchup.labels[foe] or foe.name) or "Foe").." "..(source and (factor.."x "..source) or "unknown matchup")
+  if bonus==1.5 then reason=reason.." + same type" end
+  return value,reason
+end
+-- One record per submitted turn. A PP decrease confirms that a move was spent.
+function matchup.health(box)
+  if not visible(box) then return end
+  local panel=box:FindFirstChild("Painel") or box
+  local bar
+  for _,v in ipairs(panel:GetDescendants()) do
+    if visible(v) then
+      if v.Name=="Miolo" then
+        if v.Parent:FindFirstChild("Rastro") and v.Parent.AbsoluteSize.X>0 then
+          bar=v.AbsoluteSize.X/v.Parent.AbsoluteSize.X
+        end
+        local sig=letters(v)
+        local n,cap=decodeHP(sig)
+        if n then return n/cap end
+        local pct=sig:match("^(.-),578:0$")
+        if pct then
+          n=decodeHP(pct..",550:0,215:0,207:0,207:0")
+          if n then return n/100 end
+        end
+      elseif v:IsA("GuiObject") and (v.Name=="hpFill" or v.Name=="HealthFill" or
+        (v.Name:lower()=="fill" and v.Parent.Name:lower():find("hp"))) then
+        local width=v.Parent.AbsoluteSize.X
+        if width>0 then bar=v.AbsoluteSize.X/width end
+      end
+    end
+  end
+  if bar and bar>=0 and bar<=1 then return bar end
+end
+
+function matchup.context(player,foe,hud,slots)
+  local t={player=player,foe=foe,hud=hud}
+  if not hud then return t end
+  t.hp=matchup.health(hud:FindFirstChild("playerBox"))
+  t.enemy=matchup.health(hud:FindFirstChild("foeBox"))
+  if not player or not foe then return t end
+  local last=matchup.last
+  if not last or last.hud~=hud or last.player~=player or last.foe~=foe then return t end
+  t.used=last.used
+  for _,o in ipairs(slots) do
+    if o.id and o.id==last.id and o.pp and last.pp and o.pp<last.pp then
+      t.missed=last.missed and last.id or nil
+      if last.passive then t.defense=.65 end
+      if last.plan then t.used=true t.follow=last.plan end
+      if last.damage and last.hp and last.enemy and t.hp and t.enemy then
+        t.loss=math.max(0,last.hp-t.hp)
+        t.dealt=last.enemy-t.enemy
+        t.previous=last.id
+      end
+      break
+    end
+  end
+  return t
+end
+
+-- Local battle journal. No UI objects, chat or account credentials are serialized.
+do
+  local h={rows={},finishes={},roots={},samples=0,count=0,serial=0,enabled=true}
+  matchup.history=h
+  function h:status()
+    if self.label then
+      self.label.Text=(self.failed and "Save error" or self.path and "Logging" or "Session only").."  /  "..self.samples.." samples"
+    end
+  end
+  function h:append(path,record)
+    if not self.path then return end
+    local ok=pcall(function()
+      local line=self.json:JSONEncode(record).."\n"
+      if isfile(path) then appendfile(path,line) else writefile(path,line) end
+    end)
+    if not ok and not self.failed then
+      self.failed=true self:status()
+      log("Battle history write failed. Check local storage.")
+    end
+    return ok
+  end
+  h.catchData={} h.catchCount=0 h.catchScale=1
+  function h:catchKey(hero,foe,level,id,eff)
+    if hero and foe and level and id and eff then return table.concat({hero,foe,level,id,eff},"/") end
+  end
+  -- Keep a move tied to the actor who actually used it, including enemy-first turns.
+  h.blocks={} h.liveBlocks={} h.resists={} h.proven={} h.enemyMoves={}
+  function h:trackResult(bank,v,live)
+    if not v.session or not v.battle or not v.turn then return end
+    local ev=v.event
+    if ev=="move_attempt" then
+      bank.pendingMove=nil
+      if v.capture or v.target or type(v.hero)~="string" or type(v.foe)~="string"
+        or type(v.move)~="string" or not Moves[v.move] then return end
+      local who=v.hero:match("^([^|]+)|")
+      if not who or v.foe=="" or v.foe=="?" then return end
+      bank.pendingMove={session=v.session,battle=v.battle,turn=v.turn,who=plain(who),
+        foe=plain(v.foe),id=v.move,key=plain(v.foe).."/"..v.move}
+      return
+    end
+    local a=bank.pendingMove
+    if not a or a.session~=v.session or a.battle~=v.battle or a.turn~=v.turn then return end
+    local text=type(v.glyphText)=="string" and plain(v.glyphText):gsub("[^%a]","") or ""
+    if ev=="move_message" then
+      local actor,move=text:match("^(.-)used(.+)$")
+      a.ours=actor and actor==a.who:gsub("[^%a]","")
+      a.enemy=nil
+      if actor and not a.ours then
+        local name=actor:gsub("^thefoes",""):gsub("^thewild",""):gsub("^theopposing",""):gsub("^enemy","")
+        if name==a.foe:gsub("[^%a]","") then
+          a.enemy=a.foe.."/"..move
+          if live then self.enemyMoves[a.enemy]=true end
+        end
+      end
+    elseif ev=="failed_action" then
+      local target=text:match("^itdoesntaffect(.+)$") or text:match("^ithasnoeffecton(.+)$")
+      if not target then return end
+      local foe=target:match("^thefoes(.+)$") or target:match("^thewild(.+)$") or target:match("^theopposing(.+)$") or target:match("^enemy(.+)$")
+      if a.ours and foe and foe==a.foe:gsub("[^%a]","") then
+        bank.blocks=bank.blocks or {} bank.blocks[a.key]=true
+        if live then
+          self.liveBlocks[a.key]=true
+          log("Immune: "..a.foe.." / "..(names[a.id] or a.id))
+        end
+      elseif a.enemy and not foe and target==a.who:gsub("[^%a]","") then
+        bank.resists=bank.resists or {} bank.resists[a.enemy.."/"..a.who]=true
+      end
+    elseif (ev=="sample" or (ev=="full_hp_result" and v.oneShot==true)) and bank==self then
+      self.proven[a.key]=true
+    end
+  end
+  function h:blocked(foe,id,ui)
+    if not foe or not foe.name or not id then return false end
+    local key=plain(foe.name).."/"..id
+    if self.liveBlocks[key] then return true end
+    if ui or self.proven[key] or not self.enabled then return false end
+    return self.blocks[key] or (prefs.shared~=false and self.shared and self.shared.blocks and self.shared.blocks[key])
+  end
+  function h:resisted(who,foe)
+    if not self.enabled or not foe or not foe.name then return false end
+    local prefix=plain(foe.name).."/"
+    for move in pairs(self.enemyMoves) do
+      if move:sub(1,#prefix)==prefix then
+        local key=move.."/"..plain(who)
+        if self.resists[key] or (prefs.shared~=false and self.shared and self.shared.resists and self.shared.resists[key]) then return true end
+      end
+    end
+    return false
+  end
+  function h:observeCatch(v)
+    if not v.session or not v.battle or not v.turn then return end
+    local k=v.event
+    if k=="move_attempt" then
+      self.catchPending=nil
+      if v.target or v.hits~=1 or not v.expected or v.expected<=0 then return end
+      local key=self:catchKey(v.hero,v.foe,v.level,v.move,v.effectiveness)
+      if not key then return end
+      local g=self.catchData[key] or {n=0,peak=0,low=1}
+      self.catchData[key]=g
+      self.catchPending={v=v,g=g}
+      return
+    end
+    local p=self.catchPending
+    if not p then return end
+    local a,g=p.v,p.g
+    if a.session~=v.session or a.battle~=v.battle or a.turn~=v.turn then return end
+    if k=="opponent_ko" then g.ko=true
+    elseif k=="defense_seen" or k=="player_miss" or k=="failed_action" then p.skip=true
+    elseif k=="pp_confirmed" then
+      self.catchPending=nil
+      local n=v.netEnemyLoss
+      if not p.skip and not v.excluded and a.move==v.move and a.pp and a.pp-1==v.pp
+        and n and n>0 and v.enemyHP and v.enemyHP>0 and a.enemyHP and a.enemyHP<=1
+        and math.abs(a.enemyHP-v.enemyHP-n)<.001 then
+        self.catchCount=self.catchCount+1
+        self.catchScale=math.max(self.catchScale,n/a.expected)
+        g.n=g.n+1 g.peak=math.max(g.peak,n) g.low=math.min(g.low,n)
+      end
+    end
+  end
+  function h:readCatch()
+    if not self.path or type(listfiles)~="function" then return end
+    local files=listfiles(self.path)
+    table.sort(files)
+    for _,file in ipairs(files) do
+      if file:match("%d%d%d%d%-%d%d%-%d%d%.jsonl$") and not file:find("Imports",1,true) then
+        for line in readfile(file):gmatch("[^\r\n]+") do
+          local ok,v=pcall(self.json.JSONDecode,self.json,line)
+          if ok and type(v)=="table" then self:trackResult(self,v,false) self:observeCatch(v) end
+        end
+      end
+    end
+    self.catchPending=nil
+  end
+  function h:event(kind,t)
+    t=t or {}
+    t.event=kind t.time=os.time() t.session=self.session or "live" t.battle=self.active
+    self:trackResult(self,t,true)
+    if not self.path then return end
+    self.serial=self.serial+1 t.seq=self.serial
+    self:observeCatch(t)
+    self:append(self.path..os.date("!%Y-%m-%d")..".jsonl",t)
+  end
+  h.groups={}
+  function h:group(key,create)
+    if not key then return end
+    local hero,band,id,eff=key:match("^([^/]+)/.+/(%d+)/([^/]+)/([^/]+)$")
+    if not hero then return end
+    local k=table.concat({hero,band,id,eff},"/")
+    local group=self.groups[k]
+    if not group and create then
+      group={n=0,total=0,wins=0,full=0}
+      self.groups[k]=group
+    end
+    return group
+  end
+  function h:add(k,r)
+    if type(k)~="string" or type(r)~="number" or not (r>=.5 and r<=1.5) then return end
+    local g=self:group(k,true)
+    if g then g.n=g.n+1 g.total=g.total+r end
+    local row=self.rows[k] or {n=0,mean=1}
+    row.n=row.n+1
+    row.mean=row.mean+(r-row.mean)/math.min(24,row.n)
+    self.rows[k]=row self.samples=self.samples+1
+  end
+  function h:countFinish(key,ko)
+    if type(key)~="string" or type(ko)~="boolean" then return end
+    local g=self:group(key,true)
+    if g then g.full=g.full+1 if ko then g.wins=g.wins+1 end end
+    local r=self.finishes[key] or {wins=0,n=0}
+    self.finishes[key]=r
+    r.n=r.n+1
+    if ko then r.wins=r.wins+1 self.samples=self.samples+1 end
+  end
+  function h:recordFinish(t,ko)
+    if not self.enabled or not t or not t.memoryKey or t.capture or t.noisy or t.recorded or t.duo
+      or t.enemy~=1 or (ko and not t.usedConfirmed) then return end
+    t.recorded=true
+    self:countFinish(t.memoryKey,ko)
+    self:append(self.memory,{key=t.memoryKey,ko=ko,time=os.time(),session=self.session,battle=self.active,turn=t.number})
+    self:event("full_hp_result",{turn=t.number,oneShot=ko,move=t.id})
+    self:status()
+  end
+  function h:promote(prior,key)
+    local root=self.roots[prior] or prior
+    if self.roots[key] and self.roots[key]~=root then return end
+    self.roots[key]=root
+    self:append(self.memory,{hero=key,root=root})
+  end
+  -- Read-only imports. Rebuilding from the source files keeps imports reversible.
+  h.localSessions={}
+  function h:sourceTurn(v)
+    if type(v.session)~="string" or #v.session>64 or not v.session:match("^[%w%-]+$")
+      or self.localSessions[v.session] then return end
+    for _,n in ipairs({v.battle or false,v.turn or false}) do
+      if type(n)~="number" or n<1 or n>10000000 or n%1~=0 then return end
+    end
+    return v.session..":"..v.battle..":"..v.turn
+  end
+  function h:sharedKey(hero,foe,id,eff)
+    local key=type(hero)=="string" and hero:match("^([^|/]+)|%d+|%d+$")
+    if not key or #hero>100 or type(foe)~="string" or #foe>100 or foe=="" or foe=="?"
+      or type(id)~="string" or not Moves[id] or type(eff)~="number" or not (eff>0 and eff<=16) then return end
+    return table.concat({plain(key),plain(foe),id,string.format("%.4g",eff)},"/")
+  end
+  function h:sharedRecord(v,attempts)
+    if type(v)~="table" then return end
+    local ref=self:sourceTurn(v)
+    if not ref then return end
+    if v.event=="move_attempt" then
+      attempts[ref]=nil
+      if v.capture or v.target or type(v.expected)~="number" or not (v.expected>0)
+        or type(v.level)~="number" or not (v.level>=1 and v.level<=10000) then return end
+      local factor=v.effectiveness
+      if not factor and type(v.decision)=="string" then
+        factor=tonumber(v.decision:match(" (%d+%.?%d*)x UI") or v.decision:match(" (%d+%.?%d*)x chart"))
+      end
+      local key=self:sharedKey(v.hero,v.foe,v.move,factor)
+      if key then attempts[ref]={key=key,level=tonumber(v.hero:match("|(%d+)|")),band=math.floor(v.level/5),full=v.enemyHP==1} end
+      return
+    end
+    local a,ratio,ko
+    if v.event=="sample" or v.event=="full_hp_result" then
+      a=attempts[ref]
+      if not a then return end
+      if v.event=="sample" then ratio=v.ratio elseif a.full then ko=v.oneShot end
+    elseif v.event==nil and type(v.key)=="string" and #v.key<320 then
+      local hero,foe,band,id,eff=v.key:match("^([^/]+)/(.+)/(%d+)/([^/]+)/([%d%.]+)$")
+      local key=self:sharedKey(hero,foe,id,tonumber(eff))
+      if not key then return end
+      a={key=key,level=tonumber(hero:match("|(%d+)|")),band=tonumber(band)}
+      ratio,ko=v.ratio,v.ko
+    else return end
+    if not a.level or a.level<1 or a.level>10000 or a.band>2000 then return end
+    if type(ratio)=="number" and ratio>=.5 and ratio<=1.5 and ko==nil then return ref,a,ratio end
+    if type(ko)=="boolean" and ratio==nil then return ref,a,nil,ko end
+  end
+  function h:ingest(pool,attempts,v)
+    if type(v)=="table" and self:sourceTurn(v) then self:trackResult(pool,v,false) end
+    local ref,a,ratio,ko=self:sharedRecord(v,attempts)
+    if not ref then return end
+    local token=ref..(ratio and ":damage" or ":finish")
+    if pool.seen[token] then pool.duplicates=pool.duplicates+1 return end
+    pool.seen[token]=true
+    if not pool.seen[ref] then pool.seen[ref]=true pool.count=pool.count+1 end
+    local rows=pool.rows[a.key] or {}
+    pool.rows[a.key]=rows
+    local bucket=a.level..":"..a.band
+    local row=rows[bucket] or {level=a.level,band=a.band,total=0,n=0,full=0,ko=0}
+    rows[bucket]=row
+    if ratio then row.total=row.total+ratio row.n=row.n+1
+    else row.full=row.full+1 if ko then row.ko=row.ko+1 end end
+  end
+  function h:sharedBoost(t,o)
+    if prefs.shared==false or not self.shared or not t.foe or not t.level or not t.enemyLevel or t.enemyLevel<1 then return end
+    local rows=self.shared.rows[self:sharedKey(t.key,t.foe.name,o.id,o.effective)]
+    if not rows then return end
+    local total,n,full,ko=0,0,0,0
+    local band=math.floor(t.enemyLevel/5)
+    for _,r in pairs(rows) do
+      -- Ratios are level-normalized. Raw finishes require a similar level advantage.
+      local gap=math.abs(r.level-t.level)
+      if math.abs(r.level/(r.band*5+2.5)-t.level/t.enemyLevel)<=.3 then
+        total=total+r.total n=n+r.n
+      end
+      if gap<=4 and r.band==band and r.level<=t.level+2 then full=full+r.full ko=ko+r.ko end
+    end
+    local delta=0
+    if n>=3 then delta=(total-n)/(n+10) end
+    if t.enemy==1 and full>=3 and ko/full>=.8 then delta=delta+.025
+    elseif t.enemy==1 and full>=5 and ko==0 then delta=delta-.025 end
+    if delta~=0 then return math.max(-.05,math.min(.05,delta)) end
+  end
+  function h:paintShared()
+    if self.sharedLabel then
+      self.sharedLabel.Text=self.loading and "Reading logs..." or ("Shared: "..(prefs.shared==false and "Off" or "On").."  ("..(self.shared and self.shared.count or 0)..")")
+      self.sharedLabel.TextColor3=prefs.shared==false and muted or mint
+    end
+  end
+  function h:importLogs(manual)
+    if self.loading then return end
+    if not self.path or type(listfiles)~="function" then
+      if manual then log("Shared logs need local file access.") end
+      return
+    end
+    self.loading=true self:paintShared()
+    task.spawn(function()
+      local pool={rows={},seen={},count=0,duplicates=0,files=0,bad=0}
+      local ok=pcall(function()
+        local dir=self.path.."Imports"
+        if not isfolder(dir) then makefolder(dir) end
+        local files={}
+        for _,file in ipairs(listfiles(dir)) do
+          local base=file:match("([^/\\]+)$")
+          if base and base:lower():match("%.jsonl$") and not base:find(":",1,true) then
+            files[#files+1]=dir.."/"..base
+          end
+        end
+        table.sort(files)
+        local lines=0
+        for _,file in ipairs(files) do
+          if not alive then return end
+          if isfile(file) then
+            pool.pendingMove=nil
+            local attempts={}
+            local data=readfile(file)
+            pool.files=pool.files+1
+            for line in data:gmatch("[^\r\n]+") do
+              if #line<65536 then
+                local valid,v=pcall(self.json.JSONDecode,self.json,line)
+                if valid and type(v)=="table" then self:ingest(pool,attempts,v)
+                else pool.bad=pool.bad+1 end
+              else pool.bad=pool.bad+1 end
+              lines=lines+1
+              if lines%250==0 then task.wait() if not alive then return end end
+            end
+          end
+        end
+      end)
+      if not alive then return end
+      self.loading=false
+      if ok then
+        pool.seen=nil self.shared=pool
+        if manual or pool.files>0 then
+          log(("Shared: %d turns from %d files, %d duplicates, %d invalid lines."):format(pool.count,pool.files,pool.duplicates,pool.bad))
+          if pool.count==0 then log("Add friend .jsonl files to "..self.path.."Imports") end
+        end
+      else log("Shared import failed. Previous data retained.") end
+      self:paintShared()
+    end)
+  end
+  function h:init()
+    self.enabled=prefs.adaptive~=false
+    if LP and LP.UserId and type(appendfile)=="function" and type(writefile)=="function"
+      and type(readfile)=="function" and type(isfile)=="function" then
+      local ok=pcall(function()
+        self.json=game:GetService("HttpService")
+        self.session=self.json:GenerateGUID(false)
+        self.localSessions[self.session]=true
+        local folder="AnimemonBattles_"..LP.UserId
+        if not isfolder(folder) then makefolder(folder) end
+        self.path=folder.."/"
+        self.memory=self.path.."learning-v1.jsonl"
+        if isfile(self.memory) then
+          for line in readfile(self.memory):gmatch("[^\r\n]+") do
+            local valid,v=pcall(self.json.JSONDecode,self.json,line)
+            if valid and type(v)=="table" then
+              if type(v.session)=="string" then self.localSessions[v.session]=true end
+              if type(v.defense)=="string" and type(v.factor)=="number" and v.factor>=.4 and v.factor<=1 then
+                self.defense[v.defense]=self.defense[v.defense] and (.7*self.defense[v.defense]+.3*v.factor) or v.factor
+              elseif type(v.hero)=="string" and type(v.root)=="string" then self.roots[v.hero]=v.root
+              elseif v.ko~=nil then self:countFinish(v.key,v.ko)
+              else self:add(v.key,v.ratio) end
+            end
+          end
+        end
+      end)
+      if not ok then self.path=nil log("Battle storage unavailable. Session only.") end
+    end
+    self:status()
+    self:event("session_start",{samples=self.samples,adaptive=self.enabled})
+    if not pcall(self.readCatch,self) then self.catchData={} self.catchCount=0 self.catchPending=nil end
+    self:importLogs(false)
+  end
+  function h:finish(reason)
+    if self.active then
+      self:event("battle_end",{outcome=self.result or "unknown",reason=reason,turns=self.turns})
+    end
+    if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil end
+    control.rescued=nil control.rescue=nil
+    self.active=nil self.scene=nil self.current=nil self.result=nil self.lastText=nil self.wild=nil
+  end
+  function h:watch()
+    local c=getCanvas()
+    local b=c and c:FindFirstChild("Battle")
+    local scene=b and b:FindFirstChild("Batalha")
+    if not visible(scene) then self:finish("closed") return end
+    if self.scene==scene then return end
+    self:finish("changed")
+    self.scene=scene self.count=self.count+1 self.active=self.count self.turns=0
+    self:event("battle_start")
+  end
+  function h:key(t,o)
+    if not t.key or not t.foe or not t.enemyLevel or not o.id or not o.effective or o.effective<=0 then return end
+    return table.concat({self.roots[t.key] or t.key,t.foe.name or "?",tostring(math.floor(t.enemyLevel/5)),o.id,tostring(o.effective)},"/")
+  end
+  function h:adjust(t,options,best)
+    if not self.enabled or control.capture or t.duo then return best end
+    t.defense=(t.foe and self.defense[t.foe.name]) or t.defense
+    local chosen
+    for _,o in ipairs(options) do
+      if o.rank and o.rank>0 and o.m then
+        o.baseRank=o.rank
+        local key=self:key(t,o)
+        local row=self.rows[key]
+        if row and row.n>=3 then
+          local factor=1+math.max(-.18,math.min(.18,(row.mean-1)*row.n/(row.n+6)))
+          o.rank=o.rank*factor
+          o.reason=(o.reason or "")..string.format(" | learned %+.0f%% (%d)",(factor-1)*100,row.n)
+        end
+        local track=self.finishes[key]
+        local g=self:group(key,false)
+        local related=0
+        if g and (not row or row.n<3) and (not track or track.n<3) then
+          if g.n>=3 and (not row or (row.mean-1)*(g.total-g.n)>=0) then
+            related=math.max(-.04,math.min(.04,(g.total-g.n)/(g.n+12)))
+          elseif t.enemy==1 and g.full>=3 and g.wins/g.full>=.8
+            and (not track or track.wins==track.n) then related=.02 end
+        end
+        if related~=0 then
+          o.rank=o.baseRank*(1+related)
+          o.reason=(o.reason or "")..string.format(" | similar %+.1f%%",related*100)
+        elseif key and not row and not track then
+          local delta=self:sharedBoost(t,o)
+          if delta then
+            o.rank=o.baseRank*(1+delta)
+            o.reason=(o.reason or "")..string.format(" | shared %+.1f%%",delta*100)
+          end
+        end
+        if not t.defense and t.enemy==1 and track and track.n>=3 and track.wins/track.n>=.8 then
+          o.rank=math.min(o.baseRank*1.18,o.rank*1.045)
+          o.reason=(o.reason or "").." | one-shot "..track.wins.."/"..track.n
+        end
+      end
+      if not chosen or o.rank>chosen.rank then chosen=o end
+    end
+    return chosen or best
+  end
+  function h:sample(t,actual)
+    if not self.enabled or not t.memoryKey or not t.expected or t.expected<=0 or t.noisy or t.capture
+      or not actual or actual<=.01 or actual>1 or t.learned then return end
+    local ratio=math.max(.5,math.min(1.5,actual/t.expected))
+    t.learned=true
+    self:add(t.memoryKey,ratio)
+    self:append(self.memory,{key=t.memoryKey,ratio=ratio,time=os.time(),session=self.session,battle=self.active,turn=t.number})
+    self:status()
+    self:event("sample",{turn=t.number,ratio=ratio,observed=actual,expected=t.expected})
+  end
+  function h:resolve(t,slots)
+    local old=self.current
+    if not old or old.done or old.duo or not old.key or old.key~=t.key or old.hud~=t.hud
+      or old.foe~=t.foe or old.enemyLevel~=t.enemyLevel or not old.pp or not old.id then return end
+    for _,o in ipairs(slots) do
+      if o.id==old.id and o.pp and old.pp-o.pp==1 and old.enemy and t.enemy and t.enemy>0 then
+        old.done=true
+        local damage=old.enemy-t.enemy
+        self:event("pp_confirmed",{turn=old.number,move=old.id,enemyHP=t.enemy,heroHP=t.hp,
+          netEnemyLoss=damage,netHeroLoss=old.hp and t.hp and old.hp-t.hp,pp=o.pp,excluded=old.noisy})
+        if old.damage and old.passive then
+          self:learnDefense(old,damage)
+          if not old.noisy then self:recordFinish(old,false) end
+        elseif old.damage and damage>0 then self:recordFinish(old,false) self:sample(old,damage) end
+        return
+      end
+    end
+  end
+  function h:move(t,scores,msg)
+    if not self.active then return end
+    self.turns=self.turns+1 t.number=self.turns self.current=t
+    t.capture=control.capture~=nil
+    self:event("move_attempt",{turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
+      move=t.id,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
+      expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
+  end
+  function h:prepare(t,o)
+    local m=o.m
+    t.effectiveness=o.effective
+    t.moveLabel=plain(o.label)
+    if not m or not t.damage or not t.foe or not t.foe.base or not t.foe.base.hp or not t.level
+      or not t.enemyLevel or t.enemyLevel<1 or m.fakeOut or m.fixedDamage or m.charge or m.selfKO
+      or m.ohko or m.status=="PSN" or m.status=="BRN" or m.status=="TOX" then return end
+    local acc=tonumber(m.acc) or 100
+    if acc>1 then acc=acc/100 end
+    local hp=(2*t.foe.base.hp+30)*t.enemyLevel/100+t.enemyLevel+10
+    local _,hits=matchup.strikes(m)
+    t.hits=hits
+    t.memoryKey=self:key(t,o)
+    t.expected=((o.baseRank or o.rank)/math.max(.01,acc)*(.4*t.level+2)/50*t.level/t.enemyLevel+2*hits)/hp
+  end
+  function h:missSide(text,t)
+    local avoided=text:find("avoided",1,true)
+    local actor=text:match("^(.-)missed") or text:match("^(.-)avoided")
+    if not actor then return end
+    actor=actor:gsub("^but","")
+    local enemy=actor:match("^thefoe") or actor:match("^thewild") or actor:match("^theopposing") or actor:match("^enemy")
+    local hero=t and t.key and t.key:match("^([^|]+)")
+    if enemy then return avoided and "player" or "enemy" end
+    if hero and (actor==hero or actor==hero.."'sattack") then return avoided and "enemy" or "player" end
+    return "unknown"
+  end
+  function h:passive(text,t)
+    if not t or not t.foe or not t.foe.name or t.duo or t.capture or t.done then return end
+    local enemy=plain((matchup.labels and matchup.labels[t.foe]) or t.foe.name)
+    local theirs=text:find("thefoe",1,true) or text:find("thewild",1,true) or text:find("theopposing",1,true)
+    local kind
+    if text:find("softenedtheblow",1,true) or text:find("reducedthedamage",1,true) then kind="reduction"
+    elseif text:find("shield",1,true) and (text:find("absorbed",1,true) or text:find("blocked",1,true)) then kind="shield"
+    elseif text:find("rebuiltitself",1,true) or text:find("regenerated",1,true) or text:find("restoredhp",1,true) then kind="regen" end
+    if not kind or not (theirs or (t.usedConfirmed and kind~="regen") or (#enemy>2 and text:find(enemy,1,true))) then return end
+    if t.key and text:find(t.key:match("^([^|]+)") or "!",1,true) and not theirs then return end
+    t.passive=kind
+    self:event("defense_seen",{foe=t.foe.name,turn=t.number,kind=kind})
+  end
+  h.defense={}
+  function h:learnDefense(t,loss)
+    if not t.passive or not t.foe or not t.foe.name or not self.enabled or not t.expected or not (t.acted or t.usedConfirmed)
+      or t.noisy or t.capture or t.duo or t.expected<=0 then return end
+    local factor=math.max(.4,math.min(1,loss/t.expected))
+    self.defense[t.foe.name]=self.defense[t.foe.name] and (.7*self.defense[t.foe.name]+.3*factor) or factor
+    self:append(self.memory,{defense=t.foe.name,factor=factor,kind=t.passive,time=os.time(),session=self.session})
+  end
+  function h:dialogue(b)
+    if not self.active then return end
+    local raw={}
+    for _,x in ipairs(b.Parent:GetDescendants()) do
+      if x:IsA("ImageLabel") and x.Parent.Name=="Miolo" and x.Visible and visible(x.Parent) then
+        local p=x.ImageRectOffset
+        raw[#raw+1]=battleGlyph[p.X..":"..p.Y] or "?"
+      elseif x:IsA("TextLabel") and visible(x) then raw[#raw+1]=plain(x.Text) end
+    end
+    local text=table.concat(raw)
+    if text=="" or text==self.lastText then return end
+    self.lastText=text
+    local function has(s) return text:find(s,1,true) end
+    local t=self.current
+    local event
+    self:passive(text,t)
+    if has("awild") or has("thewild") then self.wild=true end
+    if has("critical") or has("poison") or has("burn") or has("weather") or has("sandstorm")
+      or (has("restored") and not (t and t.passive=="regen")) or has("healed") or has("recoil") or has("confusion") or has("hurtitself") then
+      if t then t.noisy=true end
+    end
+    if has("missed") or has("avoided") or has("failed") or has("noeffect") or has("doesntaffect") or has("hasnoeffecton") or has("doesn?taffect") or has("doesn'taffect") then
+      local side=self:missSide(text,t)
+      event=side and (side.."_miss") or "failed_action"
+      if t and side~="enemy" then t.noisy=true end
+      if t and side=="player" then t.missed=true end
+    elseif has("fainted") or has("knockedout") then
+      local opponent=has("thewild") or has("theopposing") or has("thefoe") or has("enemy")
+      event=opponent and "opponent_ko" or "knockout"
+      if t and not t.done and opponent and t.foe and has(plain((matchup.labels and matchup.labels[t.foe]) or t.foe.name)) then
+        self:recordFinish(t,true)
+      end
+      if t then t.done=true end
+      if opponent and self.wild then self.result="win" end
+    elseif has("wascaught") or has("wascaptured") or has("successfullycaught") then
+      self.result="caught" event="captured"
+    elseif has("brokefree") or has("escapedfrom") then event="capture_failed"
+    elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
+    elseif has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
+      self.result="loss" event="loss"
+    elseif has("gotawaysafely") then self.result="fled" event="fled"
+    elseif has("used") then
+      event="move_message"
+      if t and t.key and t.moveLabel then
+        local actor=t.key:match("^([^|]+)")
+        local use=actor and (actor.."used"..t.moveLabel)
+        t.usedConfirmed=use and text:sub(1,#use)==use
+        if t.usedConfirmed then t.acted=true end
+      end
+    end
+    if event or #text>=6 then self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200)}) end
+  end
+  function control.recordLog(msg)
+    if h.active and not h.failed then h:event("activity",{message=msg}) end
+  end
+end
+function matchup.stages(m,attack)
+  local physical=attack.cat=="fis"
+  if not physical and attack.cat~="esp" then return 0 end
+  local up=physical and "atk" or "spa"
+  local down=physical and "def" or "spd"
+  local function stage(map,key) return type(map)=="table" and tonumber(map[key]) or 0 end
+  local function roll(x,key)
+    if type(x)=="table" and x.stat==key then return (tonumber(x.delta) or 0)*(tonumber(x.chance) or 0)/100 end
+    return 0
+  end
+  local gain=stage(m.self,up)+stage(m.selfAlways,up)+roll(m.selfChance,up)
+  local drop=stage(m.foe,down)+roll(m.foeChance,down)
+  if m.timed and (tonumber(m.timed.turns) or 0)>=3 then gain=gain+stage(m.timed.stages,up) end
+  if m.foeTimed and (tonumber(m.foeTimed.turns) or 0)>=3 then drop=drop+stage(m.foeTimed.stages,down) end
+  return gain-drop
+end
+
+-- Compare damage on a hit, without counting accuracy a second time.
+function matchup.hitAccuracy(m)
+  local a=tonumber(m.acc) or 100
+  return math.max(0,math.min(1,a>1 and a/100 or a))
+end
+function matchup.direct(o)
+  local m=o.m
+  return m and o.ready~=false and not o.cursed and (o.pp or 0)>0 and o.effective and o.effective>0
+    and o.rank and o.rank>0 and not (m.fakeOut or m.selfKO or m.recoil or m.hpCost or m.charge
+      or m.fixedDamage or m.ohko or m.pivot or m.recharge)
+end
+function matchup.prefer(a,b)
+  if a.acc~=b.acc then return a.acc>b.acc end
+  -- Save limited uses for fights where the extra damage matters.
+  if a.pp~=b.pp then return a.pp>b.pp end
+  return a.hit>b.hit
+end
+function matchup.reliable(best,options,t)
+  if not t.enemy or t.enemy<=0 or not t.level or not t.enemyLevel or t.enemyLevel<=0 or not t.foe
+    or not t.foe.base or not t.foe.base.hp or not matchup.direct(best) then return end
+  local level=t.enemyLevel
+  local life=(2*t.foe.base.hp+30)*level/100+level+10
+  local scale=(.4*t.level+2)/50*t.level/level
+  local function assess(o)
+    if not matchup.direct(o) then return end
+    local acc=matchup.hitAccuracy(o.m)
+    if acc<=0 then return end
+    local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/acc+2)/life*(t.defense or 1)
+    if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
+    return {o=o,hit=hit,pp=o.pp,acc=acc}
+  end
+  local base=assess(best)
+  local margin=t.missed==best.id and 1.22 or 1.45
+  if not base or base.hit<t.enemy*margin then return end
+  local winner=base
+  for _,o in ipairs(options) do
+    local c=assess(o)
+    if c and c.hit>=t.enemy*margin and c.hit>=base.hit*(t.missed==best.id and .7 or .82)
+      and (c.hit>=base.hit*.94 or c.hit>=t.enemy*2 or (t.missed==best.id and c.acc>base.acc))
+      and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0)
+      and matchup.prefer(c,winner) then winner=c end
+  end
+  if winner.o~=best then
+    return winner.o,winner.acc>base.acc and "higher accuracy KO estimate" or "save PP"
+  end
+end
+function matchup.tactics(best,options,t)
+  if not best or best.rank<=0 or not best.m then return best end
+  local function note(o,why)
+    o.reason=(o.reason and o.reason.." | " or "")..why
+    return o
+  end
+  local urgent=t.hp and (t.hp<=.35 or (t.loss and t.loss*1.4>=t.hp))
+  local finish=t.enemy and (t.enemy<=.30 or (t.previous==best.id and t.dealt and t.dealt>=t.enemy))
+  if finish and urgent and t.enemy<=.15 then
+    local quick
+    for _,o in ipairs(options) do
+      if o.m and (tonumber(o.m.prio) or 0)>0 and o.rank>=best.rank*.5 and
+        (not quick or o.rank>quick.rank) then quick=o end
+    end
+    if quick then return note(quick,"priority finish") end
+  end
+  if t.missed==best.id and t.enemy and t.enemy<=.30 and matchup.direct(best) then
+    local retry
+    for _,o in ipairs(options) do
+      if matchup.direct(o) and o.rank>=best.rank*.9 and matchup.hitAccuracy(o.m)>matchup.hitAccuracy(best.m)
+          and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0)
+          and (not retry or matchup.hitAccuracy(o.m)>matchup.hitAccuracy(retry.m)
+            or (matchup.hitAccuracy(o.m)==matchup.hitAccuracy(retry.m) and o.rank>retry.rank)) then retry=o end
+    end
+    if retry then return note(retry,"accuracy after miss") end
+  end
+  local reliable,why=matchup.reliable(best,options,t)
+  if reliable and not (best.entry and best.m.fakeOut) then
+    local priority=false
+    for _,o in ipairs(options) do
+      if urgent and o.m and (tonumber(o.m.prio) or 0)>0 and o.rank>=best.rank*.9 then priority=true end
+    end
+    if not priority then return note(reliable,why) end
+  end
+  if finish then
+    local function accuracy(m)
+      local a=tonumber(m.acc) or 100
+      return a>1 and a/100 or a
+    end
+    local pick=best
+    if t.previous and t.previous==best.id and t.dealt and t.dealt>0 then
+      local base=best.rank/math.max(.01,accuracy(best.m))
+      for _,o in ipairs(options) do
+        if o.rank>0 and o.m and o.m.cat==best.m.cat and not (o.m.selfKO or o.m.hpCost or o.m.recoil or o.m.charge or o.m.fakeOut) then
+          local acc=accuracy(o.m)
+          local estimate=t.dealt*(o.rank/math.max(.01,acc))/base
+          if estimate>=t.enemy*1.5 and (acc>accuracy(pick.m) or (acc==accuracy(pick.m) and o.rank>pick.rank)) then pick=o end
+        end
+      end
+    end
+    return note(pick,pick==best and "finish" or "higher accuracy finish")
+  end
+  for _,o in ipairs(options) do
+    if o.entry and o.m and o.m.fakeOut and o.m.flinch==100 and o.rank>0 then return note(o,"entry flinch") end
+  end
+  if urgent then
+    local fast
+    for _,o in ipairs(options) do
+      if o.m and o.rank>=best.rank*.9 and (tonumber(o.m.prio) or 0)>0 and
+        (not fast or o.rank>fast.rank) then fast=o end
+    end
+    return note(fast or best,fast and "low HP priority" or "low HP damage")
+  end
+  -- Spend at most one setup turn, and only after observing a slow exchange.
+  if not t.used and t.previous and t.previous==best.id and t.hp>=.75 and t.loss<=.15 and
+    t.enemy>=.6 and t.dealt>=.025 and t.dealt<=.22 and best.pp and best.pp>=3 then
+    local turns=math.ceil(t.enemy/t.dealt)
+    local setup,save,reason=nil,0,nil
+    for _,o in ipairs(options) do
+      local m=o.m
+      local unsafe=m and type(m.self)=="table" and ((tonumber(m.self.def) or 0)<0 or (tonumber(m.self.spd) or 0)<0)
+      if m and m.cat=="sta" and o.pp and o.pp>0 and not (unsafe or m.hpCost or m.selfKO or m.pivot) then
+        local acc=tonumber(m.acc) or 100
+        if acc<=1 then acc=acc*100 end
+        local stages=matchup.stages(m,best.m)
+        local cost,why
+        if stages>=1 then
+          cost=1+math.ceil(t.enemy/(t.dealt*(1+stages*.5)))
+          why="boost"
+          if (m.timed or m.foeTimed) and cost>3 then cost=nil end
+        elseif m.status=="PSN" or m.status=="TOX" or m.status=="BRN" then
+          cost=1+math.ceil(t.enemy/(t.dealt+.05))
+          why=m.status
+        elseif m.status=="SLP" or m.stun then
+          if t.loss>=.08 then cost=turns-1 why="control" end
+        end
+        if cost and acc>=90 and (tonumber(m.chance) or 100)>=90 and
+          cost-1<=best.pp and turns-cost>save and t.hp>t.loss*cost+.15 then
+          setup,save,reason=o,turns-cost,why
+        end
+      end
+    end
+    if setup then
+      t.plan=best.id
+      return note(setup,reason.." then "..best.label)
+    end
+  end
+  if t.follow==best.id then return note(best,"follow-up") end
+  -- Only trade a small amount of damage for a useful on-hit effect.
+  local pick,value=best,best.rank
+  for _,o in ipairs(options) do
+    local m=o.m
+    if m and o.rank>=.94*best.rank and not m.fakeOut then
+      local chance=(tonumber(m.chance) or 100)/100
+      local utility=math.max(0,matchup.stages(m,best.m))*.06
+      if m.status then utility=utility+chance*((m.status=="SLP" or m.status=="FRZ") and .09 or .05) end
+      utility=utility+(tonumber(m.flinch) or 0)*.0007
+      if (tonumber(m.prio) or 0)>0 then utility=utility+.035 end
+      if t.hp and t.hp<.8 and m.drain then utility=utility+.03 end
+      local total=o.rank*(1+math.min(.08,utility))
+      if total>value then pick,value=o,total end
+    end
+  end
+  if pick~=best then return note(pick,"close damage + effect") end
+  return best
+end
+
+function matchup.team(hud,identify)
+  local team={heroes={},foes={},hud=hud}
+  local parts={}
+  for _,side in ipairs({"player","foe"}) do
+    for i=1,2 do
+      local box=hud:FindFirstChild(side.."Box"..i)
+      if visible(box) then
+        local sp=identify(box)
+        local lv,cur,cap=matchup.stats(box)
+        local hp=matchup.health(box)
+        if (not cur or cur>0) and (not hp or hp>0) then
+          local name=sp and (matchup.labels[sp] or sp.name) or (side.." "..i)
+          local list=side=="player" and team.heroes or team.foes
+          local key=sp and matchup.lookup(plain(name),lv,cap)
+          list[#list+1]={sp=sp,name=name,i=i,level=lv,hp=hp,cap=cap,book=key and matchup.book[key]}
+          parts[#parts+1]=box.Name..name..tostring(lv)..string.format("/%.2f",hp or -1)
+        end
+      end
+    end
+  end
+  team.sig=table.concat(parts,"|")
+  return team
+end
+
+function matchup.actor(team,slots)
+  if #team.heroes==1 then return team.heroes[1] end
+  local actor,top=nil,0
+  for _,hero in ipairs(team.heroes) do
+    local n=0
+    for i,o in ipairs(slots) do
+      if o.id and hero.book and hero.book[tostring(i)]==o.id then n=n+1 end
+    end
+    if n>top then actor,top=hero,n elseif n==top then actor=nil end
+  end
+  if top>=2 and actor then
+    for _,h in ipairs(team.heroes) do
+      if not h.book and top<3 then return end
+    end
+    return actor
+  end
+end
+
+function matchup.duoPick(team,slots)
+  local hero=matchup.actor(team,slots)
+  local prev=matchup.paired
+  if not hero or not prev or prev.hud~=team.hud or prev.sig~=team.sig or prev.actor==hero.i
+    or os.clock()-prev.time>25 then prev=nil end
+  local best,rows=nil,{}
+  for _,f in ipairs(team.foes) do
+    local level=hero and hero.level or f.level or 45
+    local enemy=f.level or level
+    local base=f.sp and f.sp.base or {}
+    local life=((2*(base.hp or 75)+30)*enemy/100+enemy+10)*(f.hp or 1)
+    local prior=prev and prev.target==f.i and prev.damage or 0
+    local left=math.max(1,life-prior)
+    local choice
+    for _,o in ipairs(slots) do
+      if o.ready and not o.cursed and o.pp~=0 and o.m then
+        local probe={id=o.id,duo=true,entry=hero and matchup.entry==plain(hero.name)}
+        if #team.foes==1 then probe.factor,probe.normal=o.factor,o.normal end
+        local rank,why=matchup.rank(probe,o.m,hero and hero.sp,f.sp)
+        if rank and rank>0 then
+          local acc=tonumber(o.m.acc) or 100
+          if acc>1 then acc=acc/100 end
+          acc=math.min(1,acc)
+          local damage=rank*(.4*level+2)/50*level/math.max(1,enemy)
+          local ratio=damage/left
+          local value=math.min(1,ratio)*100+math.min(2,ratio)*4+acc*8
+          if ratio>=1 then value=value+45+acc*55 end
+          if prior>=life then value=value*.05 elseif prior>0 then value=value+10 end
+          local safe=hero and hero.level and f.level and f.hp and prior==0 and probe.effective
+            and matchup.direct({m=o.m,rank=rank,effective=probe.effective,pp=o.pp})
+            and acc>0 and ratio/acc>=1.6 and (tonumber(o.m.prio) or 0)==0
+          local candidate={value=value,o=o,why=why,f=f,damage=damage,acc=acc,pp=o.pp,
+            hit=damage/math.max(.01,acc),safe=safe}
+          if choice and safe and choice.safe and math.min(candidate.hit,choice.hit)>=math.max(candidate.hit,choice.hit)*.82 then
+            if matchup.prefer(candidate,choice) then
+              candidate.why=(why or f.name)..(acc>choice.acc and " | higher accuracy" or " | save PP")
+              choice=candidate
+            end
+          elseif not choice or value>choice.value then choice=candidate end
+        end
+      end
+    end
+    rows[#rows+1]=f.name.." #"..f.i.." "..(choice and (choice.o.label.." "..math.floor(choice.value)) or "no hit")
+    if choice and (not best or choice.value>best.value) then best=choice end
+  end
+  if not best then return end
+  local f,o=best.f,best.o
+  local plan={hud=team.hud,sig=team.sig,actor=hero and hero.i,target=f.i,damage=best.damage,foes=team.foes,time=os.clock()}
+  local turn={hud=team.hud,duo=plan,enemy=f.hp,hp=hero and hero.hp,id=o.id,pp=o.pp,foe=f.sp,enemyLevel=f.level}
+  if hero and hero.sp then
+    turn.key=matchup.identity(plain(hero.name),hero.level,hero.cap)
+    turn.slots=slots
+  end
+  local msg=(hero and (hero.name.." #"..hero.i) or "Active hero").." > "..o.label.." > "..(best.why or f.name).." #"..f.i
+  return o.button,msg,"move",table.concat(rows," / "),.65,turn
+end
+
+function matchup.target(plan,choices)
+  if not plan or os.clock()-plan.time>15 then return end
+  local desired
+  for _,f in ipairs(plan.foes) do if f.i==plan.target then desired=f end end
+  if not desired then return end
+  local best,high=nil,0
+  for _,c in ipairs(choices) do
+    local label=plain(desired.name)
+    local score=0
+    if c.labels[label] then score=10
+    elseif next(c.labels) then score=-10 end
+    if desired.hp then
+      local diff=math.abs(desired.hp*100-c.hp)
+      if diff<=1.5 then score=score+3-diff end
+    end
+    if score>high then high,best=score,c elseif score==high then best=nil end
+  end
+  if best then return best end
+  -- Equally labelled opponents at equal HP are interchangeable in the chart.
+  if #choices==2 and #plan.foes==2 and plan.foes[1].sp and plan.foes[1].sp==plan.foes[2].sp
+     and choices[1].hp==choices[2].hp then return choices[plan.target] end
+end
+
+-- Rare wild encounters use a separate path. Only a verified Throw can spend an orb.
+function control.orbAllowed(id)
+  local item=Data.Items and Data.Items[id]
+  if not item or item.kind~="ball" or item.ballRule=="master" or id=="orbe_suprema" then return false end
+  local key=(id.." "..(item.name or "").." "..(item.icon or "")):lower()
+  return not key:find("suprem",1,true) and not key:find("master",1,true)
+end
+function control.captureStop(msg)
+  enable(false)
+  gui.Enabled=true
+  show(msg) log("Catch paused: "..msg)
+  return nil,msg
+end
+function control.catchHP(scene)
+  local hud=scene and scene:FindFirstChild("HUD")
+  if not visible(hud) then return end
+  for _,side in ipairs({"playerBox","foeBox"}) do
+    for i=1,2 do if visible(hud:FindFirstChild(side..i)) then return end end
+  end
+  local box=hud:FindFirstChild("foeBox")
+  if not visible(box) then return end
+  local shiny,alpha=control.badges(box)
+  if not shiny and not alpha then return end
+  return matchup.health(box)
+end
+function control.findOrbs(bag)
+  local list=bag:FindFirstChild("Lista",true)
+  if not visible(list) then return end
+  local ids,rows={},{}
+  local pocket=false
+  for _,b in ipairs(list:GetChildren()) do
+    local id=b.Name:match("^Item_(.+)$")
+    if id and visible(b) and Data.Items[id] and Data.Items[id].kind=="ball" then
+      pocket=true
+      if control.orbAllowed(id) and b:FindFirstChild("item_"..id,true) then
+        rows[id]=b ids[#ids+1]=id
+      end
+    end
+  end
+  if not pocket then return end
+  table.sort(ids)
+  prefs.orbs=ids
+  return rows,list
+end
+function control.throwButton(bag,id)
+  if not control.orbAllowed(id) then return end
+  local detail=bag:FindFirstChild("Detalhe")
+  if not visible(detail) then return end
+  local item,btn,stock
+  for _,v in ipairs(detail:GetDescendants()) do
+    if visible(v) then
+      if v.Name:match("^item_") then
+        if v.Name~="item_"..id or item then return end
+        item=true
+      elseif v.Name=="Miolo" then
+        local sig=letters(v)
+        local amount=sig:match("^65:0,316:0,386:0,285:0,440:0,520:0,(.+)$")
+        if amount then stock=decodeHP(amount..",550:0,215:0,207:0,207:0") end
+      elseif v.Name=="Botao" and v:IsA("TextButton") and ready(v) and v:FindFirstChild("ui_check",true) then
+        for _,x in ipairs(v:GetDescendants()) do
+          if x.Name=="Miolo" and visible(x) and battleName(letters(x))=="throw" then btn=v end
+        end
+      end
+    end
+  end
+  if item and stock and stock>0 then return btn end
+end
+function control.bagStep(bag,cap)
+  local id=prefs.orb
+  if not control.orbAllowed(id) then return control.captureStop("Choose an eligible orb") end
+  local rows,list=control.findOrbs(bag)
+  if not rows then
+    local tab=bag:FindFirstChild("Bolso_ball",true)
+    if tab and ready(tab) then return tab,"Open orbs","pocket" end
+    return nil,"Reading bag"
+  end
+  local b=rows[id]
+  if not b then return control.captureStop("Out of "..Data.Items[id].name..". Select another.") end
+  local throw=control.throwButton(bag,id)
+  if throw then
+    if cap.thrown then
+      if os.clock()-cap.thrown>3 then return control.captureStop("Check the last throw") end
+      return nil,"Waiting for throw"
+    end
+    return throw,"Throw "..Data.Items[id].name,"throw"
+  end
+  if list:IsA("ScrollingFrame") then
+    local y=b.AbsolutePosition.Y-list.AbsolutePosition.Y
+    if y<0 or y+b.AbsoluteSize.Y>list.AbsoluteSize.Y then
+      list.CanvasPosition=Vector2.new(0,math.max(0,list.CanvasPosition.Y+y-4))
+      return nil,"Finding selected orb"
+    end
+  end
+  if ready(b) then return b,"Select "..Data.Items[id].name,"orb" end
+  return nil,"Reading orb"
+end
+control.catchLimit=.38
+function control.weakPick(t,options)
+  if not t.key or not t.foe or not t.enemy or t.enemy<=control.catchLimit or t.enemy>1 then return end
+  local h=matchup.history
+  local cap=control.capture
+  if t.preview then cap=nil end
+  if cap and cap.lastHP then
+    if cap.hero~=t.key or cap.enemy~=t.foe or cap.level~=t.enemyLevel or t.enemy>=cap.lastHP then return end
+    local verified=false
+    for _,slot in ipairs(t.slots or {}) do
+      if slot.id==cap.move and slot.pp==cap.pp-1 then verified=true end
+    end
+    if not verified then return end
+    cap.peak=math.max(cap.peak or 0,cap.lastHP-t.enemy)
+  end
+  local best,least
+  for _,o in ipairs(options) do
+    local m=o.m
+    if matchup.direct(o) and (o.normal or o.factor) and (m.cat=="fis" or m.cat=="esp")
+      and not (m.status or m.multiHit or m.hitPowers or m.crit or m.boost or m.variablePower or m.drain)
+      and (not m.hits or m.hits==1) then
+      local x={damage=true,key=t.key,foe=t.foe,level=t.level,enemyLevel=t.enemyLevel}
+      h:prepare(x,o)
+      if x.expected and x.expected>0 and x.hits==1 and (not t.light or x.expected<t.light) then
+        t.light=x.expected t.lightMove=o.id
+      end
+      local g=h.catchData[h:catchKey(t.key,t.foe.name,t.enemyLevel,o.id,o.effective)]
+      local stable=g and g.n>=3 and g.peak<=2*g.low
+      if not o.previewOnly and x.expected and x.expected>0 and x.hits==1 and (stable or h.catchCount>=30)
+        and not (g and (g.ko or g.n>=3 and not stable)) then
+        local estimate=math.max(g and g.peak or 0,x.expected,cap and cap.peak or 0)
+        local bound=math.max(estimate,x.expected*h.catchScale)*2.5+.04
+        if t.enemy-estimate>=.26 and t.enemy-bound>=.12 and (not least or estimate<least) then
+          best,least=o,estimate
+          o.reason=string.format("Rare %.0f%% HP | ~%.0f%% hit, buffered %.0f%% (%d logs)",100*t.enemy,100*estimate,100*bound,h.catchCount)
+        end
+      end
+    end
+  end
+  return best
+end
+function control.catchAction(d,cap)
+  local bag=getCanvas().Menu:FindFirstChild("Mochila")
+  local a=d:FindFirstChild("Acoes")
+  local g=d:FindFirstChild("Golpes")
+  if not visible(bag) and not visible(a) and not visible(g) then return end
+  if not cap.wild then return control.captureStop("Cannot confirm wild encounter") end
+  local hp=control.catchHP(cap.scene)
+  if not hp or hp<=0 then return control.captureStop("Cannot verify rare target HP") end
+  if hp>1 then return control.captureStop("Check opponent HP") end
+  if (cap.throws or 0)>=3 and not cap.thrown then return control.captureStop("3 throws used. Review catch.") end
+  if hp>control.catchLimit then
+    if cap.plan then
+      if cap.plan.enemy~=hp then return control.captureStop("Rare HP changed before switch") end
+      if visible(g) then
+        for _,b in ipairs(buttons(g)) do
+          if ready(b) and b:FindFirstChild("ui_back",true) then return b,"Check gentler reserves","catchBack" end
+        end
+      elseif visible(a) then
+        for _,b in ipairs(buttons(a)) do
+          if ready(b) and b:FindFirstChild("menu_team",true) then return b,"Check reserve damage","catchTeam",nil,nil,cap.plan end
+        end
+      end
+      return nil,"Waiting for team controls"
+    end
+    if visible(bag) or cap.throws then return control.captureStop("Above 38% HP. Orbs protected.") end
+    if cap.lastHP and hp>=cap.lastHP then
+      if os.clock()-cap.hitAt<3 then return nil,"Checking rare HP" end
+      return control.captureStop("No verified HP drop")
+    end
+    if visible(g) then return end
+    for _,b in ipairs(buttons(a)) do
+      if ready(b) and b:FindFirstChild("tab_moves",true) then return b,"Check weak moves","catchInspect" end
+    end
+    return control.captureStop("Cannot identify attack menu")
+  end
+  if visible(bag) then return control.bagStep(bag,cap) end
+  if visible(g) then
+    for _,b in ipairs(buttons(g)) do
+      if ready(b) and b:FindFirstChild("ui_back",true) then return b,"Leave moves for capture","catchBack" end
+    end
+    return control.captureStop("Close moves to throw")
+  end
+  cap.thrown=nil
+  if (cap.throws or 0)>=3 then return control.captureStop("3 throws used. Review catch.") end
+  for _,b in ipairs(buttons(a)) do
+    if ready(b) and b:FindFirstChild("menu_bag",true) then
+      return b,"Rare in range. Open bag","bag"
+    end
+  end
+  return nil,"Waiting for capture controls"
+end
+function control.rescueNeeded(hp,enemy)
+  return prefs.emergency and not control.capture and not control.rescued and hp and hp>0 and hp<=.15
+    and enemy and enemy>.4
+end
+function control.rescuePlan()
+  if not prefs.emergency or control.capture or control.rescued then return end
+  local player,foe,hud,team=matchup.read()
+  if not player or not foe or not hud or team then return end
+  local box=hud:FindFirstChild("playerBox")
+  local enemy=hud:FindFirstChild("foeBox")
+  local level,hp,cap=matchup.stats(box)
+  local ratio=matchup.health(enemy)
+  if not level or not hp or not cap or cap<=0 or not control.rescueNeeded(hp/cap,ratio) then return end
+  local who=plain(matchup.labels[player] or player.name)
+  return {id=matchup.identity(who,level,cap),who=who,foe=foe,enemy=ratio,level=matchup.stats(enemy),hud=hud}
+end
+local function choose(d)
+  if control.capture then
+    if visible(d:FindFirstChild("Alvos")) then return control.captureStop("Multiple targets") end
+    local b,msg,kind,_,_,plan=control.catchAction(d,control.capture)
+    if msg then return b,msg,kind,nil,nil,plan end
+  end
+  local targets=d:FindFirstChild("Alvos")
+  if visible(targets) then
+    local target,lowest
+    local choices={}
+    local plan=matchup.doublePlan
+    for _,b in ipairs(buttons(targets)) do
+      if ready(b) then
+        local c={button=b,labels={}}
+        for _,v in ipairs(b:GetDescendants()) do
+          if v.Name=="Miolo" and visible(v) then
+            local sig=letters(v)
+            local amount=sig:match("^41:0,324:0,300:0,529:0,57:0,119:0,(.-),578:0$")
+            if amount then
+              c.hp=decodeHP(amount..",550:0,215:0,207:0,207:0")
+            elseif plan then
+              local key=word(v) or battleName(sig) or ""
+              for _,f in ipairs(plan.foes) do
+                local name=plain(f.name)
+                if key==name or key:gsub("z","j")==name or key:match("^foe(.+)$")==name then c.labels[name]=true end
+              end
+            end
+          end
+        end
+        if c.hp and c.hp>0 then
+          choices[#choices+1]=c
+          if not lowest or c.hp<lowest then target,lowest=b,c.hp end
+        end
+      end
+    end
+    if plan and target then
+      local _,_,hud,team=matchup.read()
+      local c=team and plan.hud==hud and team.sig==plan.sig and matchup.target(plan,choices)
+      if c then return c.button,"Target foe #"..plan.target.." at "..c.hp.."% HP","foe",nil,nil,plan end
+      if #choices>1 and os.clock()-plan.time<1.25 then return nil,"Reading opponent labels" end
+    end
+    if target then return target,"Fallback foe at "..lowest.."% HP","foe" end
+    return nil,"Checking opponent targets"
+  end
+  local g=d:FindFirstChild("Golpes")
+  if visible(g) then
+    local player,foe,hud,team=matchup.read()
+    local slots,options={},{}
+    local pick,rows,incomplete=nil,{},false
+    for _,b in ipairs(buttons(g)) do
+      if b.Name=="Botao" and not b:FindFirstChild("ui_back",true) then
+        local o=battleOption(b)
+        local m=Moves[o.id]
+        o.entry=player and matchup.entry and matchup.entry==plain((matchup.labels and matchup.labels[player]) or player.name)
+        o.m=m slots[#slots+1]=o
+        o.slot=#rows+1
+        o.label=names[o.id] or o.id or ("Slot "..o.slot)
+        local skip
+        if o.cursed then skip="cursed"
+        elseif o.pp==0 then skip="empty"
+        elseif o.factor==0 then skip="immune"
+        elseif not o.ready then skip="disabled" incomplete=true
+        elseif not m then
+          skip="unreadable" incomplete=true
+          if o.ready then
+            for _,layer in ipairs(b:GetDescendants()) do
+              if layer.Name=="Miolo" and layer.Parent.Name=="Texto" and visible(layer) then
+                matchup.unknown=matchup.unknown or {}
+                matchup.unknown[letters(layer)]=true
+              end
+            end
+          end
+        else
+          o.rank,o.reason=matchup.rank(o,m,player,foe)
+          if not o.rank then skip="immune"
+          else
+            options[#options+1]=o
+            if not pick or o.rank>pick.rank then pick=o end
+          end
+          if not m or not o.pp or not o.effective then incomplete=true end
+        end
+        local eff=o.effective or o.factor
+        local value=skip or (o.rank<0 and (m and m.cat=="sta" and "support" or "fallback") or string.format("%.1f",o.rank))
+        rows[o.slot]=o.label.." "..(o.pp or "?").."PP "..(eff or "?").."x "..value
+      end
+    end
+    if control.capture and team then return control.captureStop("Multiple targets") end
+    if team then
+      local btn,msg,kind,scores,delay,turn=matchup.duoPick(team,slots)
+      if btn then return btn,msg,kind,scores,delay,turn end
+      if pick and pick.m and (pick.m.cat~="sta" or pick.m.fakeOut) then
+        pick=nil
+        for _,o in ipairs(options) do if o.m and o.m.cat=="sta" then pick=o break end end
+      end
+    end
+    local turn=matchup.context(player,foe,hud,slots)
+    if foe and hud then
+      if not matchup.hints or matchup.hints.foe~=foe or matchup.hints.hud~=hud then
+        matchup.hints={hud=hud,foe=foe,types={}}
+      end
+      for _,o in ipairs(slots) do
+        if o.m and o.m.type and o.m.cat~="sta" and (o.factor or o.normal) then
+          matchup.hints.types[o.m.type]=o.factor or 1
+        end
+      end
+    end
+    if player and hud then
+      local level,_,cap=matchup.stats(hud:FindFirstChild("playerBox"))
+      turn.key=matchup.identity(plain((matchup.labels and matchup.labels[player]) or player.name),level,cap)
+      turn.slots=slots
+      turn.level=level
+      turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
+      if not team and foe and not control.capture and #slots==4 then
+        matchup.history:resolve(turn,slots)
+        pick=matchup.history:adjust(turn,options,pick)
+      end
+    end
+    if control.capture then
+      if #slots<4 or incomplete then
+        control.capture.waitAt=control.capture.waitAt or os.clock()
+        if os.clock()-control.capture.waitAt<1.5 then return nil,"Reading rare moves" end
+      end
+      pick=control.weakPick(turn,options)
+      if not pick then
+        local cap=control.capture
+        if not turn.key or not turn.foe or not turn.enemyLevel or not turn.enemy or cap.switched then
+          return control.captureStop("No low-risk hit. Orbs saved.")
+        end
+        cap.plan={catch=cap,current=turn.light,id=turn.key,foe=turn.foe,hud=hud,level=turn.enemyLevel,enemy=turn.enemy}
+        return control.catchAction(d,cap)
+      end
+    else pick=matchup.tactics(pick,options,turn) end
+    if pick then
+      turn.id,turn.pp,turn.damage=pick.id,pick.pp,pick.rank>0 and pick.m~=nil
+      matchup.history:prepare(turn,pick)
+      local msg="Move "..pick.label..(pick.pp and (" ("..pick.pp.." PP)") or "")..(pick.reason and (" | "..pick.reason) or "")
+      return pick.button,msg,control.capture and "catchWeak" or "move",table.concat(rows," / "), (incomplete or #rows<4) and .8 or .2,turn
+    end
+    return nil,"Waiting for a usable move"
+  end
+  local a=d:FindFirstChild("Acoes")
+  if visible(a) then
+    local rescue=control.rescuePlan()
+    if rescue then
+      for _,b in ipairs(buttons(a)) do
+        if ready(b) and b:FindFirstChild("menu_team",true) then
+          return b,"Emergency: check healthy reserves","rescue",nil,nil,rescue
+        end
+      end
+    end
+    for _,b in ipairs(buttons(a)) do
+      if b.Name=="Botao" then
+        if ready(b) then return b,"Attack","attack" end
+        break
+      end
+    end
+    return nil,"Waiting for attack button"
+  end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local t=buttons(box)
+  if #t==1 and ready(t[1]) then return t[1],"Advance text","text" end
+  return nil,"Waiting for battle controls"
+end
+
+
+local function trainerChoice(c,d)
+  local battle=c:FindFirstChild("Battle")
+  local inner=battle and battle:FindFirstChild("Batalha")
+  if not visible(inner) then return end
+  local no=trainerPrompt(d)
+  if no and ready(no) then return no,"No, keep current hero","trainer" end
+end
+
+local chestOn,reportedEmpty=false,false
+local function chestEnabled() return enabled and chestOn and alive and not control.farm end
+local function chestLog(msg) log("Chest: "..msg) end
+local function displayed(m)
+    local part=m and m:FindFirstChildWhichIsA("BasePart",true)
+    return part and part.Transparency<0.95 and part.LocalTransparencyModifier<0.95
+end
+local function chestOpened(map,point)
+    for _,m in ipairs(map:GetChildren()) do
+        if (m.Name=="chest_open" or m.Name=="chest_body_open") and m:IsA("Model") and (m:GetPivot().Position-point).Magnitude<1 and displayed(m) then return true end
+    end
+    return false
+end
+local function nearestClosed(root,skip)
+    local best,dist
+    for _,map in ipairs(workspace:GetChildren()) do
+        if map.Name:match("^Mapa3D_") then
+            for _,m in ipairs(map:GetChildren()) do
+                if m.Name=="chest_closed" and m:IsA("Model") and displayed(m) and not skip[m] then
+                    local p=m:GetPivot().Position
+                    local d=(root.Position-p).Magnitude
+                    if (not dist or d<dist) and not chestOpened(map,p) then best,dist=m,d end
+                end
+            end
+        end
+    end
+    return best
+end
+local function walkToChest(root,model,canMove)
+    local p=model:GetPivot().Position
+    local function move(key,duration)
+        if not canMove() then return false end
+        local release=control.key(key)
+        local ok,allowed=pcall(function()
+            local finish=os.clock()+duration
+            repeat task.wait() until os.clock()>=finish or not canMove()
+            return canMove()
+        end)
+        release()
+        task.wait(.10)
+        return ok and allowed
+    end
+    local function approach(goal)
+        for i=1,7 do
+            local d=goal-root.Position
+            local horizontal=math.abs(d.X)>math.abs(d.Z)
+            local gap=math.abs(horizontal and d.X or d.Z)
+            if gap<1.35 then return true end
+            local k=horizontal and (d.X<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (d.Z<0 and Enum.KeyCode.W or Enum.KeyCode.S)
+            local before=root.Position
+            if not move(k,math.min(.62,gap/16)) or (before-root.Position).Magnitude<.35 then return false end
+        end
+        return false
+    end
+    for _,side in ipairs({Vector3.new(0,0,4),Vector3.new(4,0,0),Vector3.new(-4,0,0),Vector3.new(0,0,-4)}) do
+        if not canMove() then return "Paused" end
+        local goal=p+side+Vector3.new(0,3,0)
+        local path=game:GetService("PathfindingService"):CreatePath({AgentRadius=2,AgentHeight=4,AgentCanJump=false,WaypointSpacing=9})
+        path:ComputeAsync(root.Position,goal)
+        if path.Status==Enum.PathStatus.Success then
+            local reached=true
+            for _,wp in ipairs(path:GetWaypoints()) do
+                if not approach(wp.Position) then reached=false break end
+            end
+            if reached and canMove() then
+                local key=side.Z>0 and Enum.KeyCode.W or side.Z<0 and Enum.KeyCode.S or side.X>0 and Enum.KeyCode.A or Enum.KeyCode.D
+                if not move(key,.08) then return "Paused" end
+                local d=root.Position-p
+                if Vector3.new(d.X,0,d.Z).Magnitude<=5 then return "Arrived" end
+            end
+        end
+    end
+    return "Route blocked"
+end
+
+local chestBusy,chestDead,nextScan=false,false,0
+local tried=setmetatable({},{__mode="k"})
+local function passiveScoreboard(x)
+    local name=x.Name:lower()
+    local scene=name=="aa_cena" and workspace:FindFirstChild("Mapa3D_hosu") and workspace:FindFirstChild("AA_Missao")
+    if not (scene or name=="shinyweekend" or name=="a3corrida" or name:match("placar$") or name:match("scoreboard$") or name:match("questcounter$")) or x.Active then return false end
+    for _,item in ipairs(x:GetDescendants()) do
+        local badge=name=="shinyweekend" and item.Name=="Toque" and item:IsA("GuiButton") and item.AbsoluteSize.Y<=60 and item.AbsoluteSize.X<=350
+        if not badge and item:IsA("GuiObject") and item.Visible and (item:IsA("GuiButton") or item:IsA("TextBox") or item.Active) then return false end
+    end
+    return true
+end
+local function chestBlocked()
+    local c=getCanvas()
+    if not c or UIS:GetFocusedTextBox() then return true end
+    local d=c:FindFirstChild("Dialog")
+    local battle=c:FindFirstChild("Battle")
+    if battle and battle.Visible and battle:FindFirstChild("Batalha") and battle.Batalha.Visible then return true end
+    if not d then return true end
+    for _,name in ipairs({"Escolha","AprenderGolpe","Confirmar"}) do
+        local x=d:FindFirstChild(name)
+        if x and x.Visible then return true end
+    end
+    local dia=d:FindFirstChild("Dialogo")
+    if dia and dia.Visible and dia:FindFirstChild("Caixa") and dia.Caixa.Visible then return true end
+    local menu=c:FindFirstChild("Menu")
+    if menu and menu.Visible then
+        for _,x in ipairs(menu:GetChildren()) do
+            if x:IsA("GuiObject") and x.Visible and x.Name~="Objetivo" and not passiveScoreboard(x) then return true end
+        end
+    end
+    return false
+end
+local function rewardButton()
+    local c=getCanvas()
+    local d=c and c:FindFirstChild("Dialog")
+    local dia=d and d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    if not box or not box.Visible or not dia.Visible or d:FindFirstChild("Escolha") then return end
+    for _,x in ipairs(box:GetDescendants()) do
+        if x:IsA("ImageLabel") and x.Visible and x.Name:match("^item_") then
+            local b=box:FindFirstChildWhichIsA("TextButton")
+            if b and b.Visible and b.Active then return b,x.Name end
+        end
+    end
+end
+local function chestRun(root,m,token)
+    local map=m.Parent
+    local point=m:GetPivot().Position
+    local function current()
+        return token==epoch and not chestDead and chestEnabled() and root.Parent==LP.Character and map.Parent==workspace
+    end
+    local function canMove()
+        return current() and m.Parent==map and displayed(m) and not chestBlocked()
+    end
+    local result=walkToChest(root,m,canMove)
+    if result~="Arrived" or not canMove() then return result end
+    local prompt=getCanvas():FindFirstChild("AvisoInteracao")
+    if not prompt or not prompt.Visible then return "No interaction prompt" end
+    local release=control.key(Enum.KeyCode.E)
+    task.wait(.10)
+    release()
+    for i=1,40 do
+        task.wait(.15)
+        if not current() then return "Paused" end
+        if chestOpened(map,point) then
+            local b,item=rewardButton()
+            if b and visible(getCanvas().Dialog.Dialogo.Caixa:FindFirstChild("Seta",true)) then
+                local pos=b.AbsolutePosition+b.AbsoluteSize*.5+GuiService:GetGuiInset()
+                local release=control.mouse(pos.X,pos.Y)
+                task.wait(.06)
+                release()
+                return "Opened: "..item
+            end
+        end
+    end
+    return chestOpened(map,point) and "Opened" or "Opening unconfirmed"
+end
+local chestInterrupted=false
+local function handleChest()
+    if chestBusy then return true end
+    if chestDead or not chestEnabled() or os.clock()<nextScan then return false end
+    nextScan=os.clock()+2
+    if chestBlocked() then return false end
+    local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not root then return false end
+    local m=nearestClosed(root,tried)
+    if not m then
+        if not reportedEmpty then chestLog("No untried closed chests on this map") reportedEmpty=true end
+        return false
+    end
+    reportedEmpty=false
+    local token=epoch
+    chestBusy=true
+    tried[m]=true
+    chestLog("Walking to chest")
+    task.spawn(function()
+        local ok,msg=pcall(chestRun,root,m,token)
+        chestBusy=false
+        if chestDead or token~=epoch or not enabled then tried[m]=nil return end
+        nextScan=os.clock()+2
+        chestInterrupted=ok and msg=="Paused"
+        if chestInterrupted then tried[m]=nil end
+        chestLog(ok and msg or ("Stopped: "..tostring(msg)))
+    end)
+    return true
+end
+
+local chestBtn=button(body,"Chest",155,101,127,25,"Auto Chest: Off",rail)
+chestBtn.MouseButton1Click:Connect(function()
+    chestOn=not chestOn
+    reportedEmpty=false
+    chestBtn.Text=chestOn and "Auto Chest: On" or "Auto Chest: Off"
+    chestBtn.TextColor3=chestOn and mint or ink
+    if chestOn then
+        tried=setmetatable({},{__mode="k"})
+        nextScan=0
+    end
+    chestLog(chestOn and (enabled and "Scanning loaded map" or "On (paused)") or "Off")
+end)
+
+-- Free NPC healing. Map tiles are zero-based and four studs wide.
+local function nurseTrip(allowed,report,mission)
+local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
+    local w=md.w
+    local function index(x,z) return z*w+x+1 end
+    local start,goal=index(sx,sz),index(gx,gz)
+    local bridges={}
+    if mission and mission~=control.patrol and md.name=="cor_queda" and workspace then
+      local bridgeOrigin=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN.cor_queda
+      local ropes=workspace:FindFirstChild("AA_Cordas")
+      if ropes then
+        for _,piece in ipairs(ropes:GetChildren()) do
+          if piece:IsA("BasePart") and piece.Position.Y>.055 then
+            local p=piece.Position-bridgeOrigin
+            local x,z=math.floor(p.X/4),math.floor(p.Z/4)
+            local rx,rz=math.floor(piece.Size.X/8),math.floor(piece.Size.Z/8)
+            for i=x-rx,x+rx do for j=z-rz,z+rz do bridges[index(i,j)]=true end end
+          end
+        end
+      end
+    end
+    local ban={}
+    -- A roaming trainer pair intercepted the return through this intersection.
+    if mission and mission==control.patrol and md.name=="karakura" and gx>=40 then
+      ban[index(25,22)]=true
+    end
+    for _,group in ipairs({"npcs","warps","triggers","exits"}) do
+        for _,o in ipairs(md[group] or {}) do
+            local story=mission and mission~=control.patrol and md.name=="hosu" and group=="triggers"
+              and (o.id=="hosu_vis1" or o.id=="hosu_vis2" or o.id=="hosu_vis4" or o.id=="hosu_praca" or o.id=="hosu_beco")
+            -- Westbound Great Bridge quest crosses the bridgehead story strip.
+            if mission and mission~=control.patrol and md.name=="costa_ondas" and group=="triggers"
+              and o.id=="ond_cabeceira" and sx>=12 and gx<=1 then story=true end
+            -- On the return through B2F the old Kabuto encounter is gone.
+            if mission and mission~=control.patrol and md.name=="tsukimi_b2f" and sx>=23 and gx<23
+              and (o.id=="kabuto_gate" or o.id=="kabuto_npc") then story=true end
+            -- The station story strip spans the road to Route 10.
+            if mission and mission~=control.patrol and md.name=="karakura" and group=="triggers"
+              and o.id=="k_a1" and ((sx>=12 and gx<12) or (sx<=12 and gx>12)) then story=true end
+            -- Farm returns only cross eastbound.
+            if mission and mission==control.patrol and md.name=="karakura" and group=="triggers"
+              and o.id=="k_a1" and sx<=12 and gx>12 then story=true end
+            if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and allowTrainers and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or o.id=="mata_pixie" or o.id=="mata_ren")) then ban[index(o.x,o.y)]=true end
+        end
+    end
+    local q,from,head={start},{[start]=start},1
+    while head<=#q and not from[goal] do
+        local k=q[head]
+        head=head+1
+        for _,n in ipairs({k-1,k+1,k-w,k+w}) do
+            if n>=1 and n<=w*md.h and not from[n] and not blocked[n] and not ban[n]
+              and (math.abs(n-k)==w or math.floor((n-1)/w)==math.floor((k-1)/w))
+              and md.solid:sub(n,n)=="0" then
+                q[#q+1]=n
+                from[n]=k
+            end
+        end
+    end
+    if not from[goal] then
+        if mission and mission~=control.patrol and not allowTrainers then return plan(md,sx,sz,gx,gz,blocked,true) end
+        return nil
+    end
+    local path={}
+    local k=goal
+    while k~=start do
+        table.insert(path,1,{x=(k-1)%w,z=math.floor((k-1)/w),id=k})
+        k=from[k]
+    end
+    return path
+end
+local a=game.ReplicatedStorage.AventuraAnime
+local maps=require(a.MapData)
+local origins=require(a.Client.Overworld3D).ORIGIN
+local root=LP.Character.HumanoidRootPart
+local function onMap(name)
+    return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
+end
+local function key(k,time,check)
+    if not allowed() or not check() then return false end
+    local release=control.key(k)
+    local ok,err=pcall(function()
+        local untilTime=os.clock()+time
+        repeat task.wait() until os.clock()>=untilTime or not allowed() or not check()
+    end)
+    release()
+    if not ok then error(err) end
+    task.wait(mission and mission~=control.patrol and time>=.24 and .045 or .11)
+    return allowed()
+end
+local function walk(name,target,exitKey)
+    local md,origin=maps[name],origins[name]
+    local function idle() return onMap(name) and not chestBlocked() end
+    local function tile(p) return math.floor((p.X-origin.X)/4),math.floor((p.Z-origin.Z)/4) end
+    local tx,tz=tile(target)
+    local blocked={}
+    local bumps=0
+    local questWalk=mission and mission~=control.patrol
+    for i=1,60 do
+        if not allowed() or not idle() then return false,"Interrupted" end
+        local pos=root.Position
+        local x,z=tile(pos)
+        local path=plan(md,x,z,tx,tz,blocked)
+        if not path then return false,"No clear route" end
+        local gx,gz=target.X,target.Z
+        if #path>0 then
+            local v=path[1]
+            for j=2,math.min(#path,questWalk and 12 or 4) do
+                if path[j].x~=x and path[j].z~=z then break end
+                v=path[j]
+            end
+            gx,gz=origin.X+4*v.x+2,origin.Z+4*v.z+2
+        end
+        local dx,dz=gx-pos.X,gz-pos.Z
+        if #path==0 then
+            if mission and mission==control.patrol then return true end
+            -- On a doorway approach tile, only the sideways error matters.
+            if math.max(math.abs(dx),math.abs(dz))<.85 then return true end
+            if (exitKey==Enum.KeyCode.W or exitKey==Enum.KeyCode.S) and math.abs(dx)<.85 then return true end
+            if (exitKey==Enum.KeyCode.A or exitKey==Enum.KeyCode.D) and math.abs(dz)<.85 then return true end
+        end
+        local horiz=math.abs(dx)>math.abs(dz)
+        if #path>0 then
+            horiz=path[1].x~=x
+            if math.abs(horiz and dz or dx)>1.15 then horiz=not horiz end
+        end
+        local amount=horiz and dx or dz
+        local k=horiz and (amount<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (amount<0 and Enum.KeyCode.W or Enum.KeyCode.S)
+        if questWalk and #path>0 and math.abs(amount)>2 then
+            local sign=amount<0 and -1 or 1
+            local function moving()
+                if not idle() then return false end
+                local here=root.Position
+                local remaining=sign*(horiz and (gx-here.X) or (gz-here.Z))
+                return remaining>.65
+            end
+            if not key(k,math.min(3.4,math.abs(amount)/14+.12),moving) then return false,"Interrupted" end
+        elseif not key(k,math.min(.95,math.abs(amount)/16),idle) then return false,"Stopped" end
+        if not allowed() or not idle() then return false,"Interrupted" end
+        if (root.Position-pos).Magnitude<.45 then
+            if mission and mission==control.patrol then return false,"Path obstructed" end
+            bumps=bumps+1
+            if not path[1] or bumps>5 then return false,"Path obstructed" end
+            blocked[path[1].id]=true
+        end
+    end
+    return false,"Walk timed out"
+end
+local function cross(from,to,button,span)
+    for i=1,2 do
+        if not allowed() then return false end
+        if onMap(from) and not chestBlocked() then
+            key(button,math.min(1.25,.36+.25*((span or 1)-1)),function() return onMap(from) and not chestBlocked() end)
+        end
+        for j=1,22 do
+            if not allowed() then return false end
+            if onMap(to) then task.wait(mission and mission~=control.patrol and .22 or .65) return true end
+            task.wait(.1)
+        end
+    end
+    return false
+end
+local function tile(name,x,z)
+    return origins[name]+Vector3.new(x*4+2,3,z*4+2)
+end
+local function leave(center,zone,saved)
+    local exit
+    for _,v in ipairs(maps[center].exits) do
+        if v.to==zone and v.dir=="down" then exit=v end
+    end
+    if not exit then return false,"No return door" end
+    local ok,why=walk(center,tile(center,exit.x,exit.y-1))
+    if not ok then return false,why end
+    if not cross(center,zone,Enum.KeyCode.S) then return false,"Exit not confirmed" end
+    return walk(zone,saved)
+end
+
+local function letters(root)
+  local t={}
+  if not root then return "" end
+  for _,x in ipairs(root:GetDescendants()) do
+    if x:IsA("ImageLabel") and x.Parent.Name=="Miolo" and x.Visible and x.Parent.Visible then
+      table.insert(t,x.ImageRectOffset.X..":"..x.ImageRectOffset.Y)
+    end
+  end
+  return table.concat(t,",")
+end
+
+    if mission then return mission(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross) end
+    local zone,door
+    for _,model in ipairs(workspace:GetChildren()) do
+        local id=model.Name:match("^Mapa3D_(.+)$")
+        if id and maps[id] and origins[id] and onMap(id) then
+            for _,w in ipairs(maps[id].warps or {}) do
+                if w.to and w.to:match("^center_") and w.dir=="up" and origins[w.to] and maps[w.to] then
+                    zone,door=id,w
+                    break
+                end
+            end
+        end
+    end
+    local inside=false
+    if not door then
+        for _,model in ipairs(workspace:GetChildren()) do
+            local id=model.Name:match("^Mapa3D_(center_.+)$")
+            if id and maps[id] and origins[id] and onMap(id) then
+                for _,exit in ipairs(maps[id].exits or {}) do
+                    if exit.dir=="down" and maps[exit.to] and origins[exit.to] then
+                        for _,entry in ipairs(maps[exit.to].warps or {}) do
+                            if entry.to==id then
+                                inside=true zone=exit.to door=entry
+                                break
+                            end
+                        end
+                    end
+                    if inside then break end
+                end
+            end
+        end
+    end
+    local startZone,returnLink,startingPoint
+    if not door and onMap("gyo_coral") then
+        startZone="gyo_coral"
+        startingPoint=root.Position
+        local west
+        for _,w in ipairs(maps[startZone].exits) do
+            if w.to=="gyojin" and w.dir=="up" then west=w break end
+        end
+        if west then
+            for _,w in ipairs(maps.gyojin.exits) do
+                if w.to==startZone and w.x==west.tx then returnLink=w end
+            end
+            for _,w in ipairs(maps.gyojin.warps) do
+                if w.to=="center_gyojin" then zone,door="gyojin",w end
+            end
+            if not returnLink or not door then return false,"No safe nurse route" end
+            report("Returning to Fish-Man Island for healing")
+            local reached,reason=walk(startZone,tile(startZone,west.x,west.y+1))
+            if not reached then return false,reason end
+            if not cross(startZone,zone,Enum.KeyCode.W) then return false,"Town entrance not confirmed" end
+        end
+    end
+    if not door then return false,"No local healing center found" end
+    local center=door.to
+    local desk
+    for _,s in ipairs(maps[center].signs or {}) do
+        if s.id=="heal" and (not desk or s.x==door.tx) then desk=s end
+    end
+    if not desk then return false,"No verified healing desk" end
+    local saved=root.Position
+    local ok,why
+    if not inside then
+    report("Walking to healing center")
+    ok,why=walk(zone,tile(zone,door.x,door.y+1))
+    if not ok then return false,why end
+    if not cross(zone,center,Enum.KeyCode.W) then return false,"Entrance not confirmed" end
+    end
+    report("Walking to the nurse")
+    ok,why=walk(center,tile(center,desk.x,desk.y+1))
+    if not ok then return false,why end
+    local function safe()
+        return onMap(center) and not chestBlocked()
+    end
+    key(Enum.KeyCode.W,.065,safe)
+    local c=getCanvas()
+    local prompt=c:FindFirstChild("AvisoInteracao")
+    if not prompt or not prompt.Visible or not safe() then return false,"No interaction at desk" end
+    report("Waiting for nurse")
+    key(Enum.KeyCode.E,.08,safe)
+    local confirmed=false
+    local last,quiet=nil,0
+    local deadline=os.clock()+30
+    while allowed() and onMap(center) and os.clock()<deadline do
+        task.wait(.12)
+        local d=c:FindFirstChild("Dialog")
+        if not d then return false,"Dialog unavailable" end
+        for _,n in ipairs({"Escolha","Confirmar","AprenderGolpe"}) do
+            local v=d:FindFirstChild(n)
+            if v and v.Visible then return false,"Manual choice needed" end
+        end
+        local dia=d:FindFirstChild("Dialogo")
+        local box=dia and dia:FindFirstChild("Caixa")
+        if box and dia.Visible and box.Visible then
+            quiet=0
+            local arrow=box:FindFirstChild("Seta",true)
+            if arrow and arrow.Visible then
+                local text=letters(box)
+                -- English pixel text: "All done! Your team is fully rested."
+                if text:find("1:67,180:94,180:94,127:94,14:94,1:94,485:67,304:94,309:67,14:94,49:94,27:94,187:94,485:67,461:67,498:67,164:94,38:94,140:94,49:94,180:94,180:94,237:94,27:94,485:67,38:94,187:94,485:67,127:94",1,true) then
+                    confirmed=true
+                end
+                if text~=last then
+                    last=text
+                    key(Enum.KeyCode.E,.08,function() return onMap(center) and box.Visible and arrow.Visible end)
+                end
+            end
+        elseif confirmed then
+            quiet=quiet+1
+            if quiet>=9 and safe() then
+                matchup.empty={}
+                if inside then return true,"HP and PP restored at center" end
+                report("HP and PP restored. Returning")
+                local returned,reason=leave(center,zone,saved)
+                if not returned then return false,"Healed. Return stopped: "..tostring(reason) end
+                if startZone then
+                    report("Returning to Coral Hill")
+                    local reached,why=walk(zone,tile(zone,returnLink.x,returnLink.y-1))
+                    if not reached then return false,why end
+                    if not cross(zone,startZone,Enum.KeyCode.S) then return false,"Coral Hill entrance not confirmed" end
+                    reached,why=walk(startZone,startingPoint)
+                    if not reached then return false,why end
+                end
+                return true,"Healed and back at start"
+            end
+        end
+    end
+    return false,confirmed and "Healed. Check dialogue" or "Heal not confirmed"
+end
+local tripActive,stopTrip,afterBattle,inFight,queued=false,false,true,false,false
+local nurseButton=button(body,"HealNow",14,299,133,33,"Heal now",rgb(44,79,86))
+local autoNurse=button(body,"AutoNurse",155,299,199,33,"After battle: On",rail)
+autoNurse.TextColor3=mint
+local function reportHeal(msg)
+    if not alive then return end
+    show(msg)
+    log("Nurse: "..msg)
+end
+local questOn,questBusy=false,false
+local function beginTrip()
+    if not enabled or not alive then return end
+    local token=epoch
+    if tripActive then stopTrip=true return end
+    if control.moving or questBusy or busy or chestBusy or chestBlocked() then reportHeal("Wait for the overworld") return end
+    queued=false
+    tripActive=true
+    stopTrip=false
+    nurseButton.Text="Stop walk"
+    local character=LP.Character
+    task.spawn(function()
+        local function allowed()
+            return alive and enabled and epoch==token and not stopTrip and character~=nil and LP.Character==character and not UIS:GetFocusedTextBox()
+        end
+        local ok,done,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then reportHeal(msg) end end)
+        tripActive=false
+        if not alive or token~=epoch or not enabled then return end
+        nurseButton.Text="Heal now"
+        reportHeal(stopTrip and "Walk stopped" or (ok and msg or tostring(done)))
+        nextTick=os.clock()+1.5
+    end)
+end
+nurseButton.MouseButton1Click:Connect(beginTrip)
+autoNurse.MouseButton1Click:Connect(function()
+    afterBattle=not afterBattle
+    if not afterBattle then queued=false end
+    autoNurse.Text=afterBattle and "After battle: On" or "After battle: Off"
+    autoNurse.TextColor3=afterBattle and mint or ink
+end)
+local watchAt=0
+-- Compare expected attacks needed with the number of hits a reserve may survive.
+function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
+  local hero=matchup.dex and matchup.dex[who]
+  if not hero or not hero.base then return hp,"HP estimate" end
+  if not foe or not foe.base then return hp,"HP estimate" end
+  local a,b=hero.base,foe.base
+  local physical=(b.atk or 0)>=(b.spa or 0)
+  local defense=(physical and a.def or a.spd) or 60
+  local attack=(physical and b.atk or b.spa) or 70
+  local danger
+  if Data.effectiveness and hero.types then
+    for _,kind in ipairs(foe.types or {}) do
+      local ok,n=pcall(Data.effectiveness,kind,hero.types)
+      if ok and type(n)=="number" then danger=math.max(danger or 0,n) end
+    end
+  end
+  level=level or enemyLevel or 45
+  enemyLevel=enemyLevel or level
+  local fast=(a.spe or 60)*level>(b.spe or 60)*enemyLevel
+  local incoming=(.4*enemyLevel+2)*80/50*(attack+20)/(defense+20)*enemyLevel/level
+  incoming=(incoming+2)*1.35*math.max(.55,danger or 1)
+  local endurance=hp/math.max(1,incoming)
+  local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
+  local best,opening,label,priority=0,0,nil,0
+  local count=0
+  for _,id in pairs(matchup.book[key] or {}) do
+    local m=Moves[id]
+    if m then count=count+1 end
+    if m and not (matchup.empty[key] and matchup.empty[key][id]) then
+      local o={id=id,preview=true,entry=true,factor=hints and hints[m.type]}
+      local rank=matchup.rank(o,m,hero,foe)
+      if rank and rank>0 then
+        local h=matchup.history
+        if h.enabled and not control.capture and o.effective then
+          local turn={key=key,level=level,foe=foe,enemyLevel=enemyLevel,enemy=enemyHP}
+          local ref=h:key(turn,o)
+          if not h.rows[ref] and not h.finishes[ref] then
+            rank=rank*(1+(h:sharedBoost(turn,o) or 0))
+          end
+        end
+        local dmg=rank*(.4*level+2)/50*level/enemyLevel
+        if m.fakeOut and m.flinch==100 then opening=math.max(opening,dmg)
+        elseif dmg>best then
+          best=dmg
+          label=(names[id] or id).." "..(o.effective or "?").."x"
+        end
+        if (tonumber(m.prio) or 0)>0 then priority=math.max(priority,dmg) end
+      end
+    end
+  end
+  if count<4 and best==0 then best=20 label="partial data" end
+  if best<=0 and opening<=0 then return hp*.001,"no known damage" end
+  local first=fast or priority>=foeLife
+  local turns=math.max(1,(foeLife-opening)/math.max(best,1))
+  local margin=endurance-turns+(first and 1 or 0)
+  local value=(first and 1 or 0)+endurance
+  if not first and endurance<1 then value=value*.35 end
+  if opening>=foeLife or priority>=foeLife then value=value+3 end
+  if not control.capture and matchup.history:resisted(who,foe) then
+    value=value*1.08 label=(label or "opener").." | immune to observed move"
+  end
+  return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk")
+end
+local teamPick,teamCount,teamAt=nil,0,0
+function matchup.fainted(hud)
+  if not visible(hud) then return false end
+  local box=hud:FindFirstChild("playerBox")
+  if not box then
+    for _,v in ipairs(hud:GetChildren()) do
+      if v.Name:match("^playerBox%d+$") then
+        local _,hp=matchup.stats(v)
+        if hp==0 then return true end
+      end
+    end
+    return false
+  end
+  -- The forced team menu hides the fighter panel but retains its numeric HP.
+  local panel=box:FindFirstChild("Painel") or box
+  for _,v in ipairs(panel:GetDescendants()) do
+    if v.Name=="Miolo" and v.Parent.Name=="TextoPixel" then
+      local hp=decodeHP(letters(v))
+      if hp then return hp==0 end
+    end
+  end
+  return matchup.health(box)==0
+end
+function control.gentleReserve(who,id,key,level,plan,hints)
+  local hero=matchup.dex and matchup.dex[who]
+  local row=key and matchup.book[key]
+  if not row or not hero then return 0,"Unknown moves" end
+  local opts={}
+  for _,move in pairs(row) do
+    local m=Moves[move]
+    if m and not (matchup.empty[key] and matchup.empty[key][move]) then
+      local o={id=move,preview=true,m=m,pp=1,ready=true,factor=hints and hints[m.type]}
+      o.rank=matchup.rank(o,m,hero,plan.foe)
+      if not o.effective then
+        o.factor=1 o.previewOnly=true
+        o.rank=matchup.rank(o,m,hero,plan.foe)
+      end
+      o.factor=o.effective
+      opts[#opts+1]=o
+    end
+  end
+  local cap=control.capture
+  local t={key=id,foe=plan.foe,level=level,enemyLevel=plan.level,enemy=plan.enemy,damage=true,preview=true}
+  local o=control.weakPick(t,opts)
+  if not o then
+    if t.light and t.light<plan.enemy and (not plan.current or t.light<plan.current) then
+      return 20/(1+t.light),string.format("Verify %s (~%.0f%%)",t.lightMove,100*t.light)
+    end
+    return 0,"No low-risk move"
+  end
+  matchup.history:prepare(t,o)
+  return 100/(1+t.expected),o.id.." | "..o.reason
+end
+function control.validSwitch(plan,hud)
+  if plan.hud~=hud then return false end
+  if not plan.catch then return prefs.emergency and not control.capture end
+  return prefs.autoCatch and plan.catch==control.capture and plan.catch.wild and not plan.catch.switched
+    and plan.catch.scene:FindFirstChild("HUD")==hud and plan.enemy>control.catchLimit
+end
+local function pickReserve(c,team)
+  local battle=c:FindFirstChild("Battle")
+  local inner=battle and battle:FindFirstChild("Batalha")
+  local hud=inner and inner:FindFirstChild("HUD")
+  local pr=team:FindFirstChild("Prancha")
+  local detail=pr and pr:FindFirstChild("Detalhe")
+  local selected=detail and detail:FindFirstChild("Escolhido")
+  if not hud or not visible(selected) then
+    if control.rescue and os.clock()-control.rescue.at>5 then enable(false) show("Review team selection") end
+    return
+  end
+  local rescue=control.rescue
+  if rescue and (not control.validSwitch(rescue,hud) or os.clock()-rescue.at>10) then
+    control.rescue=nil
+    enable(false) show("Review team selection") return
+  end
+  if not rescue and not matchup.fainted(hud) then return end
+  local send
+  for _,b in ipairs(buttons(selected)) do
+    local action=battleName(letters(b))
+    if action=="sendout" or (rescue and (action=="switch" or action=="swap")) then send=b end
+  end
+  local function back()
+    if not rescue or os.clock()-rescue.at<.85 then return end
+    if rescue.catch then
+      control.rescue=nil rescue.catch.plan=nil
+      return control.captureStop("No gentler healthy reserve. Orbs saved.")
+    end
+    local close=pr:FindFirstChild("Fechar",true)
+    if close and close:IsA("GuiButton") and ready(close) then
+      local point=close.AbsolutePosition+close.AbsoluteSize*.5+GuiService:GetGuiInset()
+      local release=control.mouse(point.X,point.Y)
+      task.wait(.06) release()
+      control.rescue=nil log("No safe reserve. Staying in.")
+    else
+      enable(false) show("Check team: no safe switch")
+    end
+  end
+  if not send and not rescue then return end
+  local active={}
+  if rescue then active[rescue.id]=true end
+  for _,v in ipairs(hud:GetChildren()) do
+    if v.Name:match("^playerBox") then
+      local lv,hp,cap=matchup.stats(v)
+      for _,layer in ipairs(v:GetDescendants()) do
+        if layer.Name=="Miolo" then
+          local name=word(layer)
+          if name and hp and hp>0 then
+            active[matchup.identity(name,lv,cap) or name]=true
+            active[matchup.identity(name:gsub("z","j"),lv,cap) or name]=true
+          end
+        end
+      end
+    end
+  end
+  if not next(names) then indexMoves() end
+  local _,foe,_,team=matchup.read()
+  local enemyBox=hud:FindFirstChild("foeBox")
+  local foeLevel=matchup.stats(enemyBox)
+  local foeHP=matchup.health(enemyBox)
+  if rescue then foe,foeLevel,foeHP=rescue.foe,rescue.level,rescue.enemy end
+  local hints=matchup.hints and matchup.hints.hud==hud and matchup.hints.foe==foe and matchup.hints.types or nil
+  local best,high,name,hpSig,merit,why,chosenLevel
+  local ratings={}
+  for _,card in ipairs(buttons(pr:FindFirstChild("Equipe"))) do
+    if card.Name:match("^Card_%d+$") and ready(card) then
+      local hp,sig,who,out
+      for _,layer in ipairs(card:GetDescendants()) do
+        if layer.Name=="Miolo" and visible(layer) then
+          local s=letters(layer)
+          local n=decodeHP(s)
+          if n then hp=n sig=s end
+          if s:find(":67",1,true) then who=battleName(s) end
+          if word(layer)=="fainted" then out=true end
+        end
+      end
+      local level,_,cap=matchup.stats(card)
+      local id=matchup.identity(who,level,cap)
+      if who and hp and hp>0 and not out and not active[id or who]
+        and (not rescue or (id and cap and cap>0 and hp/cap>=.5 and not active[who])) then
+        local remembered=matchup.lookup(who,level,cap)
+        local value,reason=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints)
+        if team then
+          local high,low
+          for _,f in ipairs(team.foes) do
+            if f.sp then
+              local v,r=matchup.reserve(who,hp,f.sp,remembered,level,f.level,f.hp)
+              if not high or v>high then high,reason=v,f.name.." "..r end
+              low=math.min(low or v,v)
+            end
+          end
+          if high then value=.7*high+.3*low end
+        end
+        if rescue and rescue.catch then
+          value,reason=control.gentleReserve(who,id,remembered,level,rescue,hints)
+        end
+        ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",value)
+        if (not rescue or (value>1 and reason~="no known damage")) and (not merit or value>merit) then
+          best,high,name,hpSig,merit,why,chosenLevel=card,hp,who,sig,value,reason,level
+        end
+      end
+    end
+  end
+  if not best then return back() end
+  local sameName,sameHP=false,false
+  for _,layer in ipairs(selected:GetDescendants()) do
+    if layer.Name=="Miolo" and visible(layer) then
+      local s=letters(layer)
+      if s==hpSig then sameHP=true end
+      if battleName(s)==name then sameName=true end
+    end
+  end
+  local selectedLevel=matchup.stats(selected)
+  local matched=sameHP and sameName and (not selectedLevel or not chosenLevel or selectedLevel==chosenLevel)
+  if rescue and matched and (not send or not ready(send)) then return back() end
+  local target=matched and send or best
+  if not ready(target) or os.clock()<teamAt then return end
+  if teamPick~=target then teamPick=target teamCount=0 end
+  if teamCount>=3 then if rescue then back() else show("Team choice unchanged") end return end
+  local token=epoch
+  local p=target.AbsolutePosition+target.AbsoluteSize*.5+GuiService:GetGuiInset()
+  VIM:SendMouseMoveEvent(p.X,p.Y,game)
+  task.wait(.1)
+  if not alive or not enabled or epoch~=token or not ready(target) then return end
+  if rescue then
+    if not control.validSwitch(rescue,hud) or rescue~=control.rescue or not visible(selected) then return end
+  elseif not matchup.fainted(hud) then return end
+  teamCount=teamCount+1 teamAt=os.clock()+.75
+  if target==send and matchup.history.active then matchup.history:event(rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name}) end
+  if target==send and rescue and rescue.catch then
+    local cap=rescue.catch
+    cap.plan=nil cap.switched=true cap.waitAt=nil cap.lastHP=nil cap.peak=nil
+    control.rescue=nil
+  end
+  if target==send then matchup.entry=name log("Reserve scores: "..table.concat(ratings," / ")) end
+  log((target==send and "Send out " or "Select ")..name.." Lv"..(chosenLevel or "?").." ("..high.." HP) | "..why)
+  local release=control.mouse(p.X,p.Y)
+  task.wait(.08)
+  release()
+end
+
+function control.training()
+  return workspace and workspace:FindFirstChild("Mapa3D_campo_treino")~=nil
+end
+local function watchBattle()
+    if tripActive then return true end
+    if os.clock()<watchAt then return false end
+    watchAt=os.clock()+.35
+    local c=getCanvas()
+    local battle=c and c:FindFirstChild("Battle")
+    if not battle then return false end
+    if control.training() then inFight=false queued=false return false end
+    if visible(battle:FindFirstChild("Batalha")) then
+        inFight=true
+        queued=false
+    elseif inFight then
+        if control.farm then control.retryAt=os.clock()+.85 control.stalls=0 end
+        inFight=false
+        queued=afterBattle and not control.farm
+    end
+    if queued and not chestBusy and not chestBlocked() then beginTrip() end
+    return tripActive
+end
+
+-- Follow only a tracked destination or a physical quest marker.
+
+local questAt,questSerial=0,0
+local lastGoal,repeats,questNote=nil,0,"Tracking objective"
+local questButton=button(body,"Quest",14,340,166,32,"Auto Quest: Off   [F7]",rail)
+local function questReport(text)
+  questNote=text
+  if alive then show(text) log("Quest: "..text) end
+end
+local visits,approaches={},{}
+local stage,recheck,errors=nil,0,0
+local function setQuest(on)
+  if on and control.farm then control.setFarm(false) end
+  questSerial=questSerial+1
+  visits,approaches={},{}
+  stage,recheck,errors=nil,0,0
+  questOn=on
+  questAt=0
+  lastGoal=nil repeats=0
+  questButton.Text=on and "Auto Quest: On   [F7]" or "Auto Quest: Off   [F7]"
+  questButton.TextColor3=on and mint or ink
+  if not enabled then questNote="Tracking objective" return end
+  questReport(on and "Tracking objective" or "Quest stopped")
+end
+questButton.MouseButton1Click:Connect(function() setQuest(not questOn) end)
+glyphMap[520]=":"
+glyphMap[370]="x"
+local function questCount(signature)
+  local chars={}
+  for n in signature:gmatch("%d+") do
+    chars[#chars+1]=digits[tonumber(n)] or " "
+  end
+  local a,b=table.concat(chars):match("(%d+)/(%d+)%s*$")
+  if a and tonumber(b)>0 then return tonumber(a),tonumber(b) end
+end
+local lastCount
+local function destination(c)
+  local menu=c:FindFirstChild("Menu")
+  local objective=menu and menu:FindFirstChild("Objetivo")
+  if not visible(objective) then return nil end
+  local nextName,track
+  local signature={}
+  for _,v in ipairs(objective:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) then
+      local s=word(v,digits) or ""
+      if s=="track:on" then track=true end
+      local nextMap=s:match("^next:(.+)")
+      if nextMap then nextName=nextMap
+      elseif s~="track:on" and s~="objective" then
+        for _,im in ipairs(v:GetChildren()) do
+          if im:IsA("ImageLabel") and im.Visible and im.ImageRectOffset.Y==0 then
+            signature[#signature+1]=im.ImageRectOffset.X
+          end
+        end
+      end
+    end
+  end
+  if track then return nextName or "",table.concat(signature,",") end
+end
+local function questMarker()
+  local folder=workspace:FindFirstChild("AA_Missao")
+  local marker=folder and folder:FindFirstChild("Marcador")
+  if marker and marker:IsA("BasePart") then return marker end
+end
+local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
+  local zone
+  for _,m in ipairs(workspace:GetChildren()) do
+    local id=m.Name:match("^Mapa3D_(.+)")
+    if id and origins[id] and maps[id] and onMap(id) then zone=id break end
+  end
+  if not zone then return "Waiting for map" end
+  local c=getCanvas()
+  local dest,objective=destination(c)
+  local marker=questMarker()
+  if dest==nil then return "Waiting for objective tracking" end
+  local count,total=questCount(objective)
+  local progress=count and (count.."/"..total)
+  if progress and progress~=lastCount then report("Objective progress "..progress) end
+  lastCount=progress
+  local md,origin=maps[zone],origins[zone]
+  local function grid(pos)
+    return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
+  end
+  local sx,sz=grid(root.Position)
+  local dirs={{0,-1,"up",Enum.KeyCode.W},{0,1,"down",Enum.KeyCode.S},{1,0,"right",Enum.KeyCode.D},{-1,0,"left",Enum.KeyCode.A}}
+  local best
+  local function gateAt(x,z)
+    for _,v in ipairs(md.triggers or {}) do
+      local id=v.id or ""
+      if v.x==x and v.y==z and not id:find("portal",1,true)
+        and (id:find("porta",1,true) or id:find("entrada",1,true)) then return id end
+    end
+  end
+  local function consider(x,z,dir,link,priority)
+    local ax,az=x-dir[1],z-dir[2]
+    if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    local gate=link and gateAt(ax,az)
+    if gate then
+      while gateAt(ax,az)==gate and (ax~=sx or az~=sz) do
+        ax,az=ax-dir[1],az-dir[2]
+      end
+    elseif link then
+      for _,trigger in ipairs(md.triggers or {}) do
+        if trigger.x==ax and trigger.y==az then
+          ax,az=ax-dir[1],az-dir[2]
+          break
+        end
+      end
+    end
+    if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    local path=plan(md,sx,sz,ax,az,{})
+    if path then
+      local side=ax..","..az
+      local cost=#path+priority+50000*(approaches[side] or 0)
+      if not best or cost<best.cost then
+        best={span=math.abs(x-ax)+math.abs(z-az),side=side,x=x,z=z,ax=ax,az=az,key=dir[4],link=link,cost=cost}
+      end
+    end
+  end
+  local mx,mz
+  if marker then mx,mz=grid(marker.Position) end
+  local current=table.concat({zone,dest,objective,mx or "-",mz or "-"},"/")
+  if current~=stage or (recheck>0 and os.clock()>=recheck) then
+    stage,recheck,lastGoal,repeats=current,0,nil,0
+    visits,approaches={},{}
+  end
+  local function unchanged()
+    local name,sig=destination(c)
+    return name==dest and sig==objective
+  end
+  local function retryLater(reason)
+    if recheck==0 then recheck=os.clock()+20 end
+    return reason.." - automatic retry pending"
+  end
+  -- Work backwards from the tracked title to rank reachable first doors.
+  local hops={}
+  local westbound=zone:match("^tsukimi_") and objective:find("135,324,346,433,300,207,221,499",1,true)
+  if (dest~="" or westbound) and not marker then
+    local incoming,queue={},{}
+    local goalTitle=dest
+    -- A mountain label may omit the floor. Follow the westbound quest through it.
+    if westbound then goalTitle="route04"
+    elseif dest=="mt.tsukimi" and zone=="route05" then goalTitle="mt.tsukimib2f" end
+    for id,m in pairs(maps) do
+      if origins[id] and type(m)=="table" then
+        if id~=zone and plain(m.title)==goalTitle then
+          hops[id]=0 queue[#queue+1]=id
+        end
+        if id~=zone then
+          for _,links in ipairs({m.exits or {},m.warps or {}}) do
+            for _,edge in ipairs(links) do
+              if edge.to and edge.to~=zone then
+                incoming[edge.to]=incoming[edge.to] or {}
+                incoming[edge.to][id]=true
+              end
+            end
+          end
+        end
+      end
+    end
+    local head=1
+    while head<=#queue do
+      local id=queue[head] head=head+1
+      for prev in pairs(incoming[id] or {}) do
+        if not hops[prev] then hops[prev]=hops[id]+1 queue[#queue+1]=prev end
+      end
+    end
+  end
+  -- After a return to town, the U.S.J. trip requires the school bus.
+  local transfer
+  if not marker and dest=="" and objective=="49,300,433,433,324,433,409,300,17,300,316,433,332,285,428,119,428,285,378,285,508" then
+    if zone=="musutafu" then hops.ua=0
+    elseif zone=="usj_fora" then hops.usj_praca=0
+    elseif zone=="usj_praca" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="usj_shigaraki" then
+          transfer="Shigaraki" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+          break
+        end
+      end
+    elseif zone=="ua" then
+      for _,sign in ipairs(md.signs or {}) do
+        if sign.id=="ua_onibus" then
+          transfer=true mx,mz=sign.x,sign.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+          break
+        end
+      end
+    end
+  end
+  -- The tracker hides the marker as soon as the player reaches the north road.
+  if zone=="hosu" and not marker and sx>=28 and sx<=30 and sz<=7
+    and objective:find("135,324,346,433,300,207,277",1,true) then
+    hops.route09=0
+    if sz>=5 and sx==29 then
+      best={here=true,side="north",key=Enum.KeyCode.W,officer=true,cost=math.huge}
+      transfer="North road"
+    end
+  end
+  -- Both forest maps have the same display title. Use the forward exit.
+  if not marker and objective=="17,332,324,339,339,433,409,300,9,300,285,339,433,41,324,332,300,339,433,285,316,394,332,300,285,293,409,433,409,300,428,324,394,440,300,499" then
+    if zone=="mata_sul" then hops={mata_norte=0}
+    elseif zone=="mata_norte" then hops={mata_alojamento=0} end
+  end
+  if zone:match("^center_") and not marker and dest=="" then
+    for _,exit in ipairs(md.exits or {}) do
+      if exit.dir=="down" and exit.to and maps[exit.to] then hops[exit.to]=0 end
+    end
+  end
+  for _,list in ipairs({md.exits or {},md.warps or {}}) do
+    for _,link in ipairs(list) do
+      local target=maps[link.to]
+      if target and origins[link.to] then
+        for _,dir in ipairs(dirs) do
+          if dir[3]==link.dir then
+            local marked=mx==link.x and mz==link.y
+            -- A tracker can indicate the walkable landing directly before a doorway.
+            if marker and not marked and mx==link.x-dir[1] and mz==link.y-dir[2] then
+              local occupied=false
+              for _,list2 in ipairs({md.npcs or {},md.signs or {},md.triggers or {}}) do
+                for _,v in ipairs(list2) do
+                  if v.x==mx and v.y==mz then occupied=true end
+                end
+              end
+              if not occupied then marked=true end
+            end
+            local gate=marker and gateAt(mx,mz)
+            if gate and not marked then
+              local x,z=link.x-dir[1],link.y-dir[2]
+              while gateAt(x,z)==gate do
+                if x==mx and z==mz then marked=true break end
+                x,z=x-dir[1],z-dir[2]
+              end
+            end
+            if marked or hops[link.to] then
+              local priority=(hops[link.to] or 0)*10000
+              local ax,az=link.x-dir[1],link.y-dir[2]
+              local k=az*md.w+ax+1
+              if list==md.warps and md.solid and (ax<0 or az<0 or ax>=md.w or az>=md.h or md.solid:sub(k,k)=="1") then
+                -- Warp direction can describe the arrival facing, not the walkable approach.
+                for _,other in ipairs(dirs) do
+                  if other~=dir then consider(link.x,link.y,other,link,priority) end
+                end
+              else consider(link.x,link.y,dir,link,priority) end
+            end
+          end
+        end
+      end
+    end
+  end
+  if count and count>=total and not marker and not best then return "Waiting for next objective" end
+  -- The static map retains the police line even after the story opens the road.
+  if zone=="hosu" and marker and mz==1 and mx>=28 and mx<=30 and not best then
+    for _,exit in ipairs(md.exits or {}) do
+      if exit.to=="route09" and exit.dir=="up" and maps[exit.to] and origins[exit.to] then
+        consider(exit.x,exit.y,dirs[1],exit,math.abs(exit.x-mx))
+      end
+    end
+    if not best and sx==29 and sz>=5 and sz<=7 then
+      best={here=true,side="north",key=Enum.KeyCode.W,officer=true,cost=math.huge}
+    end
+    if not best then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="hosu_policial2" then
+          consider(npc.x,npc.y,dirs[1],nil,0)
+          if best then best.officer=true end
+          break
+        end
+      end
+    end
+  end
+  -- Some counter objectives mark the interaction tile next to a character.
+  if marker and not best then
+    for _,trigger in ipairs(md.triggers or {}) do
+      local id=trigger.id or ""
+      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true))
+        and not id:find("portal",1,true) and md.solid and md.solid:sub(mz*md.w+mx+1,mz*md.w+mx+1)=="0" then
+        for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
+        if best then best.gate=true end
+        break
+      end
+    end
+  end
+  if progress and marker and not best then
+    local facing
+    for _,npc in ipairs(md.npcs or {}) do
+      if npc.x==mx and npc.y==mz then facing=false break end
+      for _,dir in ipairs(dirs) do
+        if npc.x==mx+dir[1] and npc.y==mz+dir[2] then
+          if facing==nil then facing=dir else facing=false end
+        end
+      end
+    end
+    if facing then consider(mx+facing[1],mz+facing[2],facing,nil,-5) end
+  end
+  if marker and not best and sx==mx and sz==mz and visible(c:FindFirstChild("AvisoInteracao")) then
+    best={x=mx,z=mz,ax=sx,az=sz,side="here",here=true}
+  end
+  if marker and not best then
+    -- A single beast can span several neighboring Read tiles.
+    local group
+    for _,s in ipairs(md.signs or {}) do
+      if s.x==mx and s.y==mz and s.id and s.id:match("^mata_fera%d+$") then group=s.id end
+    end
+    if group then
+      for _,s in ipairs(md.signs) do
+        if s.id==group then
+          for _,dir in ipairs(dirs) do
+            local inside=false
+            for _,other in ipairs(md.signs) do
+              if other.id==group and other.x==s.x-dir[1] and other.y==s.y-dir[2] then inside=true break end
+            end
+            if not inside then consider(s.x,s.y,dir,nil,0) end
+          end
+        end
+      end
+    else
+      for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
+    end
+  end
+  if not best and not marker then
+    local folder=workspace:FindFirstChild("AA_Missao")
+    local arrow=folder and folder:FindFirstChild("Seta")
+    local face=arrow and arrow:FindFirstChild("SurfaceGui")
+    local img=face and face.Enabled and face:FindFirstChild("Img")
+    if img and img.Visible then
+      local a=math.rad(img.Rotation)
+      local dx,dz=-math.cos(a),-math.sin(a)
+      local id=zone.."/"..sx..","..sz
+      if (visits[id] or 0)>=3 then return retryLater("Arrow route stalled") end
+      for _,links in ipairs({md.warps or {},md.exits or {}}) do
+        for _,link in ipairs(links) do
+          for _,dir in ipairs(dirs) do
+            if link.dir==dir[3] and ((sx+dir[1]==link.x and sz+dir[2]==link.y)
+              or (sx+2*dir[1]==link.x and sz+2*dir[2]==link.y and links==md.exits))
+              and dx*dir[1]+dz*dir[2]>.96 and maps[link.to] and origins[link.to] then
+              visits[id]=(visits[id] or 0)+1
+              if not allowed() or chestBlocked() or not unchanged() then return "Checking objective" end
+              if cross(zone,link.to,dir[4]) then return "Entered "..maps[link.to].title end
+              return "Waiting for map transition"
+            end
+          end
+        end
+      end
+      local score,gx,gz=0
+      for n=3,1,-1 do
+        local x,z=sx+math.floor(dx*n+.5),sz+math.floor(dz*n+.5)
+        if x>=0 and x<md.w and z>=0 and z<md.h then
+          local path=plan(md,sx,sz,x,z,{})
+          if path and #path<=n+2 then
+            local value=(x-sx)*dx+(z-sz)*dz-.2*#path-(visits[zone.."/"..x..","..z] or 0)
+            if value>score then score,gx,gz=value,x,z end
+          end
+        end
+      end
+      if not gx then
+        -- Try a sideways step around a wall instead of walking into it.
+        for _,dir in ipairs(dirs) do
+          local x,z=sx+dir[1],sz+dir[2]
+          local dot=dx*dir[1]+dz*dir[2]
+          if x>=0 and x<md.w and z>=0 and z<md.h and dot>-.5 and not visits[zone.."/"..x..","..z] then
+            local path=plan(md,sx,sz,x,z,{})
+            if path and #path==1 then gx,gz=x,z break end
+          end
+        end
+      end
+      if gx then
+        visits[id]=(visits[id] or 0)+1
+        if questNote~="Following quest arrow" then report("Following quest arrow") end
+        local ok,msg=walk(zone,tile(zone,gx,gz))
+        return ok and "Following quest arrow" or msg
+      end
+    end
+  end
+  if best then visits={} end
+  if marker and not best and recheck==0 then recheck=os.clock()+20 end
+  if marker and not best then return "Quest marker blocked. Rechecking path" end
+  if not best then return dest~="" and ("No mapped route to "..dest) or "Waiting for a quest marker" end
+  local goal=stage
+  if goal~=lastGoal then lastGoal=goal repeats=0 end
+  if repeats>=3 and not (best.here and not approaches.here) then return retryLater("Objective unchanged") end
+  repeats=repeats+1
+  approaches[best.side]=(approaches[best.side] or 0)+1
+  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..maps[best.link.to].title) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
+  local ok,msg=true,nil
+  if not best.here then
+    local approach=tile(zone,best.ax,best.az)
+    if best.officer then
+      local path=plan(md,sx,sz,best.ax,best.az,{})
+      if path and #path>6 then
+        ok,msg=walk(zone,tile(zone,path[6].x,path[6].z))
+        repeats=math.max(0,repeats-1)
+        return ok and "Approaching Hosu officer" or msg
+      end
+    end
+    ok,msg=walk(zone,approach,(best.link or best.gate) and best.key)
+  end
+  if not ok then
+    if msg=="Interrupted" then repeats=math.max(0,repeats-1) end
+    return msg
+  end
+  local function canAct()
+    return allowed() and onMap(zone) and not chestBlocked() and unchanged()
+  end
+  if not canAct() then return "Checking objective" end
+  if best.link then
+    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..maps[best.link.to].title end
+    return "Waiting for map transition"
+  end
+  local function sameTarget()
+    local m=questMarker()
+    if transfer then return not m end
+    if not m then return false end
+    local x,z=grid(m.Position)
+    return x==mx and z==mz
+  end
+  if not sameTarget() then return "Objective moved" end
+  if best.gate then
+    local function entering()
+      if not allowed() or not onMap(zone) or chestBlocked() then return false end
+      local x,z=grid(root.Position)
+      return x~=mx or z~=mz
+    end
+    key(best.key,.55,entering)
+    for i=1,12 do
+      if not allowed() or not onMap(zone) or chestBlocked() then return "Checking entrance transition" end
+      task.wait(.1)
+    end
+    if not canAct() or not sameTarget() then return "Checking objective" end
+    local x,z=grid(root.Position)
+    if x~=mx or z~=mz then return "Rechecking entrance" end
+  elseif not best.here then key(best.key,.09,canAct) task.wait(.18) end
+  if not canAct() or not sameTarget() then return "Checking objective" end
+  local prompt=c:FindFirstChild("AvisoInteracao")
+  if visible(prompt) then
+    for _,v in ipairs(prompt:GetDescendants()) do
+      if v.Name=="Miolo" and visible(v) then
+        local s=word(v)
+        if (transfer~="Shigaraki" or s=="talk") and (s=="talk" or s=="read" or s=="interact" or s=="open" or (progress and (s=="collect" or s=="rescue" or s=="inspect" or s=="challenge"))) then
+          key(Enum.KeyCode.E,.09,canAct)
+          return "Interacting with quest target"
+        end
+      end
+    end
+    return "Unrecognized interaction"
+  end
+  if best.officer and sameTarget() then
+    local function north()
+      if not canAct() or not sameTarget() or visible(c:FindFirstChild("AvisoInteracao")) then return false end
+      local x,z=grid(root.Position)
+      return x==29 and z>3
+    end
+    if north() then key(Enum.KeyCode.W,1.25,north) end
+    return "Checking Hosu north road"
+  end
+  if transfer=="Shigaraki" then return "Checking for Shigaraki talk prompt" end
+  if best.key and not best.gate then
+    key(best.key,.22,canAct)
+    -- Give the interaction hint time to appear on a walkable target.
+    for i=1,6 do
+      if not canAct() or not sameTarget() or visible(c:FindFirstChild("AvisoInteracao")) then break end
+      task.wait(.08)
+    end
+  end
+  return "Checking quest progress"
+end
+local function handleQuest()
+  if questBusy then return true end
+  if not questOn or not enabled or tripActive or chestBusy or busy or os.clock()<questAt then return false end
+  if chestBlocked() then return false end
+  questBusy=true
+  local version,token,char=questSerial,epoch,LP.Character
+  local function allowed()
+    return alive and enabled and questOn and token==epoch and version==questSerial and char and LP.Character==char and not UIS:GetFocusedTextBox()
+  end
+  task.spawn(function()
+    local ok,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then questReport(msg) end end,routeQuest)
+    questBusy=false
+    if not allowed() then return end
+    local moving=ok and (msg=="Following quest arrow" or msg=="Approaching Hosu officer"
+      or msg=="Checking objective" or msg=="Objective moved" or (type(msg)=="string" and msg:match("^Entered ")))
+    questAt=os.clock()+(moving and 0 or 1.2)
+    if moving then nextTick=0 end
+    if not ok then
+      errors=errors+1
+      questAt=os.clock()+math.min(30,2^math.min(errors,5))
+      if errors==1 then questReport("Rechecking route: "..tostring(msg)) end
+      return
+    end
+    errors=0
+    if msg~=questNote then questReport(msg) end
+  end)
+  return true
+end
+
+function control.hosuTrain(d)
+  if not questOn or not workspace:FindFirstChild("Mapa3D_musu_estacao") or UIS:GetFocusedTextBox() then return end
+  local _,objective=destination(getCanvas())
+  if not objective or not objective:find("135,324,346,433,300,207,277",1,true) then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local choice=d:FindFirstChild("Escolha")
+  local menu=choice and choice:FindFirstChild("Menu")
+  if not visible(box) or not visible(menu) then return end
+  local question="14:67,14:94,461:67,27:94,127:94,187:94,151:94,485:67,187:94,27:94,461:67,164:94,1:94,187:94,14:94,92:67,14:94,38:94,49:94,309:94"
+  if letters(box):sub(-#question)~=question then return end
+  local opts=buttons(menu)
+  if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then return opts[1] end
+end
+local function festivalReady(d)
+  if not questOn or not workspace:FindFirstChild("Mapa3D_estadio_fora") or UIS:GetFocusedTextBox() then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local choice=d:FindFirstChild("Escolha")
+  local menu=choice and choice:FindFirstChild("Menu")
+  if not visible(box) or not visible(menu) then return end
+  -- Once the Festival starts, leaving starts it over. Ready?
+  local question="179:67,1:94,474:67,485:67,187:94,151:94,485:67,66:67,485:67,38:94,187:94,164:94,62:94,461:67,180:94,38:94,187:94,461:67,27:94,187:94,38:94,297:94,180:94,485:67,461:67,62:94,164:94,1:94,198:94,38:94,187:94,461:67,27:94,187:94,38:94,164:94,187:94,14:94,62:94,485:67,27:94,292:94,218:67,485:67,461:67,127:94,237:94,309:94"
+  if letters(box):sub(-#question)~=question then return end
+  local opts=buttons(menu)
+  if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+    return opts[1]
+  end
+end
+
+-- Read only opponent panels. The player's Alpha badge and event banners do not count.
+function control.badges(panel)
+  local shiny,alpha,identified=false,false,false
+  local function check(s)
+    if type(s)~="string" then return end
+    s=s:lower():gsub("[^a-z]","")
+    if s:find("shiny",1,true) or s:find("brilhante",1,true) then shiny=true end
+    if s:find("alpha",1,true) or s:find("alfa",1,true) then alpha=true end
+  end
+  local function inspect(v)
+    check(v.Name)
+    if v.GetAttribute then
+      for _,k in ipairs({"Alpha","Shiny","IsAlpha","IsShiny","alpha","shiny"}) do
+        if v:GetAttribute(k)==true then check(k) end
+      end
+    end
+  end
+  inspect(panel)
+  for _,v in ipairs(panel:GetDescendants()) do
+    -- Pixel letters are already decoded together by their Miolo layer.
+    if not (v:IsA("ImageLabel") and v.Parent.Name=="Miolo") and v:IsA("GuiObject") and visible(v) then
+      if v.Name=="Miolo" then
+        local sig=letters(v)
+        local s=word(v) or battleName(sig)
+        check(s)
+        if s and #s>=2 and s~="hp" then identified=true end
+        if sig:match("^87:0,354:0,%d+:0") then identified=true end
+      elseif v:IsA("TextLabel") or v:IsA("TextButton") then
+        check(v.Text)
+        if (v.Text or ""):match("%a%a") then identified=true end
+      end
+      if v.Name~="Miolo" and v.Parent.Name~="Miolo" then inspect(v) end
+    end
+  end
+  return shiny,alpha,identified
+end
+function control.scan(scene)
+  local hud=scene:FindFirstChild("HUD")
+  if not visible(hud) then return nil,false end
+  local found,readable=false,true
+  for _,box in ipairs(hud:GetChildren()) do
+    local id=box.Name:lower()
+    if visible(box) and (id:match("^foe") or id:match("^enemy") or id:match("^inimigo")) then
+      local shiny,alpha,known=control.badges(box)
+      if shiny or alpha then return shiny and alpha and "Shiny Alpha" or shiny and "Shiny" or "Alpha",true end
+      if id:find("box",1,true) then found=true readable=readable and known end
+    end
+  end
+  return nil,found and readable
+end
+-- Shared across compact and expanded views. Never resume on a setting change.
+if prefs.stopRare==nil then prefs.stopRare=true end
+if prefs.autoCatch==nil then prefs.autoCatch=control.orbAllowed("orbe_haki") end
+if prefs.autoCatch then prefs.stopRare=false end
+prefs.orb=prefs.orb or "orbe_haki"
+prefs.orbs=prefs.orbs or {"orbe","orbe_academia","orbe_haki"}
+control.rareButton=button(body,"RareStop",172,130,182,42,"",rail)
+function control.refreshRare()
+  control.rareButton.Text="Stop on Alpha / Shiny: "..(prefs.stopRare and "On" or "Off")
+  control.rareButton.TextColor3=prefs.stopRare and mint or rgb(255,178,115)
+  if prefs.autoCatch then control.rareButton.Text="Pause on rare: Off" end
+  if control.paintCatch then control.paintCatch() end
+end
+control.refreshRare()
+function control.rareMode(catch,stop)
+  prefs.autoCatch=catch
+  prefs.stopRare=stop and not catch
+  if control.rescue and control.rescue.catch then control.rescue=nil end
+  control.capture=nil control.readyAt=nil pending=nil
+  control.refreshRare()
+  log(catch and "Auto Catch: On" or prefs.stopRare and "Pause on rare: On" or "Normal attacks on Alpha, Shiny and Shiny Alpha")
+end
+control.rareButton.MouseButton1Click:Connect(function()
+  control.rareMode(false,not prefs.stopRare)
+end)
+function control.guard()
+
+  local c=getCanvas()
+  local battle=c and c:FindFirstChild("Battle")
+  local scene=battle and battle:FindFirstChild("Batalha")
+  if not visible(scene) then
+    control.scene=nil control.readyAt=nil control.capture=nil control.wildScene=nil
+    return true
+  end
+  if scene~=control.scene then control.scene=scene control.readyAt=nil end
+  local ok,rare,known=pcall(control.scan,scene)
+  if ok then
+    if control.capture and control.capture.scene~=scene then control.capture=nil end
+    if control.wildScene~=scene then
+      local d=c:FindFirstChild("Dialog")
+      local dia=d and d:FindFirstChild("Dialogo")
+      local box=dia and dia:FindFirstChild("Caixa")
+      if visible(box) then
+        for _,v in ipairs(box:GetDescendants()) do
+          if v.Name=="Miolo" and visible(v) then
+            local sig=letters(v)
+            if sig:match("^1:67,75:94,164:94,180:94,127:94,") or sig:match("^244:67,151:94,485:67,75:94,164:94,180:94,127:94,") then
+              control.wildScene=scene break
+            end
+          end
+        end
+      end
+    end
+    if rare and prefs.autoCatch and not control.capture then
+      control.capture={scene=scene,rare=rare}
+      pending=nil
+      log(rare.." found. Checking for a wild encounter.")
+    end
+    if control.capture then control.capture.wild=control.wildScene==scene end
+    if prefs.autoCatch or not prefs.stopRare then rare=nil end
+  end
+  if not ok or rare then
+    enable(false)
+    gui.Enabled=true
+    local msg=ok and (rare.." encounter! Take over manually.") or "Opponent check failed. Paused."
+    state.Text=ok and (rare.." found") or "Paused"
+    show(msg) log(msg)
+    return false
+  end
+  if not known then
+    if control.rescue and (not control.capture or control.rescue.catch==control.capture) then
+      local menu=c:FindFirstChild("Menu")
+      if visible(menu and menu:FindFirstChild("Equipe")) then return true end
+    end
+    control.readyAt=nil
+    local d=c:FindFirstChild("Dialog")
+    if visible(d) and (trainerChoice(c,d) or visible(d:FindFirstChild("AprenderGolpe"))) then return true end
+    if visible(d) and not visible(d:FindFirstChild("Escolha")) then
+      local dia=d:FindFirstChild("Dialogo")
+      local box=dia and dia:FindFirstChild("Caixa")
+      if visible(box) and visible(box:FindFirstChild("Seta",true)) then
+        if control.capture then return true end
+        local _,_,kind=choose(d)
+        if kind=="text" then return true end
+      end
+    end
+    show("Waiting for opponent details") return false
+  end
+  if not control.readyAt then control.readyAt=os.clock()+.55 end
+  if os.clock()<control.readyAt then show("Checking for Shiny / Alpha") return false end
+  return true
+end
+control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
+function control.setFarm(on)
+  control.stalls,control.retryAt=0,0
+  control.farm=on
+  control.lane=nil
+  control.farmButton.Text=on and "Auto Farm: On  [F6]" or "Auto Farm: Off  [F6]"
+  control.farmButton.TextColor3=on and mint or ink
+  if on then
+    if questOn then setQuest(false) end
+    queued=false stopTrip=true
+    if enabled then show("Finding a wild encounter lane") end
+  end
+  log(on and "Farm: wild encounters only" or "Farm off")
+end
+control.farmButton.MouseButton1Click:Connect(function() control.setFarm(not control.farm) end)
+-- Exclude NPCs, signs, trainer sightlines, story triggers, doors and exits.
+function control.findLane(md,x,z)
+  local w=md.w
+  local ban={}
+  local trainerStart=false
+  for _,group in ipairs({"npcs","triggers","exits","warps","signs"}) do
+    for _,v in ipairs(md[group] or {}) do
+      ban[v.y*w+v.x+1]=true
+      if v.x==x and v.y==z then
+        if group~="triggers" or tostring(v.id):sub(1,3)~="tr:" then return end
+        trainerStart=true
+      end
+    end
+  end
+  local function open(i,j)
+    local k=j*w+i+1
+    return i>=0 and i<w and j>=0 and j<md.h and not ban[k] and md.solid:sub(k,k)=="0"
+  end
+  -- Keep a tile away from NPCs even when their marked sightline faces elsewhere.
+  local nearby={}
+  for _,npc in ipairs(md.npcs or {}) do
+    for _,delta in ipairs({1,-1,w,-w}) do nearby[npc.y*w+npc.x+1+delta]=true end
+  end
+  local hasZones=(md.zones or ""):find("[^0]")~=nil
+  local grass=type(md.grass)=="string" and #md.grass==w*md.h and md.grass
+  local baseEncounters=#(md.encounters or {})>0
+  local function wild(i,j)
+    if not open(i,j) then return false end
+    local k=j*w+i+1
+    if nearby[k] then return false end
+    local area=(md.zones or ""):sub(k,k)
+    return (area~="" and area~="0" and md.tables and md.tables[area]~=nil)
+      or (grass and grass:sub(k,k)=="1" and baseEncounters and (area=="" or area=="0"))
+      or (not hasZones and md.cave and (md.rate or 0)>0 and baseEncounters)
+  end
+  -- A trainer tile can be the origin only. It stays banned for every step.
+  if trainerStart then
+    local k=z*w+x+1
+    if x<0 or x>=w or z<0 or z>=md.h or md.solid:sub(k,k)~="0" then return end
+  elseif not open(x,z) then return end
+  local q,seen,head={{x,z}},{[z*w+x+1]=true},1
+  while head<=#q do
+    local i,j=q[head][1],q[head][2]
+    head=head+1
+    if wild(i,j) then
+      local left,right=i,i
+      while i-left<4 and wild(left-1,j) do left=left-1 end
+      while right-i<4 and wild(right+1,j) do right=right+1 end
+      if right>left then return {left=left,right=right,row=j,goal=i==left and right or left} end
+      local top,bottom=j,j
+      while j-top<4 and wild(i,top-1) do top=top-1 end
+      while bottom-j<4 and wild(i,bottom+1) do bottom=bottom+1 end
+      if bottom>top then
+        return {vertical=true,left=top,right=bottom,row=i,goal=j==top and bottom or top}
+      end
+    end
+    for _,p in ipairs({{i-1,j},{i+1,j},{i,j-1},{i,j+1}}) do
+      local k=p[2]*w+p[1]+1
+      if not seen[k] and open(p[1],p[2]) then seen[k]=true q[#q+1]=p end
+    end
+  end
+end
+do
+  local pages={Battle={},Explore={},Catch={},Activity={}}
+  local tabs={}
+  local function put(page,obj,x,y,w,h)
+    if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
+    table.insert(pages[page],obj)
+    return obj
+  end
+  local function line(page,y,title,desc)
+    put(page,label(body,page.."Title",16,y,336,23,title,16,ink,bold))
+    local hint=put(page,label(body,page.."Tip",16,y+26,336,38,desc,13,muted))
+    hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
+  end
+  local function tab(page)
+    if not pages[page] then page="Battle" end
+    prefs.page=page
+    for name,items in pairs(pages) do
+      for _,v in ipairs(items) do v.Visible=name==page end
+      local active=name==page
+      tabs[name].BackgroundColor3=active and mint or card
+      tabs[name].TextColor3=active and dark or muted
+    end
+    if control.paintCatch then control.paintCatch() end
+  end
+  for i,name in ipairs({"Battle","Explore","Catch","Activity"}) do
+    local b=button(body,"Tab"..name,14+(i-1)*86,0,82,36,name,card)
+    tabs[name]=b
+    b.MouseButton1Click:Connect(function() tab(name) end)
+  end
+  line("Battle",56,"Battle settings","Press Start to fight automatically. Use Explore to walk, farm or follow a quest.")
+  put("Battle",row,14,132,340,52)
+  put("Battle",nurseButton,14,210,130,42)
+  put("Battle",autoNurse,152,210,202,42)
+  put("Battle",label(body,"NurseTip",16,258,338,24,"Healing uses the free healing station.",12,muted))
+  do
+  local emergency=put("Battle",button(body,"Emergency",14,290,340,35,"",rail))
+  control.emergencyButton=emergency
+  local function drawEmergency()
+    emergency.Text="Emergency switch: "..(prefs.emergency and "On" or "Off")
+    emergency.TextColor3=prefs.emergency and mint or muted
+  end
+  drawEmergency()
+  emergency.MouseButton1Click:Connect(function()
+    prefs.emergency=not prefs.emergency
+    drawEmergency() log(emergency.Text)
+  end)
+  put("Battle",label(body,"EmergencyTip",16,326,338,20,"Once at 15% HP or less if the foe is above 40%.",12,muted))
+  end
+  put("Battle",label(body,"Guide",16,350,338,28,"F8    Start / pause          INS    Show / hide",13,accent,bold))
+  line("Explore",56,"Choose how to travel","Farm walks back and forth in wild grass. Quest follows the tracked objective. Pick one.")
+  put("Explore",control.farmButton,14,132,340,46)
+  put("Explore",questButton,14,188,340,46)
+  put("Explore",chestBtn,14,258,340,42)
+  put("Explore",label(body,"ChestTip",16,304,336,26,"Chest collection waits while farming or questing.",12,muted))
+  line("Catch",56,"Shiny & Alpha encounters","Checks a weaker reserve if needed. Hits can KO. Up to 3 throws at 38% HP or less.")
+  local auto=put("Catch",button(body,"CatchMode",14,130,150,42,"",rail))
+  put("Catch",control.rareButton,172,130,182,42)
+  local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
+  local grid=put("Catch",box(body,"OrbList",14,216,340,85,nil,nil,"ScrollingFrame"))
+  grid.ScrollBarThickness=3 grid.ScrollBarImageColor3=accent
+  local note=put("Catch",label(body,"CatchNote",16,307,336,36,"Open Bag > Orbs to refresh. Supreme Orbs are always excluded.",12,muted))
+  note.TextWrapped=true
+  local orbButtons={}
+  function control.paintCatch()
+    note.Text=(not prefs.autoCatch and not prefs.stopRare) and "Both off. Normal attacks can KO Alphas, Shinies and Shiny Alphas." or "Open Bag > Orbs to refresh. Supreme Orbs are always excluded."
+    note.TextColor3=(not prefs.autoCatch and not prefs.stopRare) and rgb(255,178,115) or muted
+    auto.Text=prefs.autoCatch and "Auto Catch: On" or "Auto Catch: Off"
+    auto.BackgroundColor3=prefs.autoCatch and mint or rail
+    auto.TextColor3=prefs.autoCatch and dark or ink
+    if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
+    control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
+    heading.Text="Throw with   /   "..(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose an orb")
+    local n=0
+    for _,btn in pairs(orbButtons) do btn.Visible=false end
+    for _,id in ipairs(prefs.orbs) do
+      if control.orbAllowed(id) then
+        local btn=orbButtons[id]
+        if not btn then
+          btn=button(grid,"Pick_"..id,0,0,162,36,"",rail)
+          orbButtons[id]=btn
+          btn.MouseButton1Click:Connect(function()
+            if not control.orbAllowed(id) then return end
+            prefs.orb=id
+            log("Capture orb: "..Data.Items[id].name)
+            control.paintCatch()
+          end)
+        end
+        btn.Position=UDim2.fromOffset((n%2)*170,math.floor(n/2)*43)
+        btn.Visible=true
+        btn.Text=Data.Items[id].name
+        btn.BackgroundColor3=id==prefs.orb and rgb(72,55,130) or card
+        btn.TextColor3=id==prefs.orb and mint or ink
+        n=n+1
+      end
+    end
+    grid.CanvasSize=UDim2.fromOffset(0,math.max(0,math.ceil(n/2)*43-6))
+  end
+  auto.MouseButton1Click:Connect(function()
+    control.rareMode(not prefs.autoCatch,false)
+  end)
+  put("Activity",clear,286,55,66,32)
+  put("Activity",logsFrame,14,95,340,163)
+  local adaptive=put("Activity",button(body,"Adaptive",14,265,156,34,"",rail))
+  local history=matchup.history
+  history.label=put("Activity",label(body,"Storage",178,265,178,34,"",12,muted))
+  local importButton=put("Activity",button(body,"ImportLogs",14,306,156,34,"Import logs",rail))
+  history.sharedLabel=put("Activity",button(body,"Shared",178,306,176,34,"",rail))
+  importButton.MouseButton1Click:Connect(function() history:importLogs(true) end)
+  history.sharedLabel.MouseButton1Click:Connect(function()
+    prefs.shared=prefs.shared==false
+    history:paintShared()
+    log(prefs.shared and "Shared hints enabled when learning is on" or "Shared hints off. Local history kept.")
+  end)
+  history:paintShared()
+  local function drawLearning()
+    adaptive.Text=prefs.adaptive==false and "Learning: Off" or "Learning: On"
+    adaptive.TextColor3=prefs.adaptive==false and muted or mint
+  end
+  drawLearning()
+  adaptive.MouseButton1Click:Connect(function()
+    prefs.adaptive=prefs.adaptive==false
+    history.enabled=prefs.adaptive
+    drawLearning()
+    history:event("adaptive_mode",{enabled=history.enabled})
+    log("Damage "..adaptive.Text)
+  end)
+  for _,obj in ipairs(body:GetChildren()) do
+    if obj.Name=="Activity" then put("Activity",obj,16,56,210,28)
+    elseif obj.Name=="Rule" then obj.Visible=false
+    elseif obj.Name=="Divider" or obj.Name:find("Battle screens") or obj.Name:find("Click attempts") then
+      put("Activity",obj)
+      obj.Position=UDim2.fromOffset(obj.Position.X.Offset,350)
+    end
+  end
+  tab(prefs.page)
+end
+function control.returnCenter()
+  local lane=control.lane
+  return control.farm and lane and workspace and workspace:FindFirstChild("Mapa3D_center_"..lane.zone)
+end
+function control.patrol(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
+  for _,model in ipairs(workspace:GetChildren()) do
+    local zone=model.Name:match("^Mapa3D_(.+)")
+    if zone and maps[zone] and origins[zone] and onMap(zone) then
+      local p=root.Position-origins[zone]
+      local x,z=math.floor(p.X/4),math.floor(p.Z/4)
+      local lane=control.lane
+      if lane and lane.zone~=zone then
+        if control.returnCenter() and zone=="center_"..lane.zone then
+          for _,exit in ipairs(maps[zone].exits or {}) do
+            if exit.to==lane.zone and exit.dir=="down" then
+              local ok,why=walk(zone,tile(zone,exit.x,exit.y-1),Enum.KeyCode.S)
+              if not ok then return why end
+              if not allowed() then return "Interrupted" end
+              if not cross(zone,lane.zone,Enum.KeyCode.S) then return "Path obstructed" end
+              matchup.empty={}
+              log("Farm: returning to grass on "..(lane.vertical and "column " or "row ")..lane.row)
+              return
+            end
+          end
+        end
+        return "Farm paused: map changed"
+      end
+      if not lane then
+        lane=control.findLane(maps[zone],x,z)
+        if not lane then
+          log(("Farm: %s (%d,%d), grass %s, zone %s"):format(zone,x,z,
+            (maps[zone].grass or ""):sub(z*maps[zone].w+x+1,z*maps[zone].w+x+1),
+            (maps[zone].zones or ""):sub(z*maps[zone].w+x+1,z*maps[zone].w+x+1)))
+          return "No safe wild encounter lane"
+        end
+        lane.zone=zone control.lane=lane
+        lane.checked=true
+        log(("Farm: %s %d, tiles %d to %d"):format(lane.vertical and "column" or "row",lane.row,lane.left,lane.right))
+      end
+      if not lane.checked then
+        local fresh=control.findLane(maps[zone],lane.vertical and lane.row or lane.left,lane.vertical and lane.left or lane.row)
+        if not fresh then return "No safe wild encounter lane" end
+        fresh.zone=zone fresh.checked=true lane=fresh control.lane=fresh
+      end
+      local target=lane.goal
+      local along,across=x,z
+      if lane.vertical then along,across=z,x end
+      if across~=lane.row or along<lane.left or along>lane.right then show("Walking to wild encounters")
+      elseif lane.vertical then show(target==lane.left and "Farming wild encounters  Up" or "Farming wild encounters  Down")
+      else show(target==lane.left and "Farming wild encounters  <" or "Farming wild encounters  >") end
+      local tx,tz=target,lane.row
+      if lane.vertical then tx,tz=tz,tx end
+      local ok,why=walk(zone,tile(zone,tx,tz))
+      if ok then lane.goal=target==lane.left and lane.right or lane.left
+      elseif allowed() and not chestBlocked() and why~="Interrupted" then return why end
+      return
+    end
+  end
+end
+function control.runFarm()
+  if control.moving then return true end
+  if not control.farm or chestBlocked() then return false end
+  if os.clock()<(control.retryAt or 0) then return true end
+  if questBusy or tripActive or chestBusy then return true end
+  local token,char=epoch,LP.Character
+  if not char then return true end
+  local function allowed()
+    return alive and enabled and control.farm and token==epoch and LP.Character==char and not UIS:GetFocusedTextBox()
+  end
+  control.moving=true
+  task.spawn(function()
+    local ok,msg=pcall(nurseTrip,allowed,show,control.patrol)
+    control.moving=false
+    if not allowed() then return end
+    if ok and msg=="Interrupted" then control.retryAt=os.clock()+.85 return end
+    if ok and (msg=="Path obstructed" or msg=="No clear route" or msg=="Walk timed out") then
+      -- The character can freeze before the battle HUD mounts. Defer only walking.
+      control.stalls=math.min(5,(control.stalls or 0)+1)
+      control.retryAt=os.clock()+control.stalls
+      local lane=control.lane
+      if lane and control.stalls%2==0 then
+        lane.goal=lane.goal==lane.left and lane.right or lane.left
+      end
+      if control.stalls>=3 then show("Farm: path blocked, retrying") end
+      return
+    end
+    control.stalls=0
+    if not ok or msg then
+      enable(false)
+      local reason=ok and msg or "Farm route error"
+      show(reason) log(reason)
+    end
+  end)
+  return true
+end
+function control.dialogueKey(b)
+  local parts={b.Text}
+  for _,x in ipairs(b.Parent:GetDescendants()) do
+    if x:IsA("TextLabel") and visible(x) then
+      parts[#parts+1]=x.Text
+    elseif x:IsA("ImageLabel") and x.Visible and x.Parent.Name=="Miolo" and visible(x.Parent) then
+      local offset=x.ImageRectOffset
+      parts[#parts+1]=offset.X
+      parts[#parts+1]=offset.Y
+    end
+  end
+  return table.concat(parts,"|")
+end
+function control.inviteNo(w)
+  if w.Name~="Confirmar" or not visible(w) then return end
+  local invite,no
+  for _,v in ipairs(w:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) then
+      local label=word(v) or battleName(letters(v))
+      if label and (label:match("invite$") or label:match("invitation$")) then invite=true end
+    elseif v.Name=="Botao" and v:IsA("TextButton") and ready(v) then
+      for _,layer in ipairs(v:GetDescendants()) do
+        if layer.Name=="Miolo" and visible(layer) then
+          local action=word(layer) or battleName(letters(layer))
+          if action=="no" or action=="decline" then no=v end
+        end
+      end
+    end
+  end
+  if invite then return no end
+end
+function control.dismissInvite()
+  if not enabled or not (control.farm or questOn) then return false end
+  local c=getCanvas()
+  local d=c and c:FindFirstChild("Dialog")
+  if not visible(d) or not d:FindFirstChild("Confirmar") then return false end
+  for _,w in ipairs(d:GetChildren()) do
+    local b=control.inviteNo(w)
+    if b then
+      local center=b.AbsolutePosition+b.AbsoluteSize*.5
+      for _,hit in ipairs(PlayerGui:GetGuiObjectsAtPosition(center.X,center.Y)) do
+        if hit==b or hit:IsDescendantOf(b) then
+          if control.inviteLast==b and os.clock()<(control.inviteAt or 0) then return true end
+          control.inviteLast=b control.inviteAt=os.clock()+1
+          pending=nil nextTick=os.clock()+.35
+          local pos=center+GuiService:GetGuiInset()
+          local release=control.mouse(pos.X,pos.Y,true,"invite")
+          task.wait(.06) release()
+          log("Invite: pressed No")
+          return true
+        end
+        if hit.Active then break end
+      end
+    end
+  end
+  return false
+end
+local function step()
+  local c=getCanvas()
+  local d=c and c:FindFirstChild("Dialog")
+  local menu=c and c:FindFirstChild("Menu")
+  if not visible(d) and not (d and control.capture and menu and visible(menu:FindFirstChild("Mochila")))
+    and not (control.rescue and menu and visible(menu:FindFirstChild("Equipe"))) then pending=nil show("Waiting for dialog") return end
+  if visible(menu and menu:FindFirstChild("Equipe")) then
+    matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.submitted=nil matchup.entry=nil
+    if control.rescue then control.rescue.opened=true end
+    pending=nil show("Checking team")
+    pickReserve(c,menu.Equipe)
+    return
+  end
+  if control.rescue then
+    if not control.rescue.opened and os.clock()-control.rescue.at<1.2 then show("Opening team") return end
+    control.rescue=nil
+  end
+  teamPick,teamCount,teamAt=nil,0,0
+  local choice=visible(d:FindFirstChild("Escolha"))
+  if control.capture and choice then control.captureStop("Capture choice needs review") return end
+  if control.capture and visible(d:FindFirstChild("Confirmar")) and not visible(d:FindFirstChild("AprenderGolpe")) then
+    control.captureStop("Review capture confirmation") return
+  end
+  if pending and pending.kind=="trainer" and not choice then
+    pending=nil show("Switch prompt closed") return
+  end
+  local ag=d:FindFirstChild("AprenderGolpe")
+  if visible(ag) then pending=nil autoLearn(ag,d:FindFirstChild("Confirmar")) return end
+  learnAttempt=nil
+  if visible(d:FindFirstChild("Confirmar")) then
+    pending=nil show("Waiting for manual confirmation") return
+  end
+
+  offerKey=nil
+  local battle=c:FindFirstChild("Battle")
+  local active=visible(battle and battle:FindFirstChild("Batalha"))
+  local festival=not active and choice and festivalReady(d)
+  local train=not active and choice and control.hosuTrain(d)
+  if not active and not festival and not train then
+    matchup.hints=nil
+    matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.entry=nil matchup.submitted=nil
+    wasBattle=false
+    pending=nil
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    if not choice and visible(box) and visible(box:FindFirstChild("Seta",true))
+      and not UIS:GetFocusedTextBox() and (questOn or control.training() or control.returnCenter() or (control.farm and control.lane and visible(box:FindFirstChild("Nome",true))) or rewardButton() or (chestOn and chestInterrupted and visible(box:FindFirstChild("Nome",true)))) then
+      show("Advancing dialogue")
+      local release=control.key(Enum.KeyCode.E)
+      task.wait(.08)
+      release()
+      return
+    end
+    show(questOn and questNote or "Idle")
+    return
+  end
+  chestInterrupted=false
+  if active and not wasBattle then
+    wasBattle=true battles=battles+1 screens.Text=tostring(battles) log("Battle screen "..battles)
+  end
+  local b,msg,kind,comparison,delay,turn
+  if train then
+    b,msg,kind=train,"Board train to Hosu","train"
+  elseif festival then
+    b,msg,kind=festival,"Enter Sports Festival","festival"
+  elseif choice then
+    b,msg,kind=trainerChoice(c,d)
+    if not b then pending=nil show("Waiting for manual choice") return end
+  else
+    b,msg,kind,comparison,delay,turn=choose(d)
+  end
+  if not b then
+    if active and not choice then control.interval=.115 end
+    pending=nil show(msg) return
+  end
+  local now=os.clock()
+  local key=msg
+  if comparison then key=msg.."|"..comparison end
+  if kind=="text" then
+    if UIS:GetFocusedTextBox() then pending=nil return end
+    control.interval=.075
+    key=control.dialogueKey(b)
+  end
+  if pending and pending.b==b and pending.key==key then
+    local retry=kind=="text" and .32 or 1
+    if pending.time and now-pending.time<retry then
+      if kind~="text" then control.interval=.24 end
+      return
+    end
+    if pending.count>=3 then
+      if kind=="text" then show("Waiting for dialogue to change") return end
+      log("Stopped: unchanged controls after 3 attempts. F8 to retry.")
+      enable(false) return
+    end
+  else pending={b=b,key=key,count=0,kind=kind,since=now} end
+  if comparison and now-pending.since<delay then show("Comparing moves") return end
+  local center=b.AbsolutePosition+b.AbsoluteSize*0.5
+  local hits=PlayerGui:GetGuiObjectsAtPosition(center.X,center.Y)
+  local top
+  for _,hit in ipairs(hits) do
+    if hit==b or hit:IsDescendantOf(b) or hit.Active then top=hit break end
+  end
+  if not top or (top~=b and not top:IsDescendantOf(b)) then
+    show("Button covered. Move the panel or press Insert.") return
+  end
+  local inset=GuiService:GetGuiInset()
+  local x,y=math.floor(center.X+inset.X),math.floor(center.Y+inset.Y)
+  if kind=="catchTeam" then
+    if not turn or not control.guard() or not control.validSwitch(turn,turn.hud)
+      or control.catchHP(turn.catch.scene)~=turn.enemy or not b:FindFirstChild("menu_team",true) then pending=nil return end
+    turn.at=os.clock() control.rescue=turn
+  end
+  if kind=="catchWeak" or kind=="catchInspect" then
+    local cap=control.capture
+    if not cap or not prefs.autoCatch or not control.guard() or control.capture~=cap or not cap.wild then pending=nil return end
+    local btn,_,action,_,_,check=choose(d)
+    if btn~=b or kind~=action or not enabled then pending=nil return end
+    if kind=="catchWeak" then
+      if not check or check.id~=turn.id or check.key~=turn.key or check.enemy~=turn.enemy
+        or check.enemy~=control.catchHP(cap.scene) or not battleOption(b).ready then pending=nil return end
+      cap.hitAt=os.clock() cap.lastHP=check.enemy
+      cap.hero,cap.enemy,cap.level=check.key,check.foe,check.enemyLevel
+      cap.move,cap.pp=check.id,check.pp
+    end
+  end
+  if kind=="move" and not battleOption(b).ready then pending=nil return end
+  if kind=="attack" or kind=="move" or kind=="foe" or kind=="rescue" then
+    if not control.guard() or control.capture then pending=nil return end
+  end
+  if kind=="throw" or kind=="orb" or kind=="pocket" or kind=="bag" then
+    local cap=control.capture
+    local hp=cap and cap.wild and control.catchHP(cap.scene)
+    if not hp or hp<=0 or hp>control.catchLimit or (cap.throws or 0)>=3 or not control.orbAllowed(prefs.orb) then
+      control.captureStop("Recheck HP and orb") return
+    end
+    if kind=="throw" then
+      local bag=menu:FindFirstChild("Mochila")
+      if not visible(bag) or cap.thrown or control.throwButton(bag,prefs.orb)~=b then
+        control.captureStop("Orb verification failed") return
+      end
+      cap.thrown=os.clock() cap.throws=(cap.throws or 0)+1
+    end
+  end
+  if kind=="train" and control.hosuTrain(d)~=b then return end
+  if kind=="trainer" then
+    local token=epoch
+    VIM:SendMouseMoveEvent(x,y,game)
+    task.wait(0.12)
+    if not alive or not enabled or token~=epoch then return end
+    local target,decision=trainerChoice(c,d)
+    if target~=b or decision~=msg or visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("AprenderGolpe")) then return end
+  end
+  pending.time=now pending.count=pending.count+1
+  attempts=attempts+1
+  clickCount.Text=tostring(attempts)
+  show(msg)
+  if kind=="text" then matchup.history:dialogue(b) end
+  if kind=="throw" then matchup.history:event("throw_attempt",{orb=prefs.orb,rare=control.capture.rare,enemyHP=control.catchHP(control.capture.scene)}) end
+  if comparison and pending.count==1 then
+    matchup.history:move(turn,comparison,msg)
+    if turn.key then matchup.remember(turn.key,turn.slots) turn.slots=nil end
+    matchup.doublePlan=turn.duo
+    matchup.submitted=turn
+    local function pct(n) return n and string.format("%.0f%%",n*100) or "?" end
+    log("HP self "..pct(turn.hp).." / foe "..pct(turn.enemy).." | Scores: "..comparison)
+    for _,btn in ipairs(buttons(b.Parent)) do
+      if btn.Name=="Botao" and not btn:FindFirstChild("ui_back",true) and not battleOption(btn).id then
+        for _,x in ipairs(btn:GetDescendants()) do
+          if x.Name=="Miolo" and x.Parent.Name=="Texto" and visible(x) then
+            matchup.unknown=matchup.unknown or {}
+            matchup.unknown[letters(x)]=true
+          end
+        end
+      end
+    end
+  end
+  if kind=="rescue" then
+    if not prefs.emergency or control.capture or not turn or not turn.id then return end
+    turn.at=os.clock() control.rescue=turn control.rescued=true
+  end
+  if kind=="foe" then matchup.paired=turn
+  elseif kind=="attack" then matchup.doublePlan=nil
+  elseif kind=="text" then matchup.paired=nil matchup.doublePlan=nil end
+  if kind~="text" then log("Attempt: "..msg) end
+  -- Plain text reaches here without yielding since this tick's rare check.
+  local release=control.mouse(x,y,kind=="text",kind)
+  task.wait(kind=="trainer" and 0.1 or 0.04)
+  release()
+end
+
+function control.cancel()
+  matchup.history:finish("paused")
+  matchup.hints=nil
+  matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.entry=nil matchup.submitted=nil
+  control.lane=nil control.readyAt=nil control.stalls=0 control.retryAt=0
+  stopTrip=true
+  inFight,queued,chestInterrupted,wasBattle=false,false,false,false
+  questSerial=questSerial+1
+  questAt,watchAt,nextScan=0,0,0
+  questNote="Tracking objective"
+  visits,approaches={},{}
+  stage,recheck,errors,lastGoal,repeats=nil,0,0,nil,0
+  learnAttempt,offerKey=nil,nil
+  teamPick,teamCount,teamAt=nil,0,0
+  advice.Visible=false
+  nurseButton.Text="Heal now"
+end
+do
+local loopConn=RunService.Heartbeat:Connect(function()
+  if not alive then return end
+  if os.clock()>=(control.inventoryAt or 0) then
+    control.inventoryAt=os.clock()+.6
+    local c=getCanvas()
+    local menu=c and c:FindFirstChild("Menu")
+    local bag=menu and menu:FindFirstChild("Mochila")
+    if visible(bag) and control.findOrbs(bag) then control.paintCatch() end
+  end
+  if not enabled then return end
+  if busy or os.clock()<nextTick then return end
+  -- Apply the budget even when a guard, farm or quest returns early.
+  nextTick=os.clock()+.10
+  if matchup.last and not visible(matchup.last.hud) then matchup.last=nil end
+  if matchup.submitted then
+    local c=getCanvas()
+    local d=c and c:FindFirstChild("Dialog")
+    if not visible(d and d:FindFirstChild("Golpes")) then
+      matchup.last=matchup.submitted
+      matchup.submitted=nil matchup.entry=nil
+    end
+  end
+  matchup.history:watch()
+  if not control.guard() then return end
+  if control.dismissInvite() then return end
+  if questBusy or watchBattle() then return end
+  if control.runFarm() then return end
+  if handleQuest() then return end
+  if chestOn and not questOn and handleChest() then return end
+  if advice.Visible then
+    local canvas=getCanvas()
+    local dialog=canvas and canvas:FindFirstChild("Dialog")
+    if not visible(dialog and dialog:FindFirstChild("AprenderGolpe")) then
+      advice.Visible=false
+      offerKey=nil
+    end
+  end
+  busy=true
+  local token=epoch
+  control.interval=.25
+  local ok,err=pcall(step)
+  busy=false
+  if token==epoch then nextTick=math.max(nextTick,os.clock()+control.interval) end
+  if alive and token==epoch and not ok then
+    enable(false)
+    log("Stopped: "..tostring(err))
+    show("Error. See log.")
+  end
+end)
+local inputConn=UIS.InputBegan:Connect(function(input,processed)
+  if processed or UIS:GetFocusedTextBox() then return end
+  if input.KeyCode==Enum.KeyCode.F6 then control.setFarm(not control.farm) end
+  if input.KeyCode==Enum.KeyCode.F7 then setQuest(not questOn) end
+  if input.KeyCode==Enum.KeyCode.Insert then gui.Enabled=not gui.Enabled end
+  if input.KeyCode==Enum.KeyCode.F8 then enable(not enabled) end
+end)
+local h={}
+function h:FarmLane() return control.lane end
+function h:UnknownLabels() return matchup.unknown end
+function h:Destroy()
+  chestDead=true
+  alive=false
+  enable(false)
+  loopConn:Disconnect()
+  inputConn:Disconnect()
+  gui:Destroy()
+end
+_G.__AnimemonAutoBattle=h
+end
+enable(false)
+matchup.loadBook()
+matchup.history:init()
+log("Panel ready")
+log(control.rareButton.Text)
+
+
