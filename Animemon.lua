@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.16
+-- Animemon Auto Battle v8.0.17
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.16"
+  local version="8.0.17"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -185,8 +185,13 @@ layout.SortOrder=Enum.SortOrder.LayoutOrder
 layout.Padding=UDim.new(0,3)
 local compact=prefs.homeSeen and prefs.compact==true or false
 prefs.homeSeen=true
+local control={held={},build=header.GetAttribute and header:GetAttribute("Build") or nil}
+control.raidPanel=box(frame,"RaidSummary",0,138,400,108,dark)
+control.raidPanel.Visible=false
 local function resize()
-  local h=compact and 138 or 582
+  local extra=control.raidPanel.Visible and 108 or 0
+  local h=(compact and 138 or 582)+extra
+  body.Position=UDim2.fromOffset(16,145+extra)
   body.Visible=not compact
   fold.Text=compact and "+" or "-"
   frame.Size=UDim2.fromOffset(400,h)
@@ -212,7 +217,44 @@ clear.MouseButton1Click:Connect(function()
   for _,line in ipairs(lines) do line:Destroy() end
   lines={}
 end)
-local control={held={},build=header.GetAttribute and header:GetAttribute("Build") or nil}
+
+do
+  box(control.raidPanel,"TopRule",0,0,400,1,rail)
+  local title=label(control.raidPanel,"Raid",22,7,244,20,"",12,mint,bold)
+  local hp=label(control.raidPanel,"Boss",270,7,108,20,"",12,ink,bold,Enum.TextXAlignment.Right)
+  local track=box(control.raidPanel,"Track",22,32,356,4,rail)
+  local fill=box(track,"Health",0,0,0,4,mint)
+  local score=label(control.raidPanel,"Record",22,41,222,25,"",15,ink,bold)
+  local money=label(control.raidPanel,"Coins",244,41,134,25,"",14,rgb(251,207,112),bold,Enum.TextXAlignment.Right)
+  local drop=label(control.raidPanel,"Drop",22,70,208,25,"",12,muted)
+  local damage=label(control.raidPanel,"Damage",230,70,148,25,"",12,accent,nil,Enum.TextXAlignment.Right)
+  box(control.raidPanel,"BottomRule",22,106,356,1,rail)
+  local rewards={mediumxp="Medium XP",bigxp="Big XP",hugexp="Huge XP",hogyokushard="Hogyoku Shard",
+    alphaincense="Alpha Incense",hyperpotion="Hyper Potion",moonorb="Moon Orb",["chopper'smedicine"]="Chopper's Medicine"}
+  local s={wins=0,losses=0,coins=0}
+  control.raidTotals=s
+  function control.raidPaint()
+    local r=control.rift
+    if control.raidPanel.Visible~=(r~=nil) then control.raidPanel.Visible=r~=nil resize() end
+    if not r then return end
+    local level=s.active and s.level or control.riftMode
+    title.Text="AFK RAID    /    "..string.upper(level or "Raid").."    /    #"..tostring(r.count)
+    hp.Text=s.hp and ("Boss HP  %.0f%%"):format(100*s.hp) or (s.active and "Reading HP" or "Between raids")
+    fill.Size=UDim2.fromOffset(math.floor(356*(s.hp or 0)+.5),4)
+    score.Text=("%d %s   /   %d %s"):format(s.wins,s.wins==1 and "win" or "wins",s.losses,s.losses==1 and "loss" or "losses")
+    money.Text=("%s coins"):format(s.coins>0 and ("+"..s.coins) or "0")
+    drop.Text=s.reward and ("Last: "..(rewards[s.reward] or s.reward).." x"..(s.qty or 1)) or "Awaiting first drop"
+    damage.Text=s.damage and ("Damage  "..s.damage) or s.estimate and ("Est. dmg  %.1f%%"):format(100*s.estimate) or "Damage  --"
+  end
+  function control.raidRecord(row)
+    if row.outcome=="win" then s.wins=s.wins+1
+    elseif row.outcome=="loss" then s.losses=s.losses+1 end
+    s.coins=s.coins+(row.coins or 0)
+    if row.reward then s.reward=row.reward s.qty=row.quantity end
+    s.active=false s.hp=nil s.damage=row.personalDamage s.estimate=row.estimatedMaxHPFraction
+    control.raidPaint()
+  end
+end
 local function log(msg,stamp)
   if not stamp and control.recordLog then control.recordLog(msg) end
   seq=seq+1
@@ -1844,7 +1886,9 @@ do
     if not prize then return end
     local coins=s:match("^%+?(%d+)coins$")
     local item,qty=s:match("^(.+)x(%d+)$")
-    if coins then r.coins=tonumber(coins)
+    if coins then
+      local amount=tonumber(coins)
+      if r.counting~=amount then r.counting=amount r.changedAt=os.clock() end
     elseif item and #item<80 then r.reward=item r.quantity=tonumber(qty) end
   end
   function h:raidResultScreen(c,r)
@@ -1869,6 +1913,9 @@ do
     local menu=c and c:FindFirstChild("Menu")
     scan(menu and menu:FindFirstChild("RaidResult"))
     if visible(prize) and not r.outcome then r.outcome="win" r.evidence="reward_panel" end
+    local now=os.clock()
+    if visible(prize) then r.prizeAt=r.prizeAt or now end
+    if r.counting and r.counting>0 and now-r.changedAt>=.32 then r.coins=r.counting end
     return r.outcome=="loss" or (r.outcome=="win" and r.coins and r.reward)
   end
   function h:raidBar(box)
@@ -1915,6 +1962,11 @@ do
     if not r.logged or math.abs(r.logged-hp)>=.005 and now-r.sampleAt>=.25 or hp==0 and r.logged~=0 then
       self:event("raid_hp",{bossHP=hp,foe=r.boss,elapsed=now-r.started})
       r.logged=hp r.sampleAt=now
+      if control.rift then
+        control.raidTotals.hp=hp
+        control.raidTotals.estimate=r.estimated
+        control.raidPaint()
+      end
     end
   end
   function h:raidFlush(r)
@@ -1924,6 +1976,7 @@ do
     local drop=hit.before-hit.low
     r.estimated=(r.estimated or 0)+drop
     r.measured=(r.measured or 0)+1
+    if control.rift then control.raidTotals.estimate=r.estimated control.raidPaint() end
     self:event("raid_contribution",{move=hit.id,actor=hit.actor,turn=hit.turn,foe=r.boss,
       bossBefore=hit.before,bossAfter=hit.low,estimatedMaxHPFraction=drop,method="solo_action_window"})
   end
@@ -1943,6 +1996,7 @@ do
       bossHP=r.hp,reward=r.reward,quantity=r.quantity,coins=r.coins,rewardGlyphs=r.rewardGlyphs,
       personalDamage=r.personalDamage,estimatedMaxHPFraction=r.estimated,measuredActions=r.measured,
       durationSec=math.floor(closed-r.started)}
+    if control.rift then control.raidRecord(row) end
     self:event("raid_result",row)
     if reason~="paused" then
       log("Raid "..outcome..(r.reward and (" | "..r.reward.." x"..r.quantity) or "")..
@@ -2110,6 +2164,9 @@ do
       if start and self.started-start.at>60 then start=nil end
       self.raidRun={started=self.started,level=start and start.level,solo=start and start.solo}
       if control.rift then
+        local s=control.raidTotals
+        s.active=true s.hp=nil s.estimate=nil s.damage=nil s.level=self.raidRun.level or control.riftMode
+        control.raidPaint()
         local last=control.rift.lastClosed
         control.rift.lastClosed=nil control.rift.launch=nil
         if last then self:event("raid_restart",{elapsedSec=self.started-last,launchSec=start and self.started-start.at}) end
@@ -5558,6 +5615,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.17","AFK raid summary","See boss HP, results, coins, drops and estimated damage even in compact view. Wait for reward counters to settle."},
       {"8.0.16","Raid results","Track clears, losses, rewards and boss HP. Solo damage estimates stay separate from team damage. Faster lobby transitions."},
       {"8.0.15","Faster Auto Battle","Wild, trainer and double battles now advance text at raid speed. Move and switch decisions keep their existing timing."},
       {"8.0.14","Faster raid dialogue","Advance raid text when the game accepts a tap. Wait during forced animations and leave moves and rewards to their own controls."},
@@ -5665,6 +5723,7 @@ do
         item.TextColor3=key==level and dark or ink
       end
       if control.rift then control.rift.confirmed=nil control.rift.tries=0 end
+      control.raidPaint()
       log("Next raid: "..level)
     end)
   end
@@ -6157,6 +6216,7 @@ do
       queued=false stopTrip=true
     end
     control.rift=on and {count=0,at=0} or nil
+    control.raidPaint()
     control.riftButton.Text=on and "Auto Raid: On" or "Auto Raid: Off"
     control.riftButton.TextColor3=on and mint or ink
     log(on and control.riftMode.." raid: Ulquiorra / Rimuru" or "Auto Raid off")
@@ -6176,6 +6236,7 @@ do
       if not r.fighting then
         r.confirmed=nil r.selecting=nil r.fighting=true r.count=r.count+1 r.last=nil r.tries=0
         control.riftButton.Text="Auto Raid: On  /  #"..r.count
+        control.raidPaint()
         log("Raid started #"..r.count)
       end
       return false
@@ -6191,6 +6252,11 @@ do
     local dialog=c:FindFirstChild("Dialog")
     local reward=dialog and dialog:FindFirstChild("RaidBau")
     if visible(reward) then
+      local run=matchup.history.raidRun
+      if run and run.prizeAt and os.clock()-run.prizeAt<2 then
+        show("Reading raid reward")
+        return true
+      end
       note="Waiting for free Continue"
       for _,v in ipairs(reward:GetDescendants()) do
         if v:IsA("GuiButton") and visible(v) and letters(v)=="27:67,179:67,166:67,244:67,105:67,166:67,257:67,53:67" then
@@ -6217,6 +6283,7 @@ do
       local prompt=c:FindFirstChild("AvisoInteracao")
       if atRift() and visible(prompt) then r.confirmed=nil r.selecting=nil b=prompt:FindFirstChild("Toque") note="Open Garganta rift" end
     end
+    if not note and r.launch and os.clock()-r.launch.at<25 then note="Entering the raid" end
     show(note or "Stand at the Garganta rift")
     if not b or not ready(b) then return true end
     if r.last==note and os.clock()<(r.retry or 0) then return true end
@@ -6225,7 +6292,19 @@ do
     local p=b.AbsolutePosition+b.AbsoluteSize*.5
     for _,hit in ipairs(PlayerGui:GetGuiObjectsAtPosition(p.X,p.Y)) do
       if hit==b or hit:IsDescendantOf(b) then break end
-      if hit.Active then show("Uncover the raid button") return true end
+      if hit.Active then
+        if hit==frame or hit:IsDescendantOf(frame) then
+          local width=gui.AbsoluteSize.X
+          local x=p.X<width/2 and width-frame.AbsoluteSize.X-12 or 12
+          if p.X<x or p.X>x+frame.AbsoluteSize.X then
+            frame.Position=UDim2.fromOffset(x,8)
+            resize()
+            show("Moved panel clear of raid controls")
+            return true
+          end
+        end
+        show("Uncover the raid button") return true
+      end
     end
     p=p+GuiService:GetGuiInset()
     r.tries=r.tries+1
@@ -6598,7 +6677,13 @@ local loopConn=RunService.Heartbeat:Connect(function()
       matchup.submitted=nil matchup.entry=nil
     end
   end
-  matchup.history:watch()
+  -- File appends can yield. Do not let the next heartbeat finish the same raid again.
+  busy=true
+  local watchToken=epoch
+  local watchOK,watchError=pcall(matchup.history.watch,matchup.history)
+  busy=false
+  if not alive or not enabled or watchToken~=epoch then return end
+  if not watchOK then log("History error: "..tostring(watchError)) end
   if not control.guard() then return end
   if control.dismissInvite() then return end
   if control.rift and not questBusy and not tripActive then
