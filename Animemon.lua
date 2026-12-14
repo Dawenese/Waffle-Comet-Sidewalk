@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.15
+-- Animemon Auto Battle v8.0.16
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.15"
+  local version="8.0.16"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -1820,10 +1820,143 @@ do
       self:catalogSnapshot()
     end
   end
+  -- Raid observations are separate from ordinary damage learning.
+  local raidChars={["343:94"]="+",["535:0"]="+",["578:0"]="%"}
+  for i,x in ipairs({335,348,357,370,383,396,409,422,435,448}) do raidChars[x..":67"]=tostring(i-1) end
+  for x,digit in pairs(digits or {}) do raidChars[x..":0"]=digit end
+  function h:raidDecode(sig)
+    local chars={}
+    for k in sig:gmatch("[^,]+") do
+      local x=tonumber(k:match("^(%d+):0$"))
+      chars[#chars+1]=raidChars[k] or battleGlyph[k] or (x and glyphMap[x]) or "?"
+    end
+    return table.concat(chars)
+  end
+  function h:raidStatus(r,s,prize)
+    s=plain(s)
+    if s=="raidcleared!" or s=="raidcleared" or s=="raidvencida!" then
+      r.outcome="win" r.evidence="clear"
+    elseif s=="raidfailed" or s=="raidfailed!" or s=="raidperdida" or s=="time'sup!theraidisover..." then
+      r.outcome="loss" r.evidence="failure"
+    end
+    local exact=s:match("^yourdamage:?(%d+)$") or s:match("^damagecontributed:?(%d+)$")
+    if exact then r.personalDamage=tonumber(exact) end
+    if not prize then return end
+    local coins=s:match("^%+?(%d+)coins$")
+    local item,qty=s:match("^(.+)x(%d+)$")
+    if coins then r.coins=tonumber(coins)
+    elseif item and #item<80 then r.reward=item r.quantity=tonumber(qty) end
+  end
+  function h:raidResultScreen(c,r)
+    local dialog=c and c:FindFirstChild("Dialog")
+    local chest=dialog and dialog:FindFirstChild("RaidBau")
+    local prize=visible(chest) and chest:FindFirstChild("Premio",true)
+    local function scan(root)
+      if not visible(root) then return end
+      for _,v in ipairs(root:GetDescendants()) do
+        if (v.Name=="Miolo" or v:IsA("TextLabel")) and visible(v) and not v:FindFirstAncestorWhichIsA("GuiButton") then
+          local inPrize=prize and v:IsDescendantOf(prize)
+          local sig=v.Name=="Miolo" and letters(v) or nil
+          local s=sig and self:raidDecode(sig) or v.Text
+          if s and #s>0 then
+            self:raidStatus(r,s,inPrize)
+            if inPrize and sig and s:find("?",1,true) then r.rewardGlyphs=sig:sub(1,512) end
+          end
+        end
+      end
+    end
+    scan(dialog)
+    local menu=c and c:FindFirstChild("Menu")
+    scan(menu and menu:FindFirstChild("RaidResult"))
+    if visible(prize) and not r.outcome then r.outcome="win" r.evidence="reward_panel" end
+    return r.outcome=="loss" or (r.outcome=="win" and r.coins and r.reward)
+  end
+  function h:raidBar(box)
+    if not visible(box) then return end
+    local hp=matchup.health(box)
+    if hp then return hp end
+    local best,width,fill,span
+    for _,v in ipairs(box:GetDescendants()) do
+      if v:IsA("GuiObject") and visible(v) then
+        local parent=v.Parent
+        local name=(parent.Name.."/"..v.Name):lower()
+        local w=parent.AbsoluteSize.X
+        -- Some HUDs use unnamed frames. Only accept a full-width health track
+        -- inside Chefe, never the shorter clock or the segmented shields.
+        if w>0 and v:IsA("Frame") and parent~=box and w>=box.AbsoluteSize.X*.75
+          and parent.AbsoluteSize.Y>0 and parent.AbsoluteSize.Y<w*.14
+          and v.BackgroundTransparency<.3 and not name:find("timer") and not name:find("tempo")
+          and not name:find("rastro") and not name:find("shield") then
+          local color=v.BackgroundColor3
+          local green=color.G>color.R+.14 and color.G>color.B+.08
+          local yellow=color.R>.75 and color.G>.68 and color.B<.5
+          local red=color.R>.7 and color.G<.45 and color.B<.45
+          if (green or yellow or red) and (not span or w>span) and v.AbsoluteSize.X<=w then
+            fill,span=v.AbsoluteSize.X/w,w
+          end
+        end
+        if w>0 and (name:find("vida") or name:find("hp") or name:find("health")) and
+          not (name:find("rastro") or name:find("shield")) and
+          (v.Name=="Miolo" or v.Name=="Fill" or v.Name=="Barra" or v.Name=="Preenchimento") then
+          local f=v.AbsoluteSize.X/w
+          if f>=0 and f<=1 and (not width or w>width) then best,width=f,w end
+        end
+      end
+    end
+    return best or fill
+  end
+  function h:raidSample(r,hp,now)
+    if not hp or hp<0 or hp>1 then return end
+    local prev=r.hp
+    if prev and hp>prev+.001 and r.hit then r.hit.blocked=true end
+    if r.hit and now-r.hit.at>4 then self:raidFlush(r) end
+    r.hp=hp
+    if r.hit and hp<r.hit.low then r.hit.low=hp end
+    if not r.logged or math.abs(r.logged-hp)>=.005 and now-r.sampleAt>=.25 or hp==0 and r.logged~=0 then
+      self:event("raid_hp",{bossHP=hp,foe=r.boss,elapsed=now-r.started})
+      r.logged=hp r.sampleAt=now
+    end
+  end
+  function h:raidFlush(r)
+    local hit=r.hit
+    r.hit=nil
+    if not hit or hit.blocked or hit.low>=hit.before then return end
+    local drop=hit.before-hit.low
+    r.estimated=(r.estimated or 0)+drop
+    r.measured=(r.measured or 0)+1
+    self:event("raid_contribution",{move=hit.id,actor=hit.actor,turn=hit.turn,foe=r.boss,
+      bossBefore=hit.before,bossAfter=hit.low,estimatedMaxHPFraction=drop,method="solo_action_window"})
+  end
+  function h:raidAction(r,row,now)
+    local t=self.current
+    if not r or not r.solo or not t or row.side~="self" or not row.move or not r.hp or
+      row.actor~=t.raidHero or row.move~=t.id or r.usedTurn==t.number then return end
+    r.usedTurn=t.number
+    r.hit={actor=row.actor,id=row.move,turn=t.number,before=r.hp,low=r.hp,at=now}
+  end
+  function h:raidFinish(r,reason)
+    self:raidFlush(r)
+    local closed=r.closed or os.clock()
+    local outcome=r.outcome or "unknown"
+    self.result=outcome
+    local row={foe=r.boss,difficulty=r.level,solo=r.solo,outcome=outcome,evidence=r.evidence,reason=reason,
+      bossHP=r.hp,reward=r.reward,quantity=r.quantity,coins=r.coins,rewardGlyphs=r.rewardGlyphs,
+      personalDamage=r.personalDamage,estimatedMaxHPFraction=r.estimated,measuredActions=r.measured,
+      durationSec=math.floor(closed-r.started)}
+    self:event("raid_result",row)
+    if reason~="paused" then
+      log("Raid "..outcome..(r.reward and (" | "..r.reward.." x"..r.quantity) or "")..
+        (r.coins and (" | +"..r.coins.." coins") or "")..
+        (r.personalDamage and (" | Damage "..r.personalDamage) or r.estimated and (" | Est. %.1f%% boss HP"):format(100*r.estimated) or ""))
+    end
+    self.raidRun=nil
+  end
   function h:finish(reason)
     if self.active then
+      local closed=self.raidRun and self.raidRun.closed
+      if self.raidRun then self:raidFinish(self.raidRun,reason) end
       if matchup.farmResult then matchup.farmResult(self) end
-      self:event("battle_end",{mode=self.mode,durationSec=self.started and math.floor(os.clock()-self.started),
+      self:event("battle_end",{mode=self.mode,durationSec=self.started and math.floor((closed or os.clock())-self.started),
         lastTurn=self.current and self.current.number,lastActionSeen=self.current and self.current.acted==true,
         lastDialogue=self.lastText and self.lastText:sub(1,160),outcome=self.result or "unknown",reason=reason,turns=self.turns})
     end
@@ -1853,6 +1986,13 @@ do
     if v.result~=row.result then row.conflict=true end
   end
   function h:raidLine(line,boss,now)
+    local r=self.raidRun
+    if r and line then
+      r.boss=boss or r.boss
+      self:raidStatus(r,line)
+      if line:find("used",1,true) or line:match("^whatwill") then self:raidFlush(r)
+      elseif r.hit and (line:find("missed") or line:find("avoided") or line:find("burn") or line:find("poison") or line:find("recoil") or line:find("protected") or line:find("hurtby")) then r.hit.blocked=true end
+    end
     if self.raidBoss~=boss then self.raidBoss=boss self.raidPending=nil self.raidSelf=nil end
     if not boss or not line then self.raidPending=nil return end
     local prompt=line:match("^whatwill(.+)do%?$")
@@ -1876,7 +2016,9 @@ do
       local m=id and Moves[id]
       local row={foe=boss,actor=sp.name,move=id or nil,label=move,kind=m and m.type,
         side=self.raidSelf and (actor==self.raidSelf and "self" or "ally") or "team"}
+      row.bossHP=r and r.hp
       self:event("raid_attack",row)
+      if m and m.cat~="sta" then self:raidAction(r,row,now) end
       if m and m.cat~="sta" and m.type then
         self.raidPending={foe=boss,actor=sp.name,move=id,kind=m.type,side=row.side,at=now}
       end
@@ -1896,6 +2038,27 @@ do
     if self.enabled then self:addRaid(p) end
   end
   function h:raidWatch(c,raid)
+    local r=self.raidRun
+    if r then
+      r.closed=nil
+      local hp=self:raidBar(raid:FindFirstChild("Chefe"))
+      if hp==nil then
+        r.hit=nil r.hp=nil
+        if not r.missing and os.clock()-r.started>2 then
+          r.missing=true
+          local boss=raid:FindFirstChild("Chefe")
+          local layout={}
+          if boss then
+            for _,v in ipairs(boss:GetDescendants()) do
+              if #layout<32 and v:IsA("Frame") and visible(v) then
+                layout[#layout+1]={name=v.Name,parent=v.Parent.Name,width=v.AbsoluteSize.X,height=v.AbsoluteSize.Y}
+              end
+            end
+          end
+          self:event("raid_hp_unavailable",{layout=layout})
+        end
+      else self:raidSample(r,hp,os.clock()) end
+    end
     local d=c:FindFirstChild("Dialog")
     local dia=d and d:FindFirstChild("Dialogo")
     local box=dia and dia:FindFirstChild("Caixa")
@@ -1905,7 +2068,14 @@ do
     self.raidSig=sig
     if sig=="" then return end
     local line=battleName(sig)
-    if not line then self.raidPending=nil return end
+    if not line then
+      if r then
+        local raw=self:raidDecode(sig)
+        self:raidStatus(r,raw)
+        if raw:find("used",1,true) then self:raidFlush(r) end
+      end
+      self.raidPending=nil return
+    end
     if not line:match("[!.?]$") then return end
     local _,foe=matchup.read()
     self:raidLine(line,foe and foe.name,os.clock())
@@ -1914,7 +2084,17 @@ do
     local c=getCanvas()
     local b=c and c:FindFirstChild("Battle")
     local scene=control.raid(b) or (b and b:FindFirstChild("Batalha"))
-    if not visible(scene) then self:finish("closed") return end
+    if not visible(scene) then
+      local r=self.raidRun
+      if r then
+        local now=os.clock()
+        r.closed=r.closed or now
+        if now<(r.checkAt or 0) then return end
+        r.checkAt=now+.09
+        if not self:raidResultScreen(c,r) and now-r.closed<12 then return end
+      end
+      self:finish("closed") return
+    end
     if self.scene==scene then
       if self.mode=="raid" then self:raidWatch(c,scene) end
       return
@@ -1925,7 +2105,18 @@ do
     self.formClue=nil self.farmFoe=nil self.farmLevel=nil self.rareFarm=nil self.lostHero=nil
     self.scene=scene self.count=self.count+1 self.active=self.count self.turns=0
     self.started=os.clock() self.mode=control.raid(b) and "raid" or "unknown" self.switchTo=nil
-    self:event("battle_start",{farm=control.farm==true,trainerSwitch=prefs.trainerSwitch})
+    if self.mode=="raid" then
+      local start=control.rift and control.rift.launch
+      if start and self.started-start.at>60 then start=nil end
+      self.raidRun={started=self.started,level=start and start.level,solo=start and start.solo}
+      if control.rift then
+        local last=control.rift.lastClosed
+        control.rift.lastClosed=nil control.rift.launch=nil
+        if last then self:event("raid_restart",{elapsedSec=self.started-last,launchSec=start and self.started-start.at}) end
+      end
+    end
+    self:event("battle_start",{farm=control.farm==true,trainerSwitch=prefs.trainerSwitch,
+      mode=self.mode,difficulty=self.raidRun and self.raidRun.level})
     if self.mode=="raid" then self:raidWatch(c,scene) end
   end
   function h:key(t,o)
@@ -2017,6 +2208,10 @@ do
   end
   function h:move(t,scores,msg)
     if not self.active then return end
+    if self.raidRun then
+      self:raidFlush(self.raidRun)
+      t.raidBossHP=self.raidRun.hp
+    end
     self.turns=self.turns+1 t.number=self.turns self.current=t
     t.capture=control.capture~=nil
     local options,targets={},{}
@@ -2056,7 +2251,7 @@ do
     end
     self:event("move_attempt",{traits=t.traits,farmZone=control.farm and control.lane and control.lane.zone or nil,enemyIntel=intel,formEvidence=t.evidence,categoryOnly=t.categories,heroIntel=matchup.describe(t.player),raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
       secondary=t.secondary or nil,previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
-      move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
+      move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.raidBossHP or t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
     self.switchTo=nil
   end
@@ -5363,6 +5558,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.16","Raid results","Track clears, losses, rewards and boss HP. Solo damage estimates stay separate from team damage. Faster lobby transitions."},
       {"8.0.15","Faster Auto Battle","Wild, trainer and double battles now advance text at raid speed. Move and switch decisions keep their existing timing."},
       {"8.0.14","Faster raid dialogue","Advance raid text when the game accepts a tap. Wait during forced animations and leave moves and rewards to their own controls."},
       {"8.0.13","Optional farm lead","Auto Farm keeps your team order by default. Turn on Auto Lead in Explore to review Team for a stronger lead between fights."},
@@ -5965,6 +6161,13 @@ do
     control.riftButton.TextColor3=on and mint or ink
     log(on and control.riftMode.." raid: Ulquiorra / Rimuru" or "Auto Raid off")
   end
+  -- Debounce the same action, but allow a new, verified panel to proceed promptly.
+  function control.riftDelay(starting,note)
+    if starting then return 4 end
+    if note=="Raid reward: Continue" then return .8 end
+    if note=="Open Garganta rift" then return 1 end
+    return .75
+  end
   function control.riftStep(c)
     local r=control.rift
     if not r or not c then return false end
@@ -5978,13 +6181,13 @@ do
       return false
     end
     if visible(battle and battle:FindFirstChild("Batalha")) then return false end
-    if r.fighting then r.fighting=false r.at=os.clock()+1.2 end
+    if r.fighting then r.fighting=false r.lastClosed=os.clock() r.at=r.lastClosed+.12 end
     if os.clock()<r.at or UIS:GetFocusedTextBox() or chestBusy or control.moving then return true end
-    r.at=os.clock()+.45
+    r.at=os.clock()+.12
     local m=c:FindFirstChild("Menu")
     local party=m and m:FindFirstChild("Equipe")
     local lobby=m and m:FindFirstChild("RaidScreen")
-    local b,note,starting
+    local b,note,starting,solo
     local dialog=c:FindFirstChild("Dialog")
     local reward=dialog and dialog:FindFirstChild("RaidBau")
     if visible(reward) then
@@ -6003,6 +6206,7 @@ do
       end
     elseif visible(lobby) then
       local t=readPanel(lobby)
+      solo=t.solo~=nil
       t.confirmed=r.confirmed and os.clock()-r.confirmed<120
       b,note,starting=control.riftChoice(t)
       r.selecting=b~=nil and b==t.chooseanimon
@@ -6015,6 +6219,7 @@ do
     end
     show(note or "Stand at the Garganta rift")
     if not b or not ready(b) then return true end
+    if r.last==note and os.clock()<(r.retry or 0) then return true end
     if r.last~=note then r.last=note r.tries=0 end
     if r.tries>=4 then show("Raid stalled: "..note) r.at=os.clock()+12 r.tries=0 return true end
     local p=b.AbsolutePosition+b.AbsoluteSize*.5
@@ -6024,10 +6229,15 @@ do
     end
     p=p+GuiService:GetGuiInset()
     r.tries=r.tries+1
-    r.at=os.clock()+1.4
+    local now=os.clock()
+    r.retry=now+control.riftDelay(starting,note)
+    r.at=now+.24
     if note=="Confirm Rimuru" then r.confirmed=os.clock() end
     if note=="Choose raid hero" then r.confirmed=nil end
-    if starting then r.at=os.clock()+4 end
+    if starting then
+      r.launch={at=now,solo=solo,level=control.riftMode}
+      r.at=now+4
+    end
     log(note)
     VIM:SendMouseMoveEvent(p.X,p.Y,game)
     local up=control.mouse(p.X,p.Y)
@@ -6233,7 +6443,7 @@ local function step()
     matchup.doublePlan=turn.duo
     matchup.submitted=turn
     local function pct(n) return n and string.format("%.0f%%",n*100) or "?" end
-    log("HP self "..pct(turn.hp).." / foe "..pct(turn.enemy).." | Scores: "..comparison)
+    log("HP self "..pct(turn.hp).." / foe "..pct(turn.raidBossHP or turn.enemy).." | Scores: "..comparison)
     for _,btn in ipairs(buttons(b.Parent)) do
       if btn.Name=="Botao" and not btn:FindFirstChild("ui_back",true) and not battleOption(btn).id then
         for _,x in ipairs(btn:GetDescendants()) do
