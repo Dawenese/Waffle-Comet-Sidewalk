@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.4
+-- Animemon Auto Battle v8.0.5
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -112,7 +112,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.4"
+  local version="8.0.5"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -328,7 +328,7 @@ local glyphMap={}
 for i,x in ipairs({1,9,17,25,33,41,49,57,65,71,79,87,95,103,111,119,127,135,143,151,159,167,175,183,191,199}) do
   glyphMap[x]=string.char(96+i)
 end
-for i,x in ipairs({285,386,293,394,300,402,440,409,417,370,421,428,308,316,324,448,456,332,339,433,346,354,362,378,464,472}) do
+for i,x in ipairs({285,386,293,394,300,402,440,409,417,472,421,428,308,316,324,448,456,332,339,433,346,354,362,370,464,378}) do
   glyphMap[x]=string.char(96+i)
 end
 glyphMap[529]="-"
@@ -683,6 +683,7 @@ end
 battleGlyph["88:94"]="x"
 battleGlyph["75:94"]="w"
 battleGlyph["334:94"]="-"
+battleGlyph["322:94"]=":"
 battleGlyph["27:121"]=utf8.char(233)
 function control.moveLabel(sig,cap)
   local clipped=sig:sub(-7)==",452:94"
@@ -859,6 +860,11 @@ function matchup.remember(key,slots)
   end
 end
 
+-- Names use the small atlas, including digits in species such as Android 18.
+function matchup.speciesLabel(layer)
+  local key=word(layer,digits)
+  return key and matchup.dex[key] or nil
+end
 function matchup.read()
   local canvas=getCanvas()
   local battle=canvas and canvas:FindFirstChild("Battle")
@@ -889,8 +895,7 @@ function matchup.read()
     if not visible(box) then return end
     for _,v in ipairs(box:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) then
-        local key=word(v) or ""
-        local s=matchup.dex[key] or matchup.dex[key:gsub("z","j")]
+        local s=matchup.speciesLabel(v)
         if s then return s end
       end
     end
@@ -1118,7 +1123,7 @@ do
     local k=v.event
     if k=="move_attempt" then
       self.catchPending=nil
-      if v.target or v.hits~=1 or not v.expected or v.expected<=0 then return end
+      if v.target or v.secondary or v.hits~=1 or not v.expected or v.expected<=0 then return end
       local key=self:catchKey(v.hero,v.foe,v.level,v.move,v.effectiveness)
       if not key then return end
       local g=self.catchData[key] or {n=0,peak=0,low=1}
@@ -1393,7 +1398,7 @@ do
       if not ok then self.path=nil log("Battle storage unavailable. Session only.") end
     end
     self:status()
-    self:event("session_start",{schema=2,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
+    self:event("session_start",{schema=2,damageRules=2,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
     if not pcall(self.readCatch,self) then self.catchData={} self.catchCount=0 self.catchPending=nil end
     self:importLogs(false)
   end
@@ -1491,8 +1496,12 @@ do
       if o.id==old.id and o.pp and old.pp-o.pp==1 and old.enemy and t.enemy and t.enemy>0 then
         old.done=true
         local damage=old.enemy-t.enemy
+        local skip=not self.enabled and "learning off" or old.capture and "capture" or not old.damage and "support"
+          or old.noisy and (old.noise or "mixed damage") or old.passive and "defense effect"
+          or not old.memoryKey and "no estimate" or not old.expected and "no prediction"
+          or damage<=.01 and "insufficient damage" or nil
         self:event("pp_confirmed",{turn=old.number,move=old.id,enemyHP=t.enemy,heroHP=t.hp,
-          netEnemyLoss=damage,netHeroLoss=old.hp and t.hp and old.hp-t.hp,pp=o.pp,excluded=old.noisy})
+          netEnemyLoss=damage,netHeroLoss=old.hp and t.hp and old.hp-t.hp,pp=o.pp,excluded=old.noisy,exclusion=skip})
         if old.damage and old.passive then
           self:learnDefense(old,damage)
           if not old.noisy then self:recordFinish(old,false) end
@@ -1519,8 +1528,21 @@ do
         targets[i]={slot=f.i,name=f.name,hp=f.hp,level=f.level}
       end
     end
-    self:event("move_attempt",{options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
-      previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
+    local unknownGlyphs
+    if not t.foe and not t.duo and t.hud and t.hud.FindFirstChild then
+      local box=t.hud:FindFirstChild("foeBox")
+      if box then
+        unknownGlyphs={}
+        for _,v in ipairs(box:GetDescendants()) do
+          if v.Name=="Miolo" and visible(v) and #unknownGlyphs<6 then
+            local sig=letters(v)
+            if sig~="" then unknownGlyphs[#unknownGlyphs+1]=sig:sub(1,200) end
+          end
+        end
+      end
+    end
+    self:event("move_attempt",{unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
+      secondary=t.secondary or nil,previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
       move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
     self.switchTo=nil
@@ -1531,7 +1553,9 @@ do
     t.moveLabel=plain(o.label)
     if not m or not t.damage or not t.foe or not t.foe.base or not t.foe.base.hp or not t.level
       or not t.enemyLevel or t.enemyLevel<1 or m.fakeOut or m.fixedDamage or m.charge or m.selfKO
-      or m.ohko or m.status=="PSN" or m.status=="BRN" or m.status=="TOX" then return end
+      or m.ohko then return end
+    -- A secondary status chance is not evidence of residual damage.
+    t.secondary=m.status=="PSN" or m.status=="BRN" or m.status=="TOX"
     local acc=tonumber(m.acc) or 100
     if acc>1 then acc=acc/100 end
     local hp=(2*t.foe.base.hp+30)*t.enemyLevel/100+t.enemyLevel+10
@@ -1556,7 +1580,8 @@ do
     local enemy=plain((matchup.labels and matchup.labels[t.foe]) or t.foe.name)
     local theirs=text:find("thefoe",1,true) or text:find("thewild",1,true) or text:find("theopposing",1,true)
     local kind
-    if text:find("softenedtheblow",1,true) or text:find("reducedthedamage",1,true) then kind="reduction"
+    if text:find("softenedtheblow",1,true) or text:find("reducedthedamage",1,true)
+      or text:find("ackermanreflexes",1,true) then kind="reduction"
     elseif text:find("shield",1,true) and (text:find("absorbed",1,true) or text:find("blocked",1,true)) then kind="shield"
     elseif text:find("rebuiltitself",1,true) or text:find("regenerated",1,true) or text:find("restoredhp",1,true) then kind="regen" end
     if not kind or not (theirs or (t.usedConfirmed and kind~="regen") or (#enemy>2 and text:find(enemy,1,true))) then return end
@@ -1591,14 +1616,18 @@ do
     self:passive(text,t)
     if has("awild") or has("thewild") then self.wild=true self.mode="wild"
     elseif has("wantstobattle") then self.mode="trainer" end
-    if has("critical") or has("poison") or has("burn") or has("weather") or has("sandstorm")
+    if t and has("used") then
+      t.enemyAction=has("thefoe") or has("thewild") or has("theopposing") or has("enemy")
+    end
+    if (has("critical") and not (t and t.enemyAction)) or
+      (not has("used") and (has("poison") or has("burn"))) or has("weather") or has("sandstorm")
       or (has("restored") and not (t and t.passive=="regen")) or has("healed") or has("recoil") or has("confusion") or has("hurtitself") then
-      if t then t.noisy=true end
+      if t then t.noisy=true t.noise=text:sub(1,96) end
     end
     if has("missed") or has("avoided") or has("failed") or has("noeffect") or has("doesntaffect") or has("hasnoeffecton") or has("doesn?taffect") or has("doesn'taffect") then
       local side=self:missSide(text,t)
       event=side and (side.."_miss") or "failed_action"
-      if t and side~="enemy" then t.noisy=true end
+      if t and side~="enemy" then t.noisy=true t.noise=event end
       if t and side=="player" then t.missed=true end
     elseif has("fainted") or has("knockedout") then
       local opponent=has("thewild") or has("theopposing") or has("thefoe") or has("enemy")
@@ -1607,6 +1636,7 @@ do
         self:recordFinish(t,true)
       end
       if t then t.done=true end
+      if opponent then matchup.hints=nil end
       if opponent and self.wild then self.result="win" end
     elseif has("wascaught") or has("wascaptured") or has("successfullycaught") then
       self.result="caught" event="captured"
@@ -1630,7 +1660,16 @@ do
         end
       end
     end
-    if event or #text>=6 then self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200)}) end
+    if event or #text>=6 then
+      local reason
+      if event=="opponent_ko" and t then
+        reason=t.recorded and "full HP finish" or t.capture and "capture" or t.duo and "double"
+          or not self.enabled and "learning off" or not t.foe and "unknown foe"
+          or t.noisy and (t.noise or "mixed damage") or t.enemy~=1 and "partial HP finish"
+          or not t.memoryKey and "no estimate" or not t.usedConfirmed and "unconfirmed move" or "unmatched KO"
+      end
+      self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200),learning=reason})
+    end
   end
   function control.recordLog(msg)
     if h.active and not h.failed then h:event("activity",{message=msg}) end
@@ -2307,10 +2346,10 @@ local function choose(d)
             if amount then
               c.hp=decodeHP(amount..",550:0,215:0,207:0,207:0")
             elseif plan then
-              local key=word(v) or battleName(sig) or ""
+              local key=word(v,digits) or battleName(sig) or ""
               for _,f in ipairs(plan.foes) do
                 local name=plain(f.name)
-                if key==name or key:gsub("z","j")==name or key:match("^foe(.+)$")==name then c.labels[name]=true end
+                if key==name or key:match("^foe(.+)$")==name then c.labels[name]=true end
               end
             end
           end
@@ -3147,11 +3186,36 @@ autoNurse.MouseButton1Click:Connect(function()
 end)
 local watchAt=0
 -- Compare expected attacks needed with the number of hits a reserve may survive.
+-- Only infer a form from multiple distinct move types on the current HUD.
+function matchup.reserveForm(foe,hints)
+  if not hints or not foe or not foe.forms or not Data.effectiveness then return end
+  local count=0
+  for _ in pairs(hints) do count=count+1 end
+  if count<2 then return end
+  local found,uncertain
+  local function check(form)
+    if not form.types or not form.types[1] then uncertain=true return end
+    for kind,factor in pairs(hints) do
+      local ok,n=pcall(Data.effectiveness,kind,form.types)
+      if not ok or type(n)~="number" then uncertain=true return end
+      if n~=factor then return end
+    end
+    if found then uncertain=true end
+    found=form
+  end
+  check(foe)
+  for _,form in pairs(foe.forms) do check(form) end
+  if found and not uncertain then
+    return {name=foe.name,types=found.types,base=found.base or foe.base}
+  end
+end
 function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap)
   local hero=matchup.dex and matchup.dex[who]
   if not hero or not hero.base then return hp,"HP estimate" end
   if not foe or not foe.base then return hp,"HP estimate" end
-  local a,b=hero.base,foe.base
+  local form=matchup.reserveForm(foe,hints)
+  local opponent=form or foe
+  local a,b=hero.base,opponent.base
   local physical=(b.atk or 0)>=(b.spa or 0)
   local defense=(physical and a.def or a.spd) or 60
   local attack=(physical and b.atk or b.spa) or 70
@@ -3160,7 +3224,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   local held=item and item.held
   local danger
   if Data.effectiveness and hero.types then
-    for _,kind in ipairs(foe.types or {}) do
+    for _,kind in ipairs(opponent.types or {}) do
       local ok,n=pcall(Data.effectiveness,kind,hero.types)
       if ok and type(n)=="number" then
         if held and held.kind=="resist" and held.type==kind then n=n*(tonumber(held.mult) or 1) end
@@ -3183,7 +3247,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     if m then count=count+1 end
     if m and not (matchup.empty[key] and matchup.empty[key][id]) then
       local o={id=id,preview=true,entry=true,factor=hints and hints[m.type]}
-      local rank=matchup.rank(o,m,hero,foe)
+      local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
         rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m)
         local h=matchup.history
@@ -3211,6 +3275,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   end
   if count<4 and best==0 then best=20 label="partial data" end
   if best<=0 and opening<=0 then return hp*.001,"no known damage" end
+  if form and label then label=label.." | form from HUD" end
   local first=fast or priority>=foeLife
   local turns=math.max(1,(foeLife-opening)/math.max(best,1))
   local margin=endurance-turns+(first and 1 or 0)
@@ -3339,7 +3404,6 @@ local function pickReserve(c,team)
           local name=word(layer)
           if name and hp and hp>0 then
             active[matchup.identity(name,lv,cap) or name]=true
-            active[matchup.identity(name:gsub("z","j"),lv,cap) or name]=true
           end
         end
       end
@@ -3511,7 +3575,6 @@ local function setQuest(on)
 end
 questButton.MouseButton1Click:Connect(function() setQuest(not questOn) end)
 glyphMap[520]=":"
-glyphMap[370]="x"
 local function questCount(signature)
   local chars={}
   for n in signature:gmatch("%d+") do
@@ -4282,6 +4345,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.5","Matchups and learning","Read names more accurately, compare reserves using visible type matchups and learn from clean hits even if a move can burn."},
       {"8.0.4","Better battle logs","Review move scores, switch decisions and battle endings in daily logs. Auto Learn now retries interrupted clicks safely."},
       {"8.0.3","Trainer matchups","Compare your team against the announced opponent. Switch for a clear damage advantage or select No. Change this in Battle."},
       {"8.0.2","Battle decisions","More reliable finishers and coverage. Emergency switch can check resisted attacks. Open Party to refresh held items."},
