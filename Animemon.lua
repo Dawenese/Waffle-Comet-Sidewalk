@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.12
+-- Animemon Auto Battle v8.0.13
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.12"
+  local version="8.0.13"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -5351,6 +5351,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.13","Optional farm lead","Auto Farm keeps your team order by default. Turn on Auto Lead in Explore to review Team for a stronger lead between fights."},
       {"8.0.12","Auto Raid","Choose Easy or Hard in Explore, then turn on Auto Raid at the Garganta rift. Repeat Ulquiorra with Rimuru. F8 pauses."},
       {"8.0.11","Smarter opening turns","Prefer reliable knockouts. Use Opening Strike for speed, survival or a two-hit finish. Check resistance and regeneration first."},
       {"8.0.10","Passive effects","Intel shows observed charges and healing. Move and reserve estimates account for form bonuses, priority and protection."},
@@ -5423,7 +5424,19 @@ do
   end
 
   line("Explore",52,"Travel and raids","Farm, Quest and Raid run one at a time. Chest collection waits while any is active.")
-  put("Explore",control.farmButton,14,126,340,40)
+  put("Explore",control.farmButton,14,126,176,40)
+  control.leadButton=put("Explore",button(body,"AutoLead",198,126,156,40,"Auto Lead: Off",rail))
+  local function paintLead()
+    control.leadButton.Text=prefs.autoLead and "Auto Lead: On" or "Auto Lead: Off"
+    control.leadButton.TextColor3=prefs.autoLead and mint or ink
+  end
+  paintLead()
+  control.leadButton.MouseButton1Click:Connect(function()
+    prefs.autoLead=not prefs.autoLead
+    if control.lane then control.lane.review=false control.lane.since=0 end
+    paintLead()
+    log(prefs.autoLead and "Farm: review Team for a stronger lead" or "Farm: keep team order")
+  end)
   put("Explore",questButton,14,174,340,40)
   put("Explore",chestBtn,14,222,340,40)
   control.riftButton=put("Explore",button(body,"AutoRaid",14,278,176,42,"Auto Raid: Off",rail))
@@ -5658,6 +5671,7 @@ function matchup.farmResult(h)
   area.history=area.history or {}
   table.insert(area.history,{foe=h.farmFoe,level=h.farmLevel})
   if #area.history>12 then table.remove(area.history,1) end
+  if not prefs.autoLead then area.review=false area.since=0 return end
   area.since=(area.since or 0)+1
   if area.since>=4 or h.result=="loss" or h.lostHero then
     area.review=true area.since=0
@@ -5685,6 +5699,7 @@ function matchup.lead(history,order)
   if best and best~=current and high>score*1.22 then return best,high,score end
 end
 function control.reviewLead(token,lane)
+  if not prefs.autoLead then return end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
   local touch=c and c:FindFirstChild("Touch")
@@ -5733,6 +5748,7 @@ function control.reviewLead(token,lane)
     return order,cards,detail:FindFirstChild("Escolhido")
   end
   local function apply()
+    if not prefs.autoLead then return end
     local order,cards=scan()
     if not order then return end
     local slot,high,score=matchup.lead(lane.history,order)
@@ -5752,14 +5768,14 @@ function control.reviewLead(token,lane)
     end
     for _,b in ipairs(buttons(chosen)) do if battleName(letters(b))=="swap" then swap=b end end
     if not lv then for key,r in pairs(matchup.party) do if key~=target and r and r.who==row.who and r.hp==hp and r.cap==cap then return end end end
-    if not matched or not tap(swap) then return end
+    if not prefs.autoLead or not matched or not tap(swap) then return end
     local now,targets=scan()
     if not now or now[slot]~=target or now[1]~=order[1] then return end
     local prompt=false
     for _,v in ipairs(menu.Equipe:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) and letters(v):find("^231:67,75:94,461:67,211:94,") then prompt=true end
     end
-    if not prompt or not tap(targets[1]) then return end
+    if not prefs.autoLead or not prompt or not tap(targets[1]) then return end
     local after=scan()
     local verified=after and after[1]==target and after[slot]==order[1]
     matchup.history:event("farm_lead",{hero=target,prior=order[1],verified=verified==true,score=high,previous=score,zone=lane.zone})
@@ -5767,9 +5783,20 @@ function control.reviewLead(token,lane)
   end
   local ok=pcall(apply)
   if not ok then log("Team review unavailable") end
-  local e=menu:FindFirstChild("Equipe")
-  if visible(e) then tap(e:FindFirstChild("Fechar",true)) end
-  tap(startItem("Op_close"))
+  -- A slow Team transition can swallow the first close click.
+  for attempt=1,4 do
+    if not valid() then return end
+    local e=menu:FindFirstChild("Equipe")
+    if visible(e) then
+      tap(e:FindFirstChild("Fechar",true))
+    elseif startItem("Op_close") then
+      tap(startItem("Op_close"))
+    else
+      return
+    end
+    task.wait(.15)
+  end
+  if valid() and visible(menu:FindFirstChild("Equipe")) then log("Farm: Team did not close") end
 end
 function control.runFarm()
   if control.moving then return true end
@@ -5784,7 +5811,7 @@ function control.runFarm()
   control.moving=true
   task.spawn(function()
     local lane=control.lane
-    if lane and lane.review and not control.returning then
+    if prefs.autoLead and lane and lane.review and not control.returning then
       lane.review=false
       local fine=pcall(control.reviewLead,token,lane)
       if not fine and allowed() then log("Farm lead review skipped") end
