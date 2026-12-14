@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.17
+-- Animemon Auto Battle v8.0.18
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.17"
+  local version="8.0.18"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -189,9 +189,9 @@ local control={held={},build=header.GetAttribute and header:GetAttribute("Build"
 control.raidPanel=box(frame,"RaidSummary",0,138,400,108,dark)
 control.raidPanel.Visible=false
 local function resize()
+  control.raidPanel.Visible=compact and control.rift~=nil
   local extra=control.raidPanel.Visible and 108 or 0
   local h=(compact and 138 or 582)+extra
-  body.Position=UDim2.fromOffset(16,145+extra)
   body.Visible=not compact
   fold.Text=compact and "+" or "-"
   frame.Size=UDim2.fromOffset(400,h)
@@ -235,7 +235,7 @@ do
   control.raidTotals=s
   function control.raidPaint()
     local r=control.rift
-    if control.raidPanel.Visible~=(r~=nil) then control.raidPanel.Visible=r~=nil resize() end
+    if control.raidPanel.Visible~=(compact and r~=nil) then resize() end
     if not r then return end
     local level=s.active and s.level or control.riftMode
     title.Text="AFK RAID    /    "..string.upper(level or "Raid").."    /    #"..tostring(r.count)
@@ -5615,6 +5615,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.18","Compact raids","The AFK summary appears only with Auto Raid on and the panel minimized. Expand the panel for the full controls."},
       {"8.0.17","AFK raid summary","See boss HP, results, coins, drops and estimated damage even in compact view. Wait for reward counters to settle."},
       {"8.0.16","Raid results","Track clears, losses, rewards and boss HP. Solo damage estimates stay separate from team damage. Faster lobby transitions."},
       {"8.0.15","Faster Auto Battle","Wild, trainer and double battles now advance text at raid speed. Move and switch decisions keep their existing timing."},
