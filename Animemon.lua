@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.1
+-- Animemon Auto Battle v8.0.2
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -112,7 +112,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.1"
+  local version="8.0.2"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -411,6 +411,8 @@ local function advise(ids)
   end
   -- Compare complete four-move sets, retaining useful coverage and fast attacks.
   local function setScore(change)
+    local reliable,strong,repeatTypes=0,{},{}
+    local regular=0
     local value,types,cats,top=0,{},{},0
     for i=1,4 do
       local m=Moves[i==change and offer or ids[i]]
@@ -425,6 +427,20 @@ local function advise(ids)
         if m.recoil or m.hpCost then power=power-6 end
         local kind=m.type or "?"
         if not types[kind] then value=value+27 types[kind]=true end
+        if not (m.fakeOut or m.selfKO or m.ohko or m.charge or m.recharge or m.pivot) then
+          regular=regular+1
+          local accuracy=tonumber(m.acc) or 100
+          if accuracy<=1 then accuracy=accuracy*100 end
+          if accuracy>=95 and power>=35 then reliable=reliable+1 end
+          if kind~="?" and power>=35 then
+            if not strong[kind] then value=value+12 strong[kind]=true end
+            local role=kind.."/"..(m.cat or "?")
+            if not (m.status or m.flinch or m.drain or m.foeChance or (tonumber(m.prio) or 0)>0) then
+              if repeatTypes[role] then value=value-12 end
+              repeatTypes[role]=true
+            end
+          end
+        end
         if m.cat and not cats[m.cat] then value=value+10 cats[m.cat]=true end
         top=math.max(top,power)
         value=value+power*.55
@@ -437,6 +453,8 @@ local function advise(ids)
         value=value+points
       end
     end
+    if regular<2 then value=value-35 end
+    if reliable>0 then value=value+16 end
     return value+top*.45
   end
   local baseline=setScore(0)
@@ -554,6 +572,7 @@ local function battleName(signature)
 end
 -- Only authorize confirmations matching the visible five-slot decision.
 battleGlyph["250:94"]="j"
+battleGlyph["101:94"]="z"
 battleGlyph["198:94"]="g"
 battleGlyph["62:94"]="v"
 battleGlyph["211:94"]="p"
@@ -1119,6 +1138,7 @@ do
     end
   end
   function h:readCatch()
+    local losses={}
     if not self.path or type(listfiles)~="function" then return end
     local files=listfiles(self.path)
     table.sort(files)
@@ -1126,11 +1146,19 @@ do
       if file:match("%d%d%d%d%-%d%d%-%d%d%.jsonl$") and not file:find("Imports",1,true) then
         for line in readfile(file):gmatch("[^\r\n]+") do
           local ok,v=pcall(self.json.JSONDecode,self.json,line)
-          if ok and type(v)=="table" then self:trackResult(self,v,false) self:observeCatch(v) end
+          if ok and type(v)=="table" then
+            self:trackResult(self,v,false) self:observeCatch(v)
+            if v.session and v.battle and type(v.glyphText)=="string" and v.glyphText:find("outofusableanimon",1,true) then
+              losses[v.session.."/"..v.battle]=true
+            end
+          end
         end
       end
     end
     self.catchPending=nil
+    local count=0
+    for _ in pairs(losses) do count=count+1 end
+    if count>0 then log("History: "..count.." team wipeouts confirmed by dialogue") end
   end
   function h:event(kind,t)
     t=t or {}
@@ -1366,8 +1394,8 @@ do
     if self.active then
       self:event("battle_end",{outcome=self.result or "unknown",reason=reason,turns=self.turns})
     end
-    if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil end
-    control.rescued=nil control.rescue=nil
+    if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil matchup.boosts={} end
+    control.rescued=nil control.rescue=nil control.switchCheck=nil
     self.active=nil self.scene=nil self.current=nil self.result=nil self.lastText=nil self.wild=nil
   end
   function h:watch()
@@ -1383,6 +1411,11 @@ do
   function h:key(t,o)
     if not t.key or not t.foe or not t.enemyLevel or not o.id or not o.effective or o.effective<=0 then return end
     return table.concat({self.roots[t.key] or t.key,t.foe.name or "?",tostring(math.floor(t.enemyLevel/5)),o.id,tostring(o.effective)},"/")
+  end
+  function h:finishRate(t,o)
+    if not self.enabled or control.capture or t.duo or t.defense or t.enemy~=1 then return end
+    local row=self.finishes[self:key(t,o)]
+    if row and row.n>=4 then return row.wins/row.n,row.n end
   end
   function h:adjust(t,options,best)
     if not self.enabled or control.capture or t.duo then return best end
@@ -1417,7 +1450,11 @@ do
             o.reason=(o.reason or "")..string.format(" | shared %+.1f%%",delta*100)
           end
         end
-        if not t.defense and t.enemy==1 and track and track.n>=3 and track.wins/track.n>=.8 then
+        local rate,n=self:finishRate(t,o)
+        if rate and n>=5 and rate<=.25 then
+          o.rank=o.rank*(1-math.min(.14,(.5-rate)*n/(n+14)))
+          o.reason=(o.reason or "").." | low KO "..track.wins.."/"..n
+        elseif not t.defense and t.enemy==1 and track and track.n>=3 and track.wins/track.n>=.8 then
           o.rank=math.min(o.baseRank*1.18,o.rank*1.045)
           o.reason=(o.reason or "").." | one-shot "..track.wins.."/"..track.n
         end
@@ -1459,7 +1496,7 @@ do
     self.turns=self.turns+1 t.number=self.turns self.current=t
     t.capture=control.capture~=nil
     self:event("move_attempt",{turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
-      move=t.id,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
+      move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
   end
   function h:prepare(t,o)
@@ -1524,6 +1561,7 @@ do
     local function has(s) return text:find(s,1,true) end
     local t=self.current
     local event
+    matchup.observeGear(text)
     self:passive(text,t)
     if has("awild") or has("thewild") then self.wild=true end
     if has("critical") or has("poison") or has("burn") or has("weather") or has("sandstorm")
@@ -1547,7 +1585,7 @@ do
       self.result="caught" event="captured"
     elseif has("brokefree") or has("escapedfrom") then event="capture_failed"
     elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
-    elseif has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
+    elseif has("outofusableanimon") or has("outofusablehero") or has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
       self.result="loss" event="loss"
     elseif has("gotawaysafely") then self.result="fled" event="fled"
     elseif has("used") then
@@ -1583,6 +1621,89 @@ function matchup.stages(m,attack)
 end
 
 -- Compare damage on a hit, without counting accuracy a second time.
+-- Only trust visible party icons and real activation messages. No account-specific presets.
+matchup.gear={}
+matchup.boosts={}
+function matchup.scanGear(team)
+  local board=team and team:FindFirstChild("Prancha")
+  local list=board and board:FindFirstChild("Equipe")
+  if not visible(list) then return end
+  local nextSet={}
+  for _,card in ipairs(buttons(list)) do
+    if card.Name:match("^Card_%d+$") then
+      local level,_,cap=matchup.stats(card)
+      local who,id
+      for _,v in ipairs(card:GetDescendants()) do
+        if v.Name=="Miolo" and visible(v) and not who then
+          local sig=letters(v)
+          if sig:find(":67",1,true) then who=battleName(sig) end
+        elseif v.Name:match("^item_") and visible(v) then
+          local key=v.Name:sub(6)
+          if Data.Items and Data.Items[key] and Data.Items[key].held then id=key end
+        end
+      end
+      local key=matchup.identity(who,level,cap)
+      if key then
+        if nextSet[key]~=nil then nextSet[key]=false else nextSet[key]=id or false end
+      end
+    end
+  end
+  if next(nextSet) then
+    matchup.gear=nextSet
+  end
+end
+function matchup.observeGear(text)
+  local who,stat=text:match("^thetemplemagicstoneglows%?([%a]+)'s(.-)rose")
+  if not who and not text:find("cursedseal",1,true) and not text:find("zabuza'ssword",1,true) then return end
+  local player,_,hud,team=matchup.read()
+  if team or not player or not hud or text:find("thefoe",1,true) or text:find("thewild",1,true) then return end
+  local name=plain((matchup.labels and matchup.labels[player]) or player.name)
+  local level,_,cap=matchup.stats(hud:FindFirstChild("playerBox"))
+  local key=matchup.identity(name,level,cap)
+  if not key then return end
+  if who==name then
+    local statKey=({["sp?atk"]="esp",["spatk"]="esp",["attack"]="fis",["atk"]="fis",["specialattack"]="esp"})[stat]
+    matchup.boosts[key]=statKey
+    matchup.gear[key]="pedra_templo"
+  elseif text:sub(1,#name)==name and text:find("zabuza'ssword",1,true) then
+    matchup.gear[key]="espada_zabuza"
+  elseif text:find("cursedseal",1,true) and text:find(name.."'s",1,true) and not text:find("thefoe",1,true)
+    and not text:find("thewild",1,true) and matchup.gear[key]=="selo_amaldicoado" then
+    matchup.boosts[key]="both"
+  end
+end
+function matchup.itemFactor(key,hp,m)
+  if not key or not m or m.cat=="sta" or m.fixedDamage or m.ohko then return 1 end
+  local item=Data.Items and Data.Items[matchup.gear[key]]
+  local held=item and item.held
+  if held and held.kind=="selo" and hp and hp>0 and hp<=(held.at or 1/3) and held.stages then
+    local stage=held.stages[m.cat=="fis" and "atk" or "spa"]
+    if stage and stage>0 then return 1+stage*.5 end
+  end
+  if held and held.kind=="espada" and m.cat=="fis" then
+    local special=held.species and held.species[key:match("^[^|]+")]
+    return tonumber(special and special.atk or held.atk) or 1
+  elseif held and held.kind=="berserk" and hp and hp>0 and hp<(held.below or .5) then
+    return tonumber(held.mult) or 1
+  end
+  local boost=matchup.boosts[key]
+  if boost and (boost=="both" or boost==m.cat) then return 1.5 end
+  return 1
+end
+function matchup.applyGear(turn,options,best)
+  if not turn.key or turn.duo then return best end
+  turn.item=matchup.gear[turn.key] or nil
+  local picked
+  for _,o in ipairs(options) do
+    local factor=matchup.itemFactor(turn.key,turn.hp,o.m)
+    if factor>1 and o.rank>0 then
+      o.rank=o.rank*factor
+      o.reason=(o.reason or "")..string.format(" | gear +%.0f%%",(factor-1)*100)
+    end
+    if not picked or o.rank>picked.rank then picked=o end
+  end
+  return picked or best
+end
 function matchup.hitAccuracy(m)
   local a=tonumber(m.acc) or 100
   return math.max(0,math.min(1,a>1 and a/100 or a))
@@ -1599,6 +1720,24 @@ function matchup.prefer(a,b)
   if a.pp~=b.pp then return a.pp>b.pp end
   return a.hit>b.hit
 end
+function matchup.provenFinish(best,options,t)
+  if not matchup.direct(best) or not t.key or t.enemy~=1 or t.defense then return end
+  local h=matchup.history
+  local rate=h:finishRate(t,best)
+  local score=rate and rate*matchup.hitAccuracy(best.m) or nil
+  local winner
+  for _,o in ipairs(options) do
+    if o~=best and matchup.direct(o) and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0) then
+      local r,n=h:finishRate(t,o)
+      if r and n>=5 and r>=.85 and o.rank>=best.rank*.60 then
+        local chance=r*matchup.hitAccuracy(o.m)
+        if (score and chance>score+.04) or (not score and chance>=.90 and o.rank>=best.rank*.8
+          and matchup.hitAccuracy(o.m)>matchup.hitAccuracy(best.m)) then winner=o score=chance end
+      end
+    end
+  end
+  return winner
+end
 function matchup.reliable(best,options,t)
   if not t.enemy or t.enemy<=0 or not t.level or not t.enemyLevel or t.enemyLevel<=0 or not t.foe
     or not t.foe.base or not t.foe.base.hp or not matchup.direct(best) then return end
@@ -1611,6 +1750,8 @@ function matchup.reliable(best,options,t)
     if acc<=0 then return end
     local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/acc+2)/life*(t.defense or 1)
     if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
+    local track=matchup.history:finishRate(t,o)
+    if track and track<.65 then return end
     return {o=o,hit=hit,pp=o.pp,acc=acc}
   end
   local base=assess(best)
@@ -1619,8 +1760,9 @@ function matchup.reliable(best,options,t)
   local winner=base
   for _,o in ipairs(options) do
     local c=assess(o)
-    if c and c.hit>=t.enemy*margin and c.hit>=base.hit*(t.missed==best.id and .7 or .82)
-      and (c.hit>=base.hit*.94 or c.hit>=t.enemy*2 or (t.missed==best.id and c.acc>base.acc))
+    local accurate=c and c.acc>base.acc and t.enemy<=.35 and c.hit>=t.enemy*1.6
+    if c and c.hit>=t.enemy*margin and (accurate or (c.hit>=base.hit*(t.missed==best.id and .7 or .82)
+      and (c.hit>=base.hit*.94 or c.hit>=t.enemy*2 or (t.missed==best.id and c.acc>base.acc))))
       and (tonumber(o.m.prio) or 0)>=(tonumber(best.m.prio) or 0)
       and matchup.prefer(c,winner) then winner=c end
   end
@@ -1654,7 +1796,14 @@ function matchup.tactics(best,options,t)
     end
     if retry then return note(retry,"accuracy after miss") end
   end
+  local proven=matchup.provenFinish(best,options,t)
+  if proven then return note(proven,"reliable matchup KO") end
   local reliable,why=matchup.reliable(best,options,t)
+  if reliable and t.enemy==1 then
+    local known=matchup.history:finishRate(t,best)
+    local other=matchup.history:finishRate(t,reliable)
+    if known and known>=.85 and (not other or other<known-.05) then reliable=nil end
+  end
   if reliable and not (best.entry and best.m.fakeOut) then
     local priority=false
     for _,o in ipairs(options) do
@@ -1692,7 +1841,7 @@ function matchup.tactics(best,options,t)
     return note(fast or best,fast and "low HP priority" or "low HP damage")
   end
   -- Spend at most one setup turn, and only after observing a slow exchange.
-  if not t.used and t.previous and t.previous==best.id and t.hp>=.75 and t.loss<=.15 and
+  if not t.used and t.previous and t.previous==best.id and t.hp and t.loss and t.dealt and t.enemy and t.hp>=.75 and t.loss<=.15 and
     t.enemy>=.6 and t.dealt>=.025 and t.dealt<=.22 and best.pp and best.pp>=3 then
     local turns=math.ceil(t.enemy/t.dealt)
     local setup,save,reason=nil,0,nil
@@ -2059,6 +2208,31 @@ function control.rescueNeeded(hp,enemy)
   return prefs.emergency and not control.capture and not control.rescued and hp and hp>0 and hp<=.15
     and enemy and enemy>.4
 end
+function control.resistedPlan(t,slots,best)
+  if not prefs.emergency or control.capture or control.rescued or t.duo or not t.foe
+    or not t.key or not t.level or not t.enemyLevel or not t.hp or t.hp<=0 or not t.enemy or t.enemy<=.4
+    or #slots~=4 or (t.dealt and t.dealt>=t.enemy*.8) then return end
+  local strongest,attacks=0,0
+  for _,o in ipairs(slots) do
+    if not o.cursed and o.pp~=0 then
+      if not o.m or not o.pp or not o.ready then return end
+      if o.m.cat~="sta" and not (o.m.fakeOut and not o.entry) then
+        if not o.effective or o.effective>=1 or o.m.fixedDamage then return end
+        if o.effective>0 and (not o.rank or o.rank<=0) then return end
+        strongest=math.max(strongest,o.rank or 0)
+        attacks=attacks+1
+      end
+    end
+  end
+  if attacks==0 then return end
+  if best and best.m and best.m.fakeOut and best.entry then return end
+  if best and best.rank>0 and t.foe.base and t.foe.base.hp then
+    local life=((2*t.foe.base.hp+30)*t.enemyLevel/100+t.enemyLevel+10)*t.enemy
+    if strongest/math.max(.1,matchup.hitAccuracy(best.m))*(.4*t.level+2)/50*t.level/t.enemyLevel+2>=life*.8 then return end
+  end
+  return {id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock(),
+    resisted=true,threshold=strongest*(.4*t.level+2)*t.level*1.3}
+end
 function control.rescuePlan()
   if not prefs.emergency or control.capture or control.rescued then return end
   local player,foe,hud,team=matchup.read()
@@ -2067,6 +2241,13 @@ function control.rescuePlan()
   local enemy=hud:FindFirstChild("foeBox")
   local level,hp,cap=matchup.stats(box)
   local ratio=matchup.health(enemy)
+  local plan=control.switchCheck
+  if plan then
+    if os.clock()-plan.at<=4 and plan.hud==hud and plan.foe==foe and ratio==plan.enemy
+      and plan.level==matchup.stats(enemy) and level and hp and hp>0 and cap and
+      matchup.identity(plain(matchup.labels[player] or player.name),level,cap)==plan.id then return plan end
+    control.switchCheck=nil
+  end
   if not level or not hp or not cap or cap<=0 or not control.rescueNeeded(hp/cap,ratio) then return end
   local who=plain(matchup.labels[player] or player.name)
   return {id=matchup.identity(who,level,cap),who=who,foe=foe,enemy=ratio,level=matchup.stats(enemy),hud=hud}
@@ -2183,6 +2364,12 @@ local function choose(d)
       turn.slots=slots
       turn.level=level
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
+      if not team then
+        pick=matchup.applyGear(turn,options,pick)
+        if control.capture and turn.item=="selo_amaldicoado" and matchup.boosts[turn.key]==nil and turn.hp and turn.hp<=1/3 then
+          matchup.boosts[turn.key]="both"
+        end
+      end
       if not team and foe and not control.capture and #slots==4 then
         matchup.history:resolve(turn,slots)
         pick=matchup.history:adjust(turn,options,pick)
@@ -2202,7 +2389,17 @@ local function choose(d)
         cap.plan={catch=cap,current=turn.light,id=turn.key,foe=turn.foe,hud=hud,level=turn.enemyLevel,enemy=turn.enemy}
         return control.catchAction(d,cap)
       end
-    else pick=matchup.tactics(pick,options,turn) end
+    else
+      local check=not team and control.resistedPlan(turn,slots,pick)
+      if check then
+        for _,b in ipairs(buttons(g)) do
+          if ready(b) and b:FindFirstChild("ui_back",true) then
+            return b,"All attacks resisted. Check reserves","checkSwitch",nil,nil,check
+          end
+        end
+      end
+      pick=matchup.tactics(pick,options,turn)
+    end
     if pick then
       turn.id,turn.pp,turn.damage=pick.id,pick.pp,pick.rank>0 and pick.m~=nil
       matchup.history:prepare(turn,pick)
@@ -2217,9 +2414,10 @@ local function choose(d)
     if rescue then
       for _,b in ipairs(buttons(a)) do
         if ready(b) and b:FindFirstChild("menu_team",true) then
-          return b,"Emergency: check healthy reserves","rescue",nil,nil,rescue
+          return b,rescue.resisted and "Check stronger coverage" or "Emergency: check healthy reserves","rescue",nil,nil,rescue
         end
       end
+      if rescue.resisted then control.switchCheck=nil control.rescued=true end
     end
     for _,b in ipairs(buttons(a)) do
       if b.Name=="Botao" then
@@ -2799,7 +2997,7 @@ autoNurse.MouseButton1Click:Connect(function()
 end)
 local watchAt=0
 -- Compare expected attacks needed with the number of hits a reserve may survive.
-function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
+function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap)
   local hero=matchup.dex and matchup.dex[who]
   if not hero or not hero.base then return hp,"HP estimate" end
   if not foe or not foe.base then return hp,"HP estimate" end
@@ -2807,11 +3005,17 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
   local physical=(b.atk or 0)>=(b.spa or 0)
   local defense=(physical and a.def or a.spd) or 60
   local attack=(physical and b.atk or b.spa) or 70
+  local gearKey=actual or key
+  local item=Data.Items and Data.Items[matchup.gear[gearKey]]
+  local held=item and item.held
   local danger
   if Data.effectiveness and hero.types then
     for _,kind in ipairs(foe.types or {}) do
       local ok,n=pcall(Data.effectiveness,kind,hero.types)
-      if ok and type(n)=="number" then danger=math.max(danger or 0,n) end
+      if ok and type(n)=="number" then
+        if held and held.kind=="resist" and held.type==kind then n=n*(tonumber(held.mult) or 1) end
+        danger=math.max(danger or 0,n)
+      end
     end
   end
   level=level or enemyLevel or 45
@@ -2822,6 +3026,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
   local endurance=hp/math.max(1,incoming)
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
+  local coverage=0
   local count=0
   for _,id in pairs(matchup.book[key] or {}) do
     local m=Moves[id]
@@ -2830,13 +3035,19 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
       local o={id=id,preview=true,entry=true,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,foe)
       if rank and rank>0 then
+        rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m)
         local h=matchup.history
         if h.enabled and not control.capture and o.effective then
           local turn={key=key,level=level,foe=foe,enemyLevel=enemyLevel,enemy=enemyHP}
           local ref=h:key(turn,o)
-          if not h.rows[ref] and not h.finishes[ref] then
+          local rate,n=h:finishRate(turn,o)
+          if rate and n>=5 then rank=rank*(1+math.clamp((rate-.5)*.20,-.1,.1))
+          elseif not h.rows[ref] and not h.finishes[ref] then
             rank=rank*(1+(h:sharedBoost(turn,o) or 0))
           end
+        end
+        if o.effective and o.effective>=1 and not (m.fakeOut or m.selfKO or m.hpCost or m.charge or m.recharge or m.ohko or m.fixedDamage) then
+          coverage=math.max(coverage,rank*(.4*level+2)*level)
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
         if m.fakeOut and m.flinch==100 then opening=math.max(opening,dmg)
@@ -2859,7 +3070,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints)
   if not control.capture and matchup.history:resisted(who,foe) then
     value=value*1.08 label=(label or "opener").." | immune to observed move"
   end
-  return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk")
+  return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance
 end
 local teamPick,teamCount,teamAt=nil,0,0
 function matchup.fainted(hud)
@@ -2916,7 +3127,13 @@ function control.gentleReserve(who,id,key,level,plan,hints)
 end
 function control.validSwitch(plan,hud)
   if plan.hud~=hud then return false end
-  if not plan.catch then return prefs.emergency and not control.capture end
+  if not plan.catch then
+    if plan.resisted then
+      local _,foe,_,team=matchup.read()
+      if team or (foe and foe~=plan.foe) then return false end
+    end
+    return prefs.emergency and not control.capture
+  end
   return prefs.autoCatch and plan.catch==control.capture and plan.catch.wild and not plan.catch.switched
     and plan.catch.scene:FindFirstChild("HUD")==hud and plan.enemy>control.catchLimit
 end
@@ -2927,6 +3144,7 @@ local function pickReserve(c,team)
   local pr=team:FindFirstChild("Prancha")
   local detail=pr and pr:FindFirstChild("Detalhe")
   local selected=detail and detail:FindFirstChild("Escolhido")
+  if visible(selected) then matchup.scanGear(team) end
   if not hud or not visible(selected) then
     if control.rescue and os.clock()-control.rescue.at>5 then enable(false) show("Review team selection") end
     return
@@ -3001,12 +3219,15 @@ local function pickReserve(c,team)
       if who and hp and hp>0 and not out and not active[id or who]
         and (not rescue or (id and cap and cap>0 and hp/cap>=.5 and not active[who])) then
         local remembered=matchup.lookup(who,level,cap)
-        local value,reason=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints)
+        local value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap)
+        if rescue and rescue.resisted and (team or not coverage or coverage<=rescue.threshold or not endurance or endurance<=1.1) then
+          value=0 reason="Insufficient advantage"
+        end
         if team then
           local high,low
           for _,f in ipairs(team.foes) do
             if f.sp then
-              local v,r=matchup.reserve(who,hp,f.sp,remembered,level,f.level,f.hp)
+              local v,r=matchup.reserve(who,hp,f.sp,remembered,level,f.level,f.hp,nil,id,cap)
               if not high or v>high then high,reason=v,f.name.." "..r end
               low=math.min(low or v,v)
             end
@@ -3881,6 +4102,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.2","Battle decisions","More reliable finishers and coverage. Emergency switch can check resisted attacks. Open Party to refresh held items."},
       {"8.0.1","Panel redesign","Home links to all four sections. Flat tabs and square controls replace the rounded layout. Use these arrows to browse updates."},
       {"8.0.0","Shared learning","Battle decisions use imported results and remember ineffective moves. Your own battle history stays local."}
     }
@@ -3923,10 +4145,10 @@ do
   end
   drawEmergency()
   emergency.MouseButton1Click:Connect(function()
-    prefs.emergency=not prefs.emergency
+    prefs.emergency=not prefs.emergency control.switchCheck=nil
     drawEmergency() log(emergency.Text)
   end)
-  put("Battle",label(body,"EmergencyTip",16,326,338,20,"Once at 15% HP or less if the foe is above 40%.",12,muted))
+  put("Battle",label(body,"EmergencyTip",16,326,338,20,"Once at low HP or if all attacks are resisted.",12,muted))
   end
 
   line("Explore",56,"Travel mode","Choose Farm for wild encounters or Quest to follow the tracked objective.")
@@ -4344,8 +4566,13 @@ local function step()
       end
     end
   end
+  if kind=="checkSwitch" then
+    if not prefs.emergency or not turn or not control.guard() or control.capture or not b:FindFirstChild("ui_back",true) then return end
+    control.switchCheck=turn
+  end
   if kind=="rescue" then
     if not prefs.emergency or control.capture or not turn or not turn.id then return end
+    control.switchCheck=nil
     turn.at=os.clock() control.rescue=turn control.rescued=true
   end
   if kind=="foe" then matchup.paired=turn
@@ -4384,6 +4611,8 @@ local loopConn=RunService.Heartbeat:Connect(function()
     local menu=c and c:FindFirstChild("Menu")
     local bag=menu and menu:FindFirstChild("Mochila")
     if visible(bag) and control.findOrbs(bag) then control.paintCatch() end
+    local party=menu and menu:FindFirstChild("Equipe")
+    if visible(party) then matchup.scanGear(party) end
   end
   if not enabled then return end
   if busy or os.clock()<nextTick then return end
