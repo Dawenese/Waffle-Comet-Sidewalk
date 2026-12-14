@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.7
+-- Animemon Auto Battle v8.0.8
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -112,7 +112,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.7"
+  local version="8.0.8"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -724,6 +724,7 @@ local function battleOption(b)
   local id=moveId(b)
   local pp=tonumber(b:GetAttribute("PP"))
   local factor=tonumber(b:GetAttribute("Effectiveness"))
+  local explicit=factor~=nil
   local normal,cursed=false,false
   for _,x in ipairs(b:GetDescendants()) do
     if x.Name=="Miolo" and visible(x) then
@@ -756,11 +757,12 @@ local function battleOption(b)
   local bar=b:FindFirstChild("bar",true)
   local filled=visible(bar) and bar.AbsoluteSize.X>0
   local usable=not cursed and ready(b) and (not pp or pp>0) and (not factor or factor>0)
-  return {button=b,id=id,ready=usable,cursed=cursed,pp=pp,factor=factor,normal=normal,filled=filled}
+  return {explicit=explicit,button=b,id=id,ready=usable,cursed=cursed,pp=pp,factor=factor,normal=normal,filled=filled}
 end
 
 -- Estimate relative move strength from public species data and the active HUD.
 local matchup={}
+matchup.translate=tostring
 -- Store only move identifiers. Current PP and temporary curses are battle state.
 matchup.book={}
 matchup.empty={}
@@ -872,6 +874,69 @@ function control.raid(battle)
   local hud=battle and battle:FindFirstChild("RaidHUD")
   if visible(hud) and visible(hud:FindFirstChild("Chefe")) then return hud end
 end
+function matchup.indexDex()
+  if matchup.dex or not Data.Species then return end
+  local dex,labels,profiles,catalog={},{},{},{}
+  local ok,lang=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.Lang) end)
+  local function translate(s)
+    if ok and lang and lang.t then
+      local good,v=pcall(lang.t,s)
+      if good and type(v)=="string" then return v end
+    end
+    return s
+  end
+  matchup.translate=translate
+  local function alias(n,s)
+    local k=plain(n)
+    if k=="" then return end
+    if dex[k]==nil or dex[k]==s then dex[k]=s else dex[k]=false end
+  end
+  for id,s in pairs(Data.Species) do
+    if type(s)=="table" and type(s.name)=="string" then
+      local baseName=translate(s.name)
+      labels[s]=baseName
+      alias(baseName,s) alias(s.name,s)
+      local function add(k,f)
+        local name=translate(f.name or s.name)
+        local p={name=s.name.."@"..tostring(k),formId=k,origin=s,types=f.types or s.types,
+          base=f.base or s.base,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
+        labels[p]=name profiles[f]=p
+        if f~=s then alias(name,p) alias(f.name,p) alias(k,p) alias(baseName..name,p) alias(s.name..(f.name or ""),p) end
+        catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,base=p.base,abilities=p.abilities}
+      end
+      add("base",s)
+      for k,f in pairs(s.forms or {}) do add(k,f) end
+    end
+  end
+  matchup.dex=dex matchup.labels=labels matchup.profiles=profiles matchup.catalog=catalog
+end
+function matchup.ability(s)
+  local ids=s and s.abilities
+  if ids and #ids==1 and Data.Abilities then return Data.Abilities[ids[1]] end
+end
+function matchup.immune(s,kind)
+  local a=matchup.ability(s)
+  for _,v in ipairs(a and a.immune or {}) do if v==kind then return true end end
+  return false
+end
+function matchup.guard(s)
+  local a=matchup.ability(s)
+  local g=a and a.firstContact
+  if type(g)~="table" then return 0 end
+  return math.clamp(tonumber(g.byForm and g.byForm[s.formId] or g.reduce) or 0,0,.9)
+end
+function matchup.chart(s,kind)
+  if not s or not kind or not s.types or not Data.effectiveness then return end
+  if matchup.immune(s,kind) then return 0 end
+  local ok,n=pcall(Data.effectiveness,kind,s.types)
+  if ok and type(n)=="number" then return n end
+end
+function matchup.describe(s)
+  if not s then return end
+  return {name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
+    species=s.origin and s.origin.name or s.name,dexNo=s.dexNo,types=s.types,base=s.base,
+    abilities=s.abilities,uncertain=not s.formId and next(s.forms or {})~=nil}
+end
 function matchup.read()
   local canvas=getCanvas()
   local battle=canvas and canvas:FindFirstChild("Battle")
@@ -879,26 +944,7 @@ function matchup.read()
   local raid=control.raid(battle)
   local hud=raid or (scene and scene:FindFirstChild("HUD"))
   if not visible(hud) or not Data.Species then return end
-  if not matchup.dex then
-    local dex={}
-    matchup.labels={}
-    local ok,lang=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.Lang) end)
-    for _,s in pairs(Data.Species) do
-      if type(s)=="table" and type(s.name)=="string" then
-        local name=s.name
-        if ok and lang and lang.t then
-          local good,translated=pcall(lang.t,name)
-          if good and type(translated)=="string" then name=translated end
-        end
-        matchup.labels[s]=name
-        local key=plain(name)
-        for _,alias in ipairs({key,plain(s.name)}) do
-          if dex[alias]==nil or dex[alias]==s then dex[alias]=s else dex[alias]=false end
-        end
-      end
-    end
-    matchup.dex=dex
-  end
+  matchup.indexDex()
   if raid then
     local foe,hero
     for _,layer in ipairs(raid.Chefe:GetDescendants()) do
@@ -940,7 +986,7 @@ function matchup.range(s,fn)
   if not lo then return end
   local hi=lo
   for _,form in pairs(s.forms or {}) do
-    local n=fn(form)
+    local n=fn(matchup.profiles and matchup.profiles[form] or form)
     if not n then return end
     lo,hi=math.min(lo,n),math.max(hi,n)
   end
@@ -961,6 +1007,17 @@ function matchup.rank(o,m,player,foe)
     return
   end
   local factor=o.factor
+  if m and m.type and m.cat~="sta" and foe and not control.capture then
+    local exact=matchup.chart(foe,m.type)
+    if exact==0 and matchup.immune(foe,m.type) and (not o.explicit or o.factor==0) then
+      o.effective=0 o.blocked=true return
+    end
+    -- A colored badge only indicates a category, not the full multiplier.
+    if foe.formId and exact and not o.explicit and factor and
+      ((factor==2 and exact>1) or (factor==.5 and exact>0 and exact<1)) then
+      factor=exact
+    end
+  end
   if factor==nil and o.normal then factor=1 end
   local source=factor and (o.raidHint and "raid feedback" or "UI") or nil
   if not factor and m and m.type and Data.effectiveness and foe then
@@ -982,6 +1039,10 @@ function matchup.rank(o,m,player,foe)
   if not power then return m and -2 or o.normal and -.5 or -1 end
   if m.fakeOut and not o.entry then return -3 end
   local value=power*matchup.strikes(m)
+  if not control.capture and not m.fixedDamage and not m.ohko then
+    local _,hits=matchup.strikes(m)
+    value=value*(1-matchup.guard(foe)/hits)
+  end
   local bonus=matchup.range(player,function(s)
     for _,t in ipairs(s.types or {}) do if t==m.type then return 1.5 end end
     return 1
@@ -1186,6 +1247,7 @@ do
         for line in readfile(file):gmatch("[^\r\n]+") do
           local ok,v=pcall(self.json.JSONDecode,self.json,line)
           if ok and type(v)=="table" then
+            if v.event=="dex_reference" and v.build==control.build and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.catalogDay=os.date("!%Y-%m-%d") end
             self:trackResult(self,v,false) self:observeCatch(v)
             if v.event=="raid_effectiveness" then self:addRaid(v) end
             if v.session and v.battle and type(v.glyphText)=="string" and v.glyphText:find("outofusableanimon",1,true) then
@@ -1214,7 +1276,9 @@ do
     if not key then return end
     local hero,band,id,eff=key:match("^([^/]+)/.+/(%d+)/([^/]+)/([^/]+)$")
     if not hero then return end
+    local target=key:match("^[^/]+/(.+)/%d+/[^/]+/[^/]+$")
     local k=table.concat({hero,band,id,eff},"/")
+    if target and target:find("@",1,true) then k=k.."/"..target end
     local group=self.groups[k]
     if not group and create then
       group={n=0,total=0,wins=0,full=0}
@@ -1397,6 +1461,19 @@ do
       self:paintShared()
     end)
   end
+  function h:catalogSnapshot()
+    if not self.path or not matchup.catalog then return end
+    local day=os.date("!%Y-%m-%d")
+    if self.catalogDay==day then return end
+    self.catalogDay=day
+    local abilities={}
+    for id,a in pairs(Data.Abilities or {}) do
+      if type(a)=="table" and type(a.name)=="string" then
+        abilities[id]={name=matchup.translate(a.name),description=a.desc and matchup.translate(a.desc),immune=a.immune}
+      end
+    end
+    self:event("dex_reference",{build=control.build,referenceOnly=true,roster=matchup.catalog,abilities=abilities})
+  end
   function h:init()
     self.enabled=prefs.adaptive~=false
     if LP and LP.UserId and type(appendfile)=="function" and type(writefile)=="function"
@@ -1426,15 +1503,23 @@ do
       if not ok then self.path=nil log("Battle storage unavailable. Session only.") end
     end
     self:status()
-    self:event("session_start",{schema=2,damageRules=2,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
+    self:event("session_start",{schema=3,damageRules=3,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
     if not pcall(self.readCatch,self) then self.catchData={} self.catchCount=0 self.catchPending=nil end
     self:importLogs(false)
+    if self.path and Data.Species then
+      matchup.indexDex()
+      self:catalogSnapshot()
+    end
   end
   function h:finish(reason)
     if self.active then
       self:event("battle_end",{mode=self.mode,durationSec=self.started and math.floor(os.clock()-self.started),
         lastTurn=self.current and self.current.number,lastActionSeen=self.current and self.current.acted==true,
         lastDialogue=self.lastText and self.lastText:sub(1,160),outcome=self.result or "unknown",reason=reason,turns=self.turns})
+    end
+    if self.active and matchup.lastIntel then
+      matchup.pastIntel=true
+      if control.paintIntel then control.paintIntel(1) end
     end
     if self.active then self.liveBlocks={} self.enemyMoves={} self.pendingMove=nil matchup.boosts={} end
     control.rescued=nil control.rescue=nil control.switchCheck=nil control.declined=nil
@@ -1649,7 +1734,13 @@ do
         end
       end
     end
-    self:event("move_attempt",{raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
+    self:catalogSnapshot()
+    local ok,intel=pcall(matchup.report,t)
+    if not ok then
+      if not self.intelError then log("Enemy Intel unavailable for this turn") self.intelError=true end
+      intel=nil
+    end
+    self:event("move_attempt",{enemyIntel=intel,formEvidence=t.evidence,categoryOnly=t.categories,heroIntel=matchup.describe(t.player),raidHero=t.raidHero,unknownFoeGlyphs=unknownGlyphs,options=options,targets=t.duo and targets,actorSlot=t.duo and t.duo.actor,
       secondary=t.secondary or nil,previousSend=self.switchTo,mode=self.mode,adaptive=self.enabled,turn=t.number,hero=t.key,foe=t.foe and t.foe.name,level=t.enemyLevel,
       move=t.id,item=t.item,pp=t.pp,heroHP=t.hp,enemyHP=t.enemy,target=t.duo and t.duo.target,
       expected=t.expected,hits=t.hits,effectiveness=t.effectiveness,scores=scores,decision=msg,capture=t.capture})
@@ -1685,7 +1776,7 @@ do
   end
   function h:passive(text,t)
     if not t or not t.foe or not t.foe.name or t.duo or t.capture or t.done then return end
-    local enemy=plain((matchup.labels and matchup.labels[t.foe]) or t.foe.name)
+    local enemy=plain((matchup.labels and matchup.labels[t.shown or t.foe]) or t.foe.name)
     local theirs=text:find("thefoe",1,true) or text:find("thewild",1,true) or text:find("theopposing",1,true)
     local kind
     if text:find("softenedtheblow",1,true) or text:find("reducedthedamage",1,true)
@@ -1758,7 +1849,7 @@ do
     elseif has("fainted") or has("knockedout") then
       local opponent=has("thewild") or has("theopposing") or has("thefoe") or has("enemy")
       event=opponent and "opponent_ko" or "knockout"
-      if t and not t.done and opponent and t.foe and has(plain((matchup.labels and matchup.labels[t.foe]) or t.foe.name)) then
+      if t and not t.done and opponent and t.foe and has(plain((matchup.labels and matchup.labels[t.shown or t.foe]) or t.foe.name)) then
         self:recordFinish(t,true)
       end
       if t then t.done=true end
@@ -2243,7 +2334,7 @@ function matchup.duoPick(team,slots)
   if not best then return end
   local f,o=best.f,best.o
   local plan={hud=team.hud,sig=team.sig,actor=hero and hero.i,target=f.i,damage=best.damage,foes=team.foes,time=os.clock()}
-  local turn={hud=team.hud,duo=plan,enemy=f.hp,hp=hero and hero.hp,id=o.id,pp=o.pp,foe=f.sp,enemyLevel=f.level}
+  local turn={player=hero and hero.sp,hud=team.hud,duo=plan,enemy=f.hp,hp=hero and hero.hp,id=o.id,pp=o.pp,foe=f.sp,enemyLevel=f.level}
   turn.slots=slots
   if hero and hero.sp then
     turn.key=matchup.identity(plain(hero.name),hero.level,hero.cap)
@@ -2502,7 +2593,7 @@ function control.rescuePlan()
   local ratio=matchup.health(enemy)
   local plan=control.switchCheck
   if plan then
-    if os.clock()-plan.at<=4 and plan.hud==hud and plan.foe==foe and ratio==plan.enemy
+    if os.clock()-plan.at<=4 and plan.hud==hud and (plan.foe==foe or plan.foe.origin==foe) and ratio==plan.enemy
       and plan.level==matchup.stats(enemy) and level and hp and hp>0 and cap and
       matchup.identity(plain(matchup.labels[player] or player.name),level,cap)==plan.id then return plan end
     control.switchCheck=nil
@@ -2558,11 +2649,25 @@ local function choose(d)
   local g=d:FindFirstChild("Golpes")
   if visible(g) then
     local player,foe,hud,team=matchup.read()
-    local slots,options={},{}
-    local pick,rows,incomplete=nil,{},false
+    local shown=foe
+    local scans,hints,coarse={},{},{}
     for _,b in ipairs(buttons(g)) do
       if b.Name=="Botao" and not b:FindFirstChild("ui_back",true) then
         local o=battleOption(b)
+        scans[#scans+1]=o
+        local m=Moves[o.id]
+        if m and m.type and m.cat~="sta" and not o.cursed and (o.factor or o.normal) then
+          hints[m.type]=o.factor or 1
+          coarse[m.type]=not o.explicit and (o.factor==2 or o.factor==.5)
+        end
+      end
+    end
+    if not team and not control.capture then foe=matchup.reserveForm(shown,hints,coarse) or shown end
+    local slots,options={},{}
+    local pick,rows,incomplete=nil,{},false
+    for _,o in ipairs(scans) do
+      do
+        local b=o.button
         local m=Moves[o.id]
         o.entry=player and matchup.entry and matchup.entry==plain((matchup.labels and matchup.labels[player]) or player.name)
         o.m=m slots[#slots+1]=o
@@ -2612,16 +2717,11 @@ local function choose(d)
       end
     end
     local turn=matchup.context(player,foe,hud,slots)
+    if foe~=shown then turn.formSource="HUD match" turn.shown=shown end
+    turn.evidence=hints turn.categories=coarse
     if hud and hud.Name=="RaidHUD" then turn.slots=slots turn.raidHero=player and player.name end
     if foe and hud then
-      if not matchup.hints or matchup.hints.foe~=foe or matchup.hints.hud~=hud then
-        matchup.hints={hud=hud,foe=foe,types={}}
-      end
-      for _,o in ipairs(slots) do
-        if o.m and o.m.type and o.m.cat~="sta" and (o.factor or o.normal) then
-          matchup.hints.types[o.m.type]=o.factor or 1
-        end
-      end
+      matchup.hints={hud=hud,foe=shown,types=hints,resolved=foe,coarse=coarse}
     end
     if player and hud and hud.Name~="RaidHUD" then
       local level,_,cap=matchup.stats(hud:FindFirstChild("playerBox"))
@@ -2772,7 +2872,8 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
   if not rescue and (not plan.baseline or dmg<plan.baseline*1.25) then return end
   local _,_,_,endurance=matchup.reserve(who,hp,plan.foe,key,level,plan.level,1,nil,id,cap)
   local hero=matchup.dex[who]
-  local fast=(hero.base.spe or 60)*level>(plan.foe.base.spe or 60)*plan.level
+  local _,speed=matchup.range(plan.foe,function(f) return f.base and f.base.spe or 60 end)
+  local fast=(hero.base.spe or 60)*level>speed*plan.level
   local life=((2*((plan.foe.base and plan.foe.base.hp) or 75)+30)*plan.level/100+plan.level+10)
   local likelyKO=dmg/(50*plan.level)>=life*1.25
   local safe=endurance and (endurance>1.10 or (fast and likelyKO))
@@ -2836,7 +2937,7 @@ local function trainerChoice(c,d,audit)
   if no and ready(no) then
     local plan=ready(yes) and matchup.trainerPlan(raw,d:FindFirstChild("Escolha"),audit)
     if audit and plan then audit.reason="inspect party" end
-    if plan then return yes,"Check matchup vs "..plan.foe.name,"trainer",nil,nil,plan end
+    if plan then return yes,"Check matchup vs "..(plan.foe.title or plan.foe.name),"trainer",nil,nil,plan end
     return no,"No, keep current hero","trainer"
   end
 end
@@ -3397,18 +3498,21 @@ end)
 local watchAt=0
 -- Compare expected attacks needed with the number of hits a reserve may survive.
 -- Only infer a form from multiple distinct move types on the current HUD.
-function matchup.reserveForm(foe,hints)
+function matchup.reserveForm(foe,hints,coarse)
   if not hints or not foe or not foe.forms or not Data.effectiveness then return end
   local count=0
   for _ in pairs(hints) do count=count+1 end
   if count<2 then return end
   local found,uncertain
   local function check(form)
-    if not form.types or not form.types[1] then uncertain=true return end
+    local view=matchup.profiles and matchup.profiles[form] or form
+    if not view.types or not view.types[1] then uncertain=true return end
     for kind,factor in pairs(hints) do
-      local ok,n=pcall(Data.effectiveness,kind,form.types)
+      local ok,n=pcall(Data.effectiveness,kind,view.types)
       if not ok or type(n)~="number" then uncertain=true return end
-      if n~=factor then return end
+      if coarse and coarse[kind] then
+        if not ((factor==2 and n>1) or (factor==.5 and n>0 and n<1)) then return end
+      elseif n~=factor then return end
     end
     if found then uncertain=true end
     found=form
@@ -3416,6 +3520,7 @@ function matchup.reserveForm(foe,hints)
   check(foe)
   for _,form in pairs(foe.forms) do check(form) end
   if found and not uncertain then
+    if matchup.profiles and matchup.profiles[found] then return matchup.profiles[found] end
     return {name=foe.name,types=found.types,base=found.base or foe.base}
   end
 end
@@ -3449,30 +3554,38 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   local hero=matchup.dex and matchup.dex[who]
   if not hero or not hero.base then return hp,"HP estimate" end
   if not foe or not foe.base then return hp,"HP estimate" end
-  local form=matchup.reserveForm(foe,hints)
+  local form=matchup.reserveForm(foe,hints,matchup.hints and matchup.hints.types==hints and matchup.hints.coarse)
   local opponent=form or foe
   local a,b=hero.base,opponent.base
-  local physical=(b.atk or 0)>=(b.spa or 0)
-  local defense=(physical and a.def or a.spd) or 60
-  local attack=(physical and b.atk or b.spa) or 70
+  -- Evaluate both attack categories against the actual reserve, including uncertain forms.
+  local function threat(stats)
+    return math.max(((stats.atk or 70)+20)/((a.def or 60)+20),
+      ((stats.spa or 70)+20)/((a.spd or 60)+20))
+  end
   local gearKey=actual or key
   local item=Data.Items and Data.Items[matchup.gear[gearKey]]
   local held=item and item.held
-  local danger
-  if Data.effectiveness and hero.types then
-    for _,kind in ipairs(opponent.types or {}) do
-      local ok,n=pcall(Data.effectiveness,kind,hero.types)
-      if ok and type(n)=="number" then
+  level=level or enemyLevel or 45
+  enemyLevel=enemyLevel or level
+  local speed,incoming=0,0
+  local function assess(f)
+    local stats=f.base or b
+    speed=math.max(speed,stats.spe or 60)
+    local danger
+    for _,kind in ipairs(f.types or opponent.types or {}) do
+      local n=matchup.chart(hero,kind)
+      if n then
         if held and held.kind=="resist" and held.type==kind then n=n*(tonumber(held.mult) or 1) end
         danger=math.max(danger or 0,n)
       end
     end
+    local hit=(.4*enemyLevel+2)*80/50*threat(stats)*enemyLevel/level
+    incoming=math.max(incoming,(hit+2)*1.35*math.max(.55,danger or 1))
   end
-  level=level or enemyLevel or 45
-  enemyLevel=enemyLevel or level
-  local fast=(a.spe or 60)*level>(b.spe or 60)*enemyLevel
-  local incoming=(.4*enemyLevel+2)*80/50*(attack+20)/(defense+20)*enemyLevel/level
-  incoming=(incoming+2)*1.35*math.max(.55,danger or 1)
+  assess(opponent)
+  for _,f in pairs(opponent.forms or {}) do assess(f) end
+  local fast=(a.spe or 60)*level>speed*enemyLevel
+  if not control.capture then incoming=incoming*(1-matchup.guard(hero)) end
   local endurance=hp/math.max(1,incoming)
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
@@ -3489,7 +3602,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
         rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m)
         local h=matchup.history
         if h.enabled and not control.capture and o.effective then
-          local turn={key=key,level=level,foe=foe,enemyLevel=enemyLevel,enemy=enemyHP}
+          local turn={key=key,level=level,foe=opponent,enemyLevel=enemyLevel,enemy=enemyHP}
           local ref=h:key(turn,o)
           local rate,n=h:finishRate(turn,o)
           if rate and n>=5 then rank=rank*(1+math.clamp((rate-.5)*.20,-.1,.1))
@@ -3527,6 +3640,63 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     value=value*1.08 label=(label or "opener").." | immune to observed move"
   end
   return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance
+end
+function matchup.counter(s,level,hp)
+  local best,high
+  if not s or control.capture then return end
+  for id,row in pairs(matchup.party or {}) do
+    if row and row.hp and row.hp>0 and row.level and row.cap and matchup.dex[row.who] then
+      local key=matchup.lookup(row.who,row.level,row.cap)
+      local value,why,_,endurance=matchup.reserve(row.who,row.hp,s,key,row.level,level,hp,nil,id,row.cap)
+      if endurance and value and (not high or value>high) then
+        local hero=matchup.dex[row.who]
+        best={id=id,name=matchup.labels[hero] or hero.name,level=row.level,hp=row.hp,maxHP=row.cap,reason=why}
+        high=value
+      end
+    end
+  end
+  return best
+end
+function matchup.intel(s,level,hp,source)
+  local info=matchup.describe(s)
+  if not info then return end
+  info.level=level info.hp=hp info.source=source or (info.uncertain and "form unknown" or "name")
+  info.weak={} info.resist={} info.variable={} info.factors={}
+  if not matchup.kinds then
+    matchup.kinds={}
+    for _,m in pairs(Moves) do if m.type then matchup.kinds[m.type]=true end end
+  end
+  for kind in pairs(matchup.kinds) do
+    local lo,hi=matchup.range(s,function(f) return matchup.chart(f==s and s or (matchup.profiles and matchup.profiles[f]) or f,kind) end)
+    if lo then
+      local label=(matchup.translate or tostring)(kind)
+      if lo~=hi then table.insert(info.variable,label)
+      else
+        info.factors[kind]=lo
+        if lo~=1 then table.insert(lo>1 and info.weak or info.resist,label.." "..lo.."x") end
+      end
+    end
+  end
+  for _,list in ipairs({info.weak,info.resist,info.variable}) do table.sort(list) end
+  info.counter=matchup.counter(s,level,hp)
+  return info
+end
+function matchup.report(t)
+  local list={}
+  if t.duo then
+    for _,f in ipairs(t.duo.foes or {}) do
+      local info=matchup.intel(f.sp,f.level,f.hp,f.source)
+      if info then
+        info.slot=f.i
+        if f.i==t.duo.target then table.insert(list,1,info) else table.insert(list,info) end
+      end
+    end
+  else
+    list[1]=matchup.intel(t.foe,t.enemyLevel,t.enemy,t.formSource)
+  end
+  matchup.lastIntel=list matchup.pastIntel=false
+  if control.paintIntel then control.paintIntel(1) end
+  return list
 end
 local teamPick,teamCount,teamAt=nil,0,0
 function matchup.fainted(hud)
@@ -3666,6 +3836,10 @@ local function pickReserve(c,team)
   local foeHP=matchup.health(enemyBox)
   if rescue then foe,foeLevel,foeHP=rescue.foe,rescue.level,rescue.enemy end
   local hints=matchup.hints and matchup.hints.hud==hud and matchup.hints.foe==foe and matchup.hints.types or nil
+  if hints and matchup.hints.resolved then
+    foe=matchup.hints.resolved
+    if foe.formId then hints=nil end
+  end
   local best,high,name,hpSig,merit,why,chosenLevel,chosenId
   local ratings={}
   for _,card in ipairs(buttons(pr:FindFirstChild("Equipe"))) do
@@ -4542,7 +4716,7 @@ function control.findLane(md,x,z)
   end
 end
 do
-  local pages={Home={},Battle={},Explore={},Catch={},Activity={}}
+  local pages={Home={},Battle={},Explore={},Catch={},Intel={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
@@ -4566,13 +4740,59 @@ do
     if control.paintCatch then control.paintCatch() end
   end
   box(body,"TabRule",4,37,360,1,rail)
-  for i,name in ipairs({"Home","Battle","Explore","Catch","Activity"}) do
-    local x=4+(i-1)*72
-    local b=button(body,"Tab"..name,x,0,72,37,name,dark)
+  for i,name in ipairs({"Home","Battle","Explore","Catch","Intel","Activity"}) do
+    local x=4+(i-1)*60
+    local b=button(body,"Tab"..name,x,0,60,37,name,dark)
     b.TextSize=12
     tabs[name]=b
-    put(name,box(body,"Active"..name,x,36,72,2,mint))
+    put(name,box(body,"Active"..name,x,36,60,2,mint))
     b.MouseButton1Click:Connect(function() tab(name) end)
+  end
+  do
+    local function field(n,y,h,size,color)
+      local v=put("Intel",label(body,n,10,y,348,h,"",size,color))
+      v.TextWrapped=true
+      return v
+    end
+    local title=field("EnemyIntel",48,26,16,mint)
+    title.Size=UDim2.fromOffset(280,26)
+    local cycle=put("Intel",button(body,"CycleEnemy",294,46,64,28,"1 / 1",rail))
+    local sub=field("Typing",76,34,12,muted)
+    local weak=field("Weak",111,48,13,ink)
+    local resist=field("Resist",160,62,13,ink)
+    local trait=field("Trait",224,46,12,muted)
+    local stats=field("BaseStats",272,40,12,ink)
+    put("Intel",box(body,"IntelRule",10,315,348,1,rail))
+    local counter=field("Counter",318,68,13,mint)
+    local current=1
+    cycle.MouseButton1Click:Connect(function() control.paintIntel(current+1) end)
+    function control.paintIntel(i)
+      local list=matchup.lastIntel or {}
+      current=i<=#list and i or 1
+      local v=list[current]
+      cycle.Text=#list>1 and (current.."/"..#list.." >") or "1 / 1"
+      title.Text=v and ((matchup.pastIntel and "Last  /  " or "")..v.name) or "Enemy Intel"
+      for _,f in ipairs({sub,weak,resist,trait,stats,counter}) do f.Text="" end
+      if not v then sub.Text="Waiting for an identified opponent and a move decision." return end
+      local types,skills={},{}
+      for _,kind in ipairs(v.types or {}) do table.insert(types,matchup.translate(kind)) end
+      for _,id in ipairs(v.abilities or {}) do
+        local a=Data.Abilities and Data.Abilities[id]
+        table.insert(skills,a and matchup.translate(a.name) or id)
+      end
+      sub.Text="Lv "..(v.level or "?").."   /   "..(v.uncertain and "Base: " or "")..table.concat(types," + ").."   /   "..v.source
+      weak.Text="Weak to    "..(#v.weak>0 and table.concat(v.weak,", ") or "None confirmed")
+      resist.Text="Resists / immune    "..(#v.resist>0 and table.concat(v.resist,", ") or "None confirmed")
+      trait.Text="Possible ability    "..(#skills>0 and table.concat(skills," / ") or "Unknown")..
+        (#v.variable>0 and ("\nVaries by form    "..table.concat(v.variable,", ")) or "")
+      local b=v.base or {}
+      stats.Text=string.format("%s HP %s    Atk %s    Def %s\nSp. Atk %s    Sp. Def %s    Speed %s",
+        v.uncertain and "Base form" or "Base",b.hp or "?",b.atk or "?",b.def or "?",b.spa or "?",b.spd or "?",b.spe or "?")
+      local r=v.counter
+      counter.Text=r and ("Counter from last team scan    "..r.name.." Lv "..r.level.." ("..r.hp.."/"..r.maxHP..")\n"..r.reason)
+        or (control.capture and "Capture mode  /  Attack advice hidden" or "Open Team to scan your heroes. A counter needs a known moveset.")
+    end
+    control.paintIntel(1)
   end
   do
     local function home(o) return put("Home",o) end
@@ -4593,6 +4813,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.8","Enemy Intel","Open Intel for weaknesses, resistances and a team counter. Battle logs now record traits and separate confirmed forms."},
       {"8.0.7","Safer send-outs","Compare speed and survival, rescue weakened leads, favor accurate finishes and recover missing names in doubles."},
       {"8.0.6","Raids and Pillar Guard","Auto Battle handles raids and Pillar Guard. Raid logs track ally attacks. Reserve checks use matching movesets after level-ups."},
       {"8.0.5","Matchups and learning","Read names more accurately, compare reserves using visible type matchups and learn from clean hits even if a move can burn."},
