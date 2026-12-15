@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.21
+-- Animemon Auto Battle v8.0.22
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.21"
+  local version="8.0.22"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -1120,6 +1120,10 @@ function matchup.read()
           if name then hero=matchup.dex[name] end
         end
       end
+    end
+    if control.rift and control.rift.boss=="Itachi" and foe and (foe.origin or foe)==Data.Species.itachi then
+      local form=Data.Species.itachi.forms and Data.Species.itachi.forms.Itachi_Susanoo
+      if form and matchup.profiles[form] then foe=matchup.profiles[form] end
     end
     return hero or matchup.dex[matchup.history.raidSelf or ""],matchup.portrait(foe,raid.Chefe),hud
   end
@@ -4149,7 +4153,9 @@ end)
 
 -- Free NPC healing. Map tiles are zero-based and four studs wide.
 local function nurseTrip(allowed,report,mission)
-local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
+local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
+    local road=mission and mission~=control.patrol
+    local grass=road and not allowGrass and type(md.grass)=="string" and #md.grass==md.w*md.h and md.grass
     local w=md.w
     local function index(x,z) return z*w+x+1 end
     local start,goal=index(sx,sz),index(gx,gz)
@@ -4200,7 +4206,7 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
               and (group=="triggers" or group=="npcs") then story=true end
             if mission and mission==control.travelWalk and md.name=="karakura" and group=="triggers"
               and (o.id=="k_a1" or o.id=="k10_ren" or o.id=="k10_gojo") then story=true end
-            if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and allowTrainers and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or o.id=="mata_pixie" or o.id=="mata_ren")) then ban[index(o.x,o.y)]=true end
+            if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
     local q,from,head={start},{[start]=start},1
@@ -4209,16 +4215,19 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
         head=head+1
         for _,n in ipairs({k-1,k+1,k-w,k+w}) do
             if n>=1 and n<=w*md.h and not from[n] and not blocked[n] and not ban[n]
+              and (not grass or n==goal or grass:sub(n,n)=="0")
               and (math.abs(n-k)==w or math.floor((n-1)/w)==math.floor((k-1)/w))
               -- Hosu's north road opens after the story even though the catalog still shows a barrier.
-              and (md.solid:sub(n,n)=="0" or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))) then
+              and (md.solid:sub(n,n)=="0" or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))
+                or (mission and mission==control.travelWalk and md.name=="glicinias" and sz<=1 and (n==index(9,2) or n==index(10,2)))) then
                 q[#q+1]=n
                 from[n]=k
             end
         end
     end
     if not from[goal] then
-        if mission and mission~=control.patrol and not allowTrainers then return plan(md,sx,sz,gx,gz,blocked,true) end
+        if road and not allowTrainers then return plan(md,sx,sz,gx,gz,blocked,true,allowGrass) end
+        if grass then return plan(md,sx,sz,gx,gz,blocked,false,true) end
         return nil
     end
     local path={}
@@ -4479,45 +4488,8 @@ end
     end
     return false,confirmed and "Healed. Check dialogue" or "Heal not confirmed"
 end
-local tripActive,stopTrip,afterBattle,inFight,queued=false,false,false,false,false
-local nurseButton=button(body,"HealNow",14,299,133,33,"Heal now",rgb(33,72,72))
-local autoNurse=button(body,"AutoNurse",155,299,199,33,"After battle: Off",rail)
-autoNurse.TextColor3=ink
-local function reportHeal(msg)
-    if not alive then return end
-    show(msg)
-    log("Nurse: "..msg)
-end
+local inFight=false
 local questOn,questBusy=false,false
-local function beginTrip()
-    if not enabled or not alive then return end
-    local token=epoch
-    if tripActive then stopTrip=true return end
-    if control.moving or questBusy or busy or chestBusy or chestBlocked() then reportHeal("Wait for the overworld") return end
-    queued=false
-    tripActive=true
-    stopTrip=false
-    nurseButton.Text="Stop walk"
-    local character=LP.Character
-    task.spawn(function()
-        local function allowed()
-            return alive and enabled and epoch==token and not stopTrip and character~=nil and LP.Character==character and not UIS:GetFocusedTextBox()
-        end
-        local ok,done,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then reportHeal(msg) end end)
-        tripActive=false
-        if not alive or token~=epoch or not enabled then return end
-        nurseButton.Text="Heal now"
-        reportHeal(stopTrip and "Walk stopped" or (ok and msg or tostring(done)))
-        nextTick=os.clock()+1.5
-    end)
-end
-nurseButton.MouseButton1Click:Connect(beginTrip)
-autoNurse.MouseButton1Click:Connect(function()
-    afterBattle=not afterBattle
-    if not afterBattle then queued=false end
-    autoNurse.Text=afterBattle and "After battle: On" or "After battle: Off"
-    autoNurse.TextColor3=afterBattle and mint or ink
-end)
 local watchAt=0
 -- Compare expected attacks needed with the number of hits a reserve may survive.
 -- Only infer a form from multiple distinct move types on the current HUD.
@@ -5023,24 +4995,20 @@ function control.training()
   return workspace and workspace:FindFirstChild("Mapa3D_campo_treino")~=nil
 end
 local function watchBattle()
-    if tripActive then return true end
     if os.clock()<watchAt then return false end
     watchAt=os.clock()+.35
     local c=getCanvas()
     local battle=c and c:FindFirstChild("Battle")
     if not battle then return false end
-    if control.training() then inFight=false queued=false return false end
-    if control.raid(battle) then queued=false inFight=false return false end
+    if control.training() then inFight=false return false end
+    if control.raid(battle) then inFight=false return false end
     if visible(battle:FindFirstChild("Batalha")) then
         inFight=true
-        queued=false
     elseif inFight then
         if control.farm then control.retryAt=os.clock()+.85 control.stalls=0 end
         inFight=false
-        queued=afterBattle and not control.travel and not control.farm and not control.rift
     end
-    if queued and not chestBusy and not chestBlocked() then beginTrip() end
-    return tripActive
+    return false
 end
 
 -- Follow only a tracked destination or a physical quest marker.
@@ -5513,7 +5481,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
 end
 local function handleQuest()
   if questBusy then return true end
-  if not questOn or not enabled or tripActive or chestBusy or busy or os.clock()<questAt then return false end
+  if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
   if chestBlocked() then return false end
   questBusy=true
   local version,token,char=questSerial,epoch,LP.Character
@@ -5605,6 +5573,86 @@ function control.badges(panel)
     end
   end
   return shiny,alpha,identified
+end
+-- Only inspect visible opponent panels. Do not infer individual IVs from HP or base stats.
+do
+  local aliases={hp="hp",attack="atk",atk="atk",defense="def",def="def",spatk="spa",specialattack="spa",spa="spa",
+    spdef="spd",specialdefense="spd",spd="spd",speed="spe",spe="spe"}
+  local order={"hp","atk","def","spa","spd","spe"}
+  function control.ivSnapshot(box)
+    local iv,conflict={},{}
+    local function read(label,value)
+      local key=label:lower():gsub("[^a-z]","")
+      local stat=aliases[key:match("^iv(.+)$") or key:match("^(.+)iv$") or ""]
+      if not stat then return end
+      local n=tonumber(value)
+      if not n or n<0 or n>31 or n%1~=0 then return end
+      if iv[stat] and iv[stat]~=n then conflict[stat]=true end
+      iv[stat]=n
+    end
+    local species
+    local function inspect(v)
+      if v.GetAttributes then
+        for k,n in pairs(v:GetAttributes()) do
+          if type(n)=="number" or type(n)=="string" then read(k,n) end
+        end
+      end
+      local text
+      if v:IsA("TextLabel") or v:IsA("TextButton") then text=v.Text
+      elseif v.Name=="Miolo" then
+        if not species and matchup.dex then species=matchup.speciesLabel(v) end
+        text=matchup.history:raidDecode(letters(v))
+      end
+      if text then
+        local label,n=text:match("^%s*([%a ._-]+)%s*[:=]?%s*(%d+)%s*$")
+        if label then read(label,n) end
+        read(v.Name,text)
+        if v.Parent and v.Parent.Name then read(v.Parent.Name,text) end
+      end
+    end
+    inspect(box)
+    for _,v in ipairs(box:GetDescendants()) do
+      if v:IsA("GuiObject") and visible(v) and not (v:IsA("ImageLabel") and v.Parent.Name=="Miolo") then inspect(v) end
+    end
+    local count,full,parts=0,0,{}
+    for _,k in ipairs(order) do
+      if conflict[k] then iv[k]=nil end
+      if iv[k] then count=count+1 if iv[k]==31 then full=full+1 end end
+      parts[#parts+1]=tostring(iv[k] or "?")
+    end
+    local result={ivCount=count,ivStatus=count==6 and "complete" or count>0 and "partial" or "not_observed",
+      foe=species and species.name}
+    if count>0 then result.iv=iv result.maxIVs=full end
+    if count==6 then result.perfectIV=full==6 end
+    return result,table.concat(parts,"/")
+  end
+  function control.logEncounter(scene,rare,known)
+    local h=matchup.history
+    if not h.active or h.scene~=scene or h.mode=="raid" then return end
+    local now=os.clock()
+    if h.ivBattle~=h.active then h.ivBattle=h.active h.ivSeen={} h.ivNext=0 h.ivRare=nil end
+    if now<h.ivNext and h.ivRare==rare then return end
+    h.ivNext=now+.65 h.ivRare=rare
+    local hud=scene:FindFirstChild("HUD")
+    if not visible(hud) then return end
+    for _,box in ipairs(hud:GetChildren()) do
+      local id=box.Name:lower()
+      if visible(box) and (id:match("^foe") or id:match("^enemy") or id:match("^inimigo")) then
+        local shiny,alpha,identified=control.badges(box)
+        local r,sig=control.ivSnapshot(box)
+        r.level,r.hp,r.maxHP=matchup.stats(box)
+        r.enemyHP=matchup.health(box)
+        r.mode=control.wildScene==scene and "wild" or h.mode
+        r.panel=box.Name r.alpha=alpha r.shiny=shiny r.farm=control.farm==true
+        r.badgeReadable=identified or alpha or shiny
+        local k=table.concat({id,r.mode or "unknown",r.foe or "?",tostring(r.level),tostring(alpha),tostring(shiny),sig},"|")
+        if not h.ivSeen[k] and (identified or known or shiny or alpha or r.ivCount>0 or r.level or r.enemyHP) then
+          h.ivSeen[k]=true
+          h:event("encounter_stats",r)
+        end
+      end
+    end
+  end
 end
 function control.scan(scene)
   local hud=scene:FindFirstChild("HUD")
@@ -5704,6 +5752,14 @@ function control.guard()
         end
       end
     end
+    if not control.ivBusy then
+      control.ivBusy=true
+      local token=epoch
+      local success,err=pcall(control.logEncounter,scene,rare,known)
+      control.ivBusy=false
+      if not success and not control.ivError then control.ivError=true log("Encounter log: "..tostring(err)) end
+      if epoch~=token or not alive then return false end
+    else return false end
     if rare and prefs.autoCatch and not control.capture then
       control.capture={scene=scene,rare=rare}
       pending=nil
@@ -5746,6 +5802,29 @@ function control.guard()
 end
 do
   local dirs={{0,-1,"up",Enum.KeyCode.W},{0,1,"down",Enum.KeyCode.S},{1,0,"right",Enum.KeyCode.D},{-1,0,"left",Enum.KeyCode.A}}
+  control.raids={
+    {name="Itachi",zone="itachi_garganta",area="Route 11",hero="Luffy",x=4,Easy=true},
+    {name="Ulquiorra",zone="r10_garganta",area="Route 10",hero="Rimuru",x=4,Easy=true,Hard=true},
+    {name="DIO",zone="dio_garganta",area="DIO Hall",hero="Rimuru",x=4,Easy=true,Hard=true},
+    {name="Yoriichi",zone="lua_garganta",area="Natagumo / Sun",hero="Rimuru",x=2,Hard=true},
+    {name="Kokushibo",zone="lua_garganta",area="Natagumo / Moon",hero="Rimuru",x=6,Hard=true}
+  }
+  function control.raidMap(id,name)
+    for _,r in ipairs(control.raids) do
+      if id==r.zone and (not name or r.name==name) then return r end
+    end
+  end
+  function control.localRaid()
+    if not workspace or not workspace.FindFirstChild then return end
+    for _,r in ipairs(control.raids) do
+      if workspace:FindFirstChild("Mapa3D_"..r.zone) then return r end
+    end
+  end
+  local entrances={
+    route11={x=22,y=19,to="itachi_garganta",rift=true,dir="up"},
+    dio_hall={x=7,y=4,to="dio_garganta",rift=true,dir="up"},
+    natagumo_caverna={x=28,y=1,to="lua_garganta",rift=true,dir="up"}
+  }
   local function edges(id,md)
     local out={}
     for _,list in ipairs({md.exits or {},md.warps or {}}) do
@@ -5759,6 +5838,16 @@ do
         out[#out+1]={x=v.x,y=v.y,to=id=="ua" and "usj_fora" or "ua",bus=true,dir=id=="ua" and "right" or "up"}
       end
     end
+    -- These north exits are only listed on the return map. Normal walking
+    -- still requires the game to have opened the trail.
+    if id=="glicinias" then
+      for _,v in ipairs(md.signs or {}) do
+        if v.id=="trilha_antiga" and v.y==2 then out[#out+1]={x=v.x,y=0,to="route11",dir="up",span=3} end
+      end
+    elseif id=="route11" then
+      for x=15,16 do out[#out+1]={x=x,y=0,to="natagumo",dir="up"} end
+    end
+    if entrances[id] then out[#out+1]=entrances[id] end
     return out
   end
   control.zoneEdges=edges
@@ -5878,16 +5967,16 @@ do
   function control.stopTravel(msg)
     if not control.travel then return end
     control.travel=nil
+    if control.paintRaidPage then control.paintRaidPage() end
     control.travelBtn.Text="Zone Travel" control.travelBtn.TextColor3=mint
     control.travelDetail.Text=msg or "Travel cancelled"
     if msg then show(msg) log(msg) end
   end
   function control.startTravel(row)
-    if row.n==nil or (row.n==0 and row.id~="r10_garganta") then return end
+    if row.n==nil or (row.n==0 and not control.raidMap(row.id)) then return end
     if questOn then setQuest(false) end
     if control.farm then control.setFarm(false) end
     if control.rift then control.setRift(false) end
-    queued=false stopTrip=true
     if not enabled then enable(true) end
     control.travel={goal=row.id,title=row.title,at=0,fail=0,steps=0,skip={}}
     control.travelBtn.Text="Cancel travel" control.travelBtn.TextColor3=ink
@@ -5925,10 +6014,11 @@ do
       end
     end
     if id==t.goal then
-      if id=="r10_garganta" then
+      local target=control.raidMap(id,t.raid)
+      if target then
         local pos=root.Position-origins[id]
-        local x=math.floor(pos.X/4)==5 and 5 or 4
-        report("Walking to Ulquiorra rift")
+        local x=math.floor(pos.X/4)==target.x+1 and target.x+1 or target.x
+        report("Walking to "..target.name.." rift")
         local ok,why=walk(id,tile(id,x,2),Enum.KeyCode.W)
         if not ok then return why or "Interrupted" end
         local c=getCanvas()
@@ -5951,10 +6041,11 @@ do
     for _,v in ipairs(edges(id,md)) do
       if v.to==dest then
         for _,d in ipairs(dirs) do
-          local span=(id=="ua" and dest=="ua_oficina" and d[3]=="up") and 2 or 1
+          local span=v.span or (id=="ua" and dest=="ua_oficina" and d[3]=="up") and 2 or 1
           local ax,ay=v.x-span*d[1],v.y-span*d[2]
-          if (not v.rift or d[3]=="up") and ax>=0 and ay>=0 and ax<md.w and ay<md.h then
+          if (not (v.rift or v.span) or d[3]=="up") and ax>=0 and ay>=0 and ax<md.w and ay<md.h then
             local path=plan(md,x,y,ax,ay,{})
+            if not path and t.raid then path=plan(md,x,y,ax,ay,{},true) end
             if path then
               local cost=#path+(d[3]==v.dir and 0 or 1000)-matchup.history:gateBonus(id,dest,v.x,v.y)
               if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,rift=v.rift,span=span} end
@@ -5979,7 +6070,8 @@ do
     if best.bus or best.rift then
       local function idle() return onMap(id) and not chestBlocked() end
       if not key(best.key,.09,idle) or not key(Enum.KeyCode.E,.08,idle) then return "Interrupted" end
-      for i=1,24 do
+      local intro=0
+      for i=1,65 do
         if not allowed() then return "Interrupted" end
         if onMap(dest) then return "entered" end
         local c=getCanvas()
@@ -5988,10 +6080,17 @@ do
         local menu=choice and choice:FindFirstChild("Menu")
         local dia=d and d:FindFirstChild("Dialogo")
         local box=dia and dia:FindFirstChild("Caixa")
-        if visible(menu) and visible(box) then
+        if best.rift and visible(box) and not visible(menu) and i>=12 and i>=intro then
+          local message=matchup.history:raidDecode(letters(box)):lower():gsub("[^a-z]","")
+          if message:find("arifttearsthroughtheair",1,true) then
+            intro=i+10
+            key(Enum.KeyCode.E,.07,function() return onMap(id) and visible(box) and not visible(menu) end)
+          end
+        elseif visible(menu) and visible(box) then
           local msg=matchup.history:raidDecode(letters(box)):lower():gsub("[^a-z]","")
           local opts=buttons(menu)
-          local rift=best.rift and id=="route10" and dest=="r10_garganta" and msg:match("arifttearsthroughtheairstepinside$") and letters(box):sub(-6)=="309:94"
+          msg=msg:gsub("^edison","")
+          local rift=best.rift and control.raidMap(dest) and (msg=="arifttearsthroughtheairstepinside" or msg=="stepinside" or msg=="arifttearsthroughtheairacoldheavychakrapoursoutstepinside") and letters(box):sub(-6)=="309:94"
           if (rift or (best.bus and control.busQuestion(dest,msg))) and #opts==2 and ready(opts[1])
             and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
             local xy=opts[1].AbsolutePosition+opts[1].AbsoluteSize*.5+GuiService:GetGuiInset()
@@ -6015,7 +6114,7 @@ do
   function control.runTravel()
     local t=control.travel
     if not t or chestBlocked() then return false end
-    if tripActive or chestBusy or os.clock()<t.at then return true end
+    if chestBusy or os.clock()<t.at then return true end
     local char,token=LP.Character,epoch
     local function allowed()
       return alive and enabled and token==epoch and t==control.travel and char and char==LP.Character and not UIS:GetFocusedTextBox()
@@ -6046,7 +6145,9 @@ do
           end
           t.at=os.clock()+1
         end
-      elseif msg=="arrived" then control.stopTravel("Arrived in "..t.title)
+      elseif msg=="arrived" then
+        control.stopTravel("Arrived in "..t.title)
+        if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
       elseif msg=="entered" then
         t.steps=t.steps+1 t.fail=0
         if t.steps>80 then control.stopTravel("Travel stopped / route loop") end
@@ -6071,7 +6172,6 @@ function control.setFarm(on)
   control.farmButton.TextColor3=on and mint or ink
   if on then
     if questOn then setQuest(false) end
-    queued=false stopTrip=true
     if enabled then show("Finding a wild encounter lane") end
   end
   log(on and "Farm: wild encounters only" or "Farm off")
@@ -6140,7 +6240,7 @@ function control.findLane(md,x,z)
   end
 end
 do
-  local pages={Home={},Battle={},Explore={},Catch={},Intel={},Activity={}}
+  local pages={Home={},Battle={},Explore={},Raids={},Catch={},Intel={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
@@ -6164,12 +6264,12 @@ do
     if control.paintCatch then control.paintCatch() end
   end
   box(body,"TabRule",4,37,360,1,rail)
-  for i,name in ipairs({"Home","Battle","Explore","Catch","Intel","Activity"}) do
-    local x=4+(i-1)*60
-    local b=button(body,"Tab"..name,x,0,60,37,name,dark)
-    b.TextSize=12
+  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Intel","Activity"}) do
+    local x=4+(i-1)*51
+    local b=button(body,"Tab"..name,x,0,51,37,name,dark)
+    b.TextSize=11
     tabs[name]=b
-    put(name,box(body,"Active"..name,x,36,60,2,mint))
+    put(name,box(body,"Active"..name,x,36,51,2,mint))
     b.MouseButton1Click:Connect(function() tab(name) end)
   end
   do
@@ -6235,7 +6335,7 @@ do
     local function home(o) return put("Home",o) end
     home(label(body,"Features",8,52,160,18,"FEATURES",12,accent,Enum.Font.Code))
     for i,item in ipairs({
-      {"Battle","Combat, move learning and healing"},
+      {"Battle","Move learning and hero switching"},
       {"Explore","Farm, quest, raid or collect chests"},
       {"Catch","Rare encounters and orb selection"},
       {"Activity","Battle logs and shared learning"}
@@ -6250,6 +6350,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.22","Raid travel","Open Raids to select a boss and difficulty. Walk to the rift and repeat. F8 stops travel or pauses raids."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
       {"8.0.20","U.S.J. travel","Explore > Zone Travel now recognizes the school bus choice and approaches the Development Studio from the walkway."},
       {"8.0.19","Zone Travel","Open Explore to search destinations. Select one to start walking. Travel replaces Farm, Quest or Raid. F8 stops the trip."},
@@ -6298,13 +6399,10 @@ do
     older.MouseButton1Click:Connect(function() read(at+1) end)
     read(1)
   end
-  line("Battle",56,"Battle settings","Start automates combat. Choose how to learn moves, recover HP and switch heroes.")
+  line("Battle",56,"Battle settings","Choose how to learn moves and when to switch heroes.")
   put("Battle",row,14,132,340,52)
-  put("Battle",nurseButton,14,210,130,42)
-  put("Battle",autoNurse,152,210,202,42)
-  put("Battle",label(body,"NurseTip",16,258,338,24,"Farm continues until the team wipes and heals.",12,muted))
   do
-  local emergency=put("Battle",button(body,"Emergency",14,290,340,35,"",rail))
+  local emergency=put("Battle",button(body,"Emergency",14,206,340,42,"",rail))
   control.emergencyButton=emergency
   local function drawEmergency()
     emergency.Text="Emergency switch: "..(prefs.emergency and "On" or "Off")
@@ -6315,9 +6413,9 @@ do
     prefs.emergency=not prefs.emergency control.switchCheck=nil
     drawEmergency() log(emergency.Text)
   end)
-  put("Battle",label(body,"EmergencyTip",16,326,338,20,"Low HP, predicted KO or resisted attacks.",12,muted))
+  put("Battle",label(body,"EmergencyTip",16,252,338,22,"Low HP, predicted KO or resisted attacks.",12,muted))
   do
-    local switch=put("Battle",button(body,"TrainerSwitch",14,348,340,34,"",rail))
+    local switch=put("Battle",button(body,"TrainerSwitch",14,292,340,42,"",rail))
     local function paint()
       switch.Text="Trainer switch: "..(prefs.trainerSwitch and "On  /  +25% or low HP" or "Off  /  Always say No")
       switch.TextColor3=prefs.trainerSwitch and mint or muted
@@ -6368,7 +6466,7 @@ do
         local row=filtered[(page-1)*5+i]
         b.Visible=row~=nil
         if row then
-          local usable=row.n~=nil and (row.n>0 or row.id=="r10_garganta")
+          local usable=row.n~=nil and (row.n>0 or control.raidMap(row.id)~=nil)
           b.AutoButtonColor=usable
           b.TextColor3=usable and ink or muted
           local state=not row.n and "No auto route" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
@@ -6390,7 +6488,7 @@ do
       rows[i]=b
       b.MouseButton1Click:Connect(function()
         local row=filtered[(page-1)*5+i]
-        if row and row.n and (row.n>0 or row.id=="r10_garganta") then panel.Visible=false control.startTravel(row) end
+        if row and row.n and (row.n>0 or control.raidMap(row.id)~=nil) then panel.Visible=false control.startTravel(row) end
       end)
     end
     search:GetPropertyChangedSignal("Text"):Connect(filter)
@@ -6420,29 +6518,64 @@ do
   end)
   put("Explore",questButton,14,174,340,40)
   put("Explore",chestBtn,14,222,340,40)
-  control.riftButton=put("Explore",button(body,"AutoRaid",14,278,176,42,"Auto Raid: Off",rail))
-  control.riftMode="Easy"
-  local levels={}
-  for i,level in ipairs({"Easy","Hard"}) do
-    local btn=put("Explore",button(body,"Raid"..level,198+(i-1)*80,278,76,42,level,rail))
-    levels[level]=btn
-    btn.BackgroundColor3=i==1 and mint or rail
-    btn.TextColor3=i==1 and dark or ink
-    btn.MouseButton1Click:Connect(function()
-      if control.riftMode==level then return end
-      control.riftMode=level
-      for key,item in pairs(levels) do
-        item.BackgroundColor3=key==level and mint or rail
-        item.TextColor3=key==level and dark or ink
+  put("Explore",button(body,"OpenRaids",14,278,340,42,"Open Raids  >",rail)).MouseButton1Click:Connect(function() tab("Raids") end)
+  do
+    local current=control.localRaid()
+    control.raidTarget=current or control.raids[2]
+    control.riftMode="Easy"
+    local bossButtons,levels={},{}
+    put("Raids",label(body,"RaidTitle",14,48,340,26,"Auto Raid",18,ink,bold))
+    put("Raids",label(body,"RaidSelect",14,81,340,18,"DESTINATION",12,accent,Enum.Font.Code))
+    for i,r in ipairs(control.raids) do
+      local x=i<=3 and 14+(i-1)*115 or 14+(i-4)*173
+      local btn=put("Raids",button(body,"Boss"..r.name,x,i<=3 and 103 or 144,i<=3 and 110 or 167,36,r.name,rail))
+      bossButtons[r]=btn
+      btn.MouseButton1Click:Connect(function()
+        if control.rift or (control.travel and control.travel.raid) then show("Stop Auto Raid before changing raids") return end
+        control.raidTarget=r control.riftMode=r.Easy and "Easy" or "Hard"
+        control.paintRaidPage()
+      end)
+    end
+    put("Raids",label(body,"Difficulty",14,193,340,18,"DIFFICULTY",12,accent,Enum.Font.Code))
+    for i,level in ipairs({"Easy","Hard"}) do
+      local btn=put("Raids",button(body,"Raid"..level,14+(i-1)*173,215,167,37,level,rail))
+      levels[level]=btn
+      btn.MouseButton1Click:Connect(function()
+        if not control.raidTarget[level] or control.rift or (control.travel and control.travel.raid) then return end
+        control.riftMode=level control.paintRaidPage() control.raidPaint()
+      end)
+    end
+    local hero=put("Raids",label(body,"RaidHero",14,259,340,23,"",14,ink,bold))
+    local hint=put("Raids",label(body,"RaidTip",14,284,340,38,"",12,muted))
+    hint.TextWrapped=true
+    control.riftButton=put("Raids",button(body,"AutoRaid",14,327,340,44,"Walk & start raid",rail))
+    function control.paintRaidPage()
+      local r=control.raidTarget
+      local function paint(btn,on)
+        btn.BackgroundColor3=on and mint or rail
+        btn.TextColor3=on and dark or ink
       end
-      if control.rift then control.rift.confirmed=nil control.rift.tries=0 end
-      control.raidPaint()
-      log("Next raid: "..level)
+      for k,b in pairs(bossButtons) do paint(b,k==r) end
+      for k,b in pairs(levels) do
+        paint(b,k==control.riftMode and r[k])
+        b.Text=r[k] and k or k.." unavailable"
+        if not r[k] then b.TextColor3=muted end
+      end
+      hero.Text=r.area.."   /   "..r.hero.."   /   "..control.riftMode
+      local moving=control.travel and control.travel.raid
+      hint.Text=moving and "Walking to "..r.name.."  /  F8 stops travel" or control.rift and "Repeat active   /   Free rewards only   /   F8 pauses" or "Walk to the portal, choose your hero and repeat."
+      local b=control.riftButton
+      b.Text=moving and "Cancel raid travel" or control.rift and ("Auto Raid: On  /  #"..control.rift.count.."  /  Stop") or ("Walk & start "..r.name)
+      paint(b,not (moving or control.rift))
+    end
+    if not control.raidTarget.Easy then control.riftMode="Hard" end
+    control.paintRaidPage()
+    control.riftButton.MouseButton1Click:Connect(function()
+      if control.travel and control.travel.raid then control.stopTravel("Raid travel cancelled") return end
+      if control.rift then control.setRift(false) return end
+      control.startRaidTrip()
     end)
   end
-  control.riftButton.MouseButton1Click:Connect(function() control.setRift(not control.rift) end)
-  put("Explore",label(body,"RaidTip",16,325,338,24,"Stand at the Garganta rift to repeat Ulquiorra.",13,muted))
-  put("Explore",label(body,"RaidHero",16,348,338,24,"Rimuru  /  Solo or ready party  /  F8 to pause",13,muted))
   line("Catch",56,"Shiny & Alpha encounters","Auto Catch may knock out a target. It throws up to 3 orbs at 38% HP or below.")
   local auto=put("Catch",button(body,"CatchMode",14,130,150,42,"",rail))
   put("Catch",control.rareButton,172,130,182,42)
@@ -6784,7 +6917,7 @@ function control.runFarm()
   if control.moving then return true end
   if not control.farm or chestBlocked() then return false end
   if os.clock()<(control.retryAt or 0) then return true end
-  if questBusy or tripActive or chestBusy then return true end
+  if questBusy or chestBusy then return true end
   local token,char=epoch,LP.Character
   if not char then return true end
   local function allowed()
@@ -6858,21 +6991,74 @@ function control.inviteNo(w)
   end
   if invite then return no end
 end
--- Ulquiorra at the Garganta rift. Re-read the lobby after every click.
+function control.restoreRaidFocus()
+  local s=control.raidFocus
+  control.raidFocus=nil
+  if s and s.cam==workspace.CurrentCamera and s.cam.Focus==s.last then s.cam.Focus=s.saved end
+end
+function control.updateRaidFocus()
+  local cam=workspace and workspace.CurrentCamera
+  local s=control.raidFocus
+  if not cam or (s and s.cam~=cam) or cam.CameraType~=Enum.CameraType.Scriptable
+    or not workspace:FindFirstChild("Mapa3D_itachi_garganta") or not workspace:FindFirstChild("AA_RaidArena") then
+    if s then control.restoreRaidFocus() end
+    return
+  end
+  if not s or cam.Focus~=s.last then
+    if (cam.Focus.Position-cam.CFrame.Position).Magnitude<1000 then control.raidFocus=nil return end
+    s={cam=cam,saved=cam.Focus}
+    control.raidFocus=s
+  end
+  cam.Focus=cam.CFrame*CFrame.new(0,0,-40)
+  s.last=cam.Focus
+end
+-- Bind each loop to the current rift and verify its title before every launch.
 do
   local title="218:67,1:67,105:67,40:67,322:94,257:67,140:67,205:67,257:67,105:67,179:67,218:67,218:67,1:67"
   local rim="218:67,164:94,498:67,49:94,27:94,49:94"
-  local function atRift()
-    if not workspace:FindFirstChild("Mapa3D_r10_garganta") then return false end
+  local itTitle="218:67,1:67,105:67,40:67,322:94,105:67,244:67,1:67,27:67,92:67,105:67"
+  local luffy="140:67,49:94,140:94,140:94,237:94"
+  local function zoneBoss()
+    local r=control.localRaid()
+    if r and r.zone==control.raidTarget.zone then return control.raidTarget.name end
+  end
+  local function atRift(boss)
+    if not boss or zoneBoss()~=boss then return false end
+    local id=control.raidTarget.zone
     local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    local origin=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN.r10_garganta
+    local origin=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN[id]
     if not root or not origin then return false end
     local p=root.Position-origin
     local x,y=math.floor(p.X/4),math.floor(p.Z/4)
-    return (x==4 or x==5) and y==2
+    return (x==control.raidTarget.x or x==control.raidTarget.x+1) and y==2
   end
-  local function readPanel(panel)
-    local t={}
+  function control.startRaidTrip()
+    local r=control.raidTarget
+    if not r[control.riftMode] then return end
+    local ok,rows=pcall(control.zoneList)
+    if ok then
+      for _,row in ipairs(rows) do
+        if row.id==r.zone and row.n then
+          local c=getCanvas()
+          local m=c and c:FindFirstChild("Menu")
+          if row.n==0 and atRift(r.name) and (visible(m and m:FindFirstChild("RaidScreen")) or control.raid(c and c:FindFirstChild("Battle"))) then
+            if not enabled then enable(true) end
+            control.setRift(true)
+          else
+            control.startTravel(row)
+            control.travel.raid=r.name
+            control.paintRaidPage()
+          end
+          return
+        end
+      end
+    end
+    show("No mapped route to "..r.area)
+    log("Raid route unavailable / "..r.area)
+  end
+  local function readPanel(panel,boss)
+    local t={expected=boss}
+    local wanted=boss=="Itachi" and luffy or rim
     for _,v in ipairs(panel:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) then
         local b=v:FindFirstAncestorWhichIsA("GuiButton")
@@ -6881,17 +7067,21 @@ do
           local action=b and battleName(sig)
           if action=="chooseanimon" or action=="solo" or action=="begin" then t[action]=b end
           if action=="solo" then t.leader=true end
-          if sig==title then t.boss=true
+          if sig==title then t.boss="Ulquiorra"
+          elseif sig==itTitle then t.boss="Itachi"
+          elseif sig:match("^218:67,1:67,105:67,40:67,322:94,") then
+            local name=battleName(sig:match("^218:67,1:67,105:67,40:67,322:94,(.*)$"))
+            for _,r in ipairs(control.raids) do if name==r.name:lower() then t.boss=r.name end end
           elseif sig=="53:67,1:67,231:67,309:67" then t.easy=b
           elseif sig=="92:67,1:67,218:67,40:67" then t.hard=b
-          elseif sig==rim then
+          elseif sig==wanted then
             if b and b.Name:match("^Card_") then t.card=b
             elseif v.Parent.Parent.Name=="Escolhido" then t.selected=true end
           elseif sig=="27:67,92:67,179:67,179:67,231:67,53:67" then t.choose=b
           elseif sig=="218:67,461:67,164:94,127:94,1:67,1:94,164:94,498:67,14:94,1:94" then t.picker=true end
         elseif v.Parent.Name=="TextoPixel" then
           local s=word(v,setmetatable({},{__index=function() return "?" end})) or ""
-          if s:match("^yours") then t.hero=s:match("^yours.rimurulv") and "rimuru" or "other"
+          if s:match("^yours") then t.hero=s:match("^yours.rimurulv") and "rimuru" or s:match("^yours.luffylv") and "luffy" or "other"
           elseif s=="notready" then t.waiting=true
           elseif s=="leader" then t.leader=true
           elseif s=="solo" or s=="begin" or s=="chooseanimon" then t[s]=b end
@@ -6904,15 +7094,22 @@ do
       return img and img.ImageColor3.G
     end
     local a,h=blue(t.easy),blue(t.hard)
-    if a and h and math.abs(a-h)>.18 then t.mode=a>h and "Easy" or "Hard" end
+    if t.boss=="Itachi" and t.easy and not t.hard then t.mode="Easy"
+    elseif (t.boss=="Yoriichi" or t.boss=="Kokushibo") and t.hard and not t.easy then t.mode="Hard"
+    elseif a and h and math.abs(a-h)>.18 then t.mode=a>h and "Easy" or "Hard" end
     return t
   end
   function control.riftChoice(t)
+    local boss=t.expected or t.boss
+    local hero=boss=="Itachi" and "Luffy" or "Rimuru"
+    if (boss=="Yoriichi" or boss=="Kokushibo") and control.riftMode~="Hard" then return nil,"Hard only" end
+    if boss=="Itachi" and control.riftMode~="Easy" then return nil,"Itachi requires Easy" end
     if t.picker then
-      if t.selected then return t.choose,"Confirm Rimuru" end
-      return t.card,t.card and "Select Rimuru" or "Rimuru missing from team"
+      if t.selected then return t.choose,"Confirm "..hero end
+      return t.card,t.card and ("Select "..hero) or (hero.." missing from team")
+
     end
-    if not t.boss or not t.mode then return nil,"Waiting for Ulquiorra lobby" end
+    if not t.boss or t.boss~=boss or not t.mode then return nil,"Waiting for matching raid lobby" end
     local level=control.riftMode
     if t.mode~=level then
       if not t.leader then return nil,"Waiting for raid leader" end
@@ -6920,23 +7117,22 @@ do
       return t.easy,"Set difficulty to Easy"
     end
     if not t.hero then return nil,"Reading raid hero" end
-    if not t.confirmed or t.hero~="rimuru" then return t.chooseanimon,"Choose raid hero" end
+    if not t.confirmed or t.hero~=hero:lower() then return t.chooseanimon,"Choose raid hero" end
     if t.waiting then return nil,"Waiting for players to ready up" end
     if not t.leader then return nil,"Waiting for raid leader" end
-    return t.solo or t.begin,level..(t.solo and " solo with Rimuru" or " with ready party"),true
+    return t.solo or t.begin,level..(t.solo and (" solo with "..hero) or " with ready party"),true
   end
   function control.setRift(on)
   if on and control.travel then control.stopTravel() end
     if on then
       if questOn then setQuest(false) end
       if control.farm then control.setFarm(false) end
-      queued=false stopTrip=true
     end
-    control.rift=on and {count=0,at=0} or nil
+    local boss=on and control.raidTarget.name
+    control.rift=on and {count=0,at=0,boss=boss} or nil
     control.raidPaint()
-    control.riftButton.Text=on and "Auto Raid: On" or "Auto Raid: Off"
-    control.riftButton.TextColor3=on and mint or ink
-    log(on and control.riftMode.." raid: Ulquiorra / Rimuru" or "Auto Raid off")
+    control.paintRaidPage()
+    log(on and control.riftMode.." raid / "..(boss or "Waiting for rift") or "Auto Raid off")
   end
   -- Debounce the same action, but allow a new, verified panel to proceed promptly.
   function control.riftDelay(starting,note)
@@ -6952,7 +7148,7 @@ do
     if control.raid(battle) then
       if not r.fighting then
         r.confirmed=nil r.selecting=nil r.fighting=true r.count=r.count+1 r.last=nil r.tries=0
-        control.riftButton.Text="Auto Raid: On  /  #"..r.count
+        control.paintRaidPage()
         control.raidPaint()
         log("Raid started #"..r.count)
       end
@@ -6963,6 +7159,7 @@ do
     if os.clock()<r.at or UIS:GetFocusedTextBox() or chestBusy or control.moving then return true end
     r.at=os.clock()+.12
     local m=c:FindFirstChild("Menu")
+    r.boss=r.boss or zoneBoss()
     local party=m and m:FindFirstChild("Equipe")
     local lobby=m and m:FindFirstChild("RaidScreen")
     local b,note,starting,solo
@@ -6981,14 +7178,16 @@ do
           break
         end
       end
+    elseif not r.boss or zoneBoss()~=r.boss then
+      show("Stand at the selected raid rift") return true
     elseif visible(party) then
       if r.selecting then
-        local t=readPanel(party)
+        local t=readPanel(party,r.boss)
         b,note=control.riftChoice(t)
         if not t.picker then b=nil note="Waiting for raid picker" end
       end
     elseif visible(lobby) then
-      local t=readPanel(lobby)
+      local t=readPanel(lobby,r.boss)
       solo=t.solo~=nil
       t.confirmed=r.confirmed and os.clock()-r.confirmed<120
       b,note,starting=control.riftChoice(t)
@@ -6998,7 +7197,7 @@ do
       local dia=d and d:FindFirstChild("Dialogo")
       if d and (visible(dia and dia:FindFirstChild("Caixa")) or visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("Escolha"))) then return false end
       local prompt=c:FindFirstChild("AvisoInteracao")
-      if atRift() and visible(prompt) then r.confirmed=nil r.selecting=nil b=prompt:FindFirstChild("Toque") note="Open Garganta rift" end
+      if atRift(r.boss) and visible(prompt) then r.confirmed=nil r.selecting=nil b=prompt:FindFirstChild("Toque") note="Open Garganta rift" end
     end
     if not note and r.launch and os.clock()-r.launch.at<25 then note="Entering the raid" end
     show(note or "Stand at the Garganta rift")
@@ -7028,7 +7227,7 @@ do
     local now=os.clock()
     r.retry=now+control.riftDelay(starting,note)
     r.at=now+.24
-    if note=="Confirm Rimuru" then r.confirmed=os.clock() end
+    if note=="Confirm Rimuru" or note=="Confirm Luffy" then r.confirmed=os.clock() end
     if note=="Choose raid hero" then r.confirmed=nil end
     if starting then
       r.launch={at=now,solo=solo,level=control.riftMode}
@@ -7274,13 +7473,13 @@ local function step()
 end
 
 function control.cancel()
+  control.restoreRaidFocus()
   if control.travel then control.stopTravel() end
   matchup.history:finish("paused")
   matchup.hints=nil
   matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.entry=nil matchup.submitted=nil
   control.lane=nil control.readyAt=nil control.stalls=0 control.retryAt=0
-  stopTrip=true
-  inFight,queued,chestInterrupted,wasBattle=false,false,false,false
+  inFight,chestInterrupted,wasBattle=false,false,false
   questSerial=questSerial+1
   questAt,watchAt,nextScan=0,0,0
   questNote="Tracking objective"
@@ -7289,7 +7488,6 @@ function control.cancel()
   learnAttempt,offerKey=nil,nil
   teamPick,teamCount,teamAt=nil,0,0
   advice.Visible=false
-  nurseButton.Text="Heal now"
 end
 -- Never interact with purchase choices. Only the observed platform sheet's header X is eligible.
 function control.purchaseX(header)
@@ -7421,9 +7619,12 @@ function control.pillarStep(menu)
   return true
 end
 do
+local focusConn=RunService.RenderStepped and RunService.RenderStepped:Connect(function()
+  if alive and enabled then control.updateRaidFocus() end
+end)
 local loopConn=RunService.Heartbeat:Connect(function()
   if not alive then return end
-  if enabled and (control.travel or control.farm or questOn or control.rift or tripActive or control.purchaseHold) and control.purchaseStep() then return end
+  if enabled and (control.travel or control.farm or questOn or control.rift or control.purchaseHold) and control.purchaseStep() then return end
   if os.clock()>=(control.inventoryAt or 0) then
     control.inventoryAt=os.clock()+.6
     local c=getCanvas()
@@ -7473,7 +7674,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not watchOK then log("History error: "..tostring(watchError)) end
   if not control.guard() then return end
   if control.dismissInvite() then return end
-  if control.rift and not questBusy and not tripActive then
+  if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)
     if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end
     if handled then return end
@@ -7519,6 +7720,7 @@ function h:Destroy()
   chestDead=true
   alive=false
   enable(false)
+  if focusConn then focusConn:Disconnect() end
   loopConn:Disconnect()
   inputConn:Disconnect()
   gui:Destroy()
