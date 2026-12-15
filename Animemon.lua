@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.0.20
+-- Animemon Auto Battle v8.0.21
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -113,7 +113,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.0.20"
+  local version="8.0.21"
   local subtitle=label(header,"Subtitle",54,34,226,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -283,6 +283,7 @@ local nextTick=0
 -- Own only inputs sent by this script. Releasing twice is harmless.
 
 function control.press(id,send)
+  if control.purchaseHold and id~="purchaseClose" then return function() end end
   if not alive or not enabled then return function() end end
   local function release()
     if control.held[id]~=release then return end
@@ -1320,13 +1321,13 @@ function matchup.rank(o,m,player,foe)
       o.effective=0 o.blocked=true return
     end
     -- A colored badge only indicates a category, not the full multiplier.
-    if foe.formId and exact and not o.explicit and factor and
+    if (foe.formId or not next(foe.forms or {})) and exact and not o.explicit and factor and
       ((factor==2 and exact>1) or (factor==.5 and exact>0 and exact<1)) then
       factor=exact
     end
   end
   if factor==nil and o.normal then factor=1 end
-  local source=factor and (o.raidHint and "raid feedback" or "UI") or nil
+  local source=factor and (o.raidHint and "raid feedback" or o.sameBadge and "same-type UI" or "UI") or nil
   if not factor and m and m.type and Data.effectiveness and foe then
     local lo,hi=matchup.range(foe,function(s)
       if type(s.types)~="table" or not s.types[1] then return end
@@ -1339,7 +1340,10 @@ function matchup.rank(o,m,player,foe)
       source="form estimate"
     end
   end
-  o.effective=factor
+  if not factor and m and m.cat~="sta" and matchup.history and matchup.history.typeHint and not o.raid then
+    factor,source=matchup.history:typeHint(foe,m.type)
+  end
+  o.effective=factor o.factorSource=source
   if factor==0 then return end
   local power=score(m,factor)
   if not m and factor and factor>1 then return 40*factor,"unreadable move, "..factor.."x "..source.." (estimate)" end
@@ -1493,6 +1497,30 @@ do
     end
     return worst,label
   end
+  -- Learn categories from actual badges and actor-matched dialogue, never from model predictions.
+  function h:typeVote(bank,foe,kind,n,ref)
+    if type(foe)~="string" or foe=="" or foe=="?" or #foe>100 or type(kind)~="string"
+      or type(n)~="number" or n<=0 or n>16 or not ref then return end
+    local key=plain(foe).."/"..kind
+    bank.typeVotes=bank.typeVotes or {}
+    local row=bank.typeVotes[key] or {n=0}
+    bank.typeVotes[key]=row
+    local group=n>1 and 2 or n<1 and .5 or 1
+    if row.group and row.group~=group then row.conflict=true return end
+    row.group=group
+    if row.first~=ref and row.n<2 then row.first=row.first or ref row.n=row.n+1 end
+  end
+  function h:typeHint(foe,kind)
+    if not self.enabled or control.capture or not foe or not foe.name or not kind
+      or (not foe.formId and next(foe.forms or {})) then return end
+    local key=plain(foe.name).."/"..kind
+    local a=self.typeVotes and self.typeVotes[key]
+    local b=prefs.shared~=false and self.shared and self.shared.typeVotes and self.shared.typeVotes[key]
+    if (a and a.conflict) or (b and b.conflict) or (a and b and a.group~=b.group) then return end
+    if a and a.n>=2 then return a.group,"observed" end
+    if b and b.n>=2 then return b.group,"shared" end
+    if a and b and a.first~=b.first then return a.group,"combined" end
+  end
   function h:trackResult(bank,v,live)
     if not v.session or not v.battle or not v.turn then return end
     local ev=v.event
@@ -1502,7 +1530,17 @@ do
         or type(v.move)~="string" or not Moves[v.move] then return end
       local who=v.hero:match("^([^|]+)|")
       if not who or v.foe=="" or v.foe=="?" then return end
-      bank.pendingMove={session=v.session,battle=v.battle,turn=v.turn,who=plain(who),
+      local ref=tostring(v.session)..":"..tostring(v.battle)..":"..tostring(v.turn)
+      local learn=v.mode~="raid" and not v.targets
+      if learn and type(v.formEvidence)=="table" and type(v.options)=="table" then
+        for _,o in ipairs(v.options) do
+          local m=type(o)=="table" and Moves[o.move]
+          if m and m.cat~="sta" and m.type and o.type==m.type and not o.excluded then
+            self:typeVote(bank,v.foe,m.type,v.formEvidence[m.type],ref)
+          end
+        end
+      end
+      bank.pendingMove={ref=learn and ref,session=v.session,battle=v.battle,turn=v.turn,who=plain(who),
         foe=plain(v.foe),id=v.move,key=plain(v.foe).."/"..v.move}
       return
     end
@@ -1536,6 +1574,14 @@ do
       end
     elseif (ev=="sample" or (ev=="full_hp_result" and v.oneShot==true)) and bank==self then
       self.proven[a.key]=true
+    end
+    if ev=="move_message" then
+      a.credit=a.ours and a.ref and Moves[a.id].cat~="sta"
+    elseif ev=="dialogue" and a.credit and (text=="itssupereffective" or text=="itsnotveryeffective") then
+      self:typeVote(bank,a.foe,Moves[a.id].type,text=="itssupereffective" and 2 or .5,a.ref)
+      a.credit=nil
+    elseif ev=="failed_action" or ev=="player_miss" or ev=="opponent_ko" or ev=="knockout" then
+      a.credit=nil
     end
     if ev~="move_message" then self:learnThreat(bank,a,ev,text) end
   end
@@ -1588,6 +1634,138 @@ do
       end
     end
   end
+  -- The catalog describes static maps. Only an observed arrival counts as a visit.
+  function h:zoneRecord(bank,v)
+    if v.zoneSchema~=1 then return end
+    local function id(k) return type(k)=="string" and #k<=96 and k:match("^[%w_%-]+$") end
+    local k=v.zone
+    if not id(k) then return end
+    if v.event=="zone_map" then
+      local m=v.map
+      if type(m)~="table" or m.name~=k or (m.title~=nil and (type(m.title)~="string" or #m.title>180))
+        or type(m.w)~="number" or type(m.h)~="number" or m.w%1~=0 or m.h%1~=0
+        or m.w<1 or m.h<1 or m.w*m.h>131072 or type(m.solid)~="string" or #m.solid~=m.w*m.h then return end
+      bank.zoneMaps=bank.zoneMaps or {}
+      local old=bank.zoneMaps[k]
+      if not old then
+        if (bank.zoneCount or 0)>=1024 then return end
+        bank.zoneCount=(bank.zoneCount or 0)+1
+      elseif (tonumber(old.time) or 0)>=(tonumber(v.time) or 0) then return end
+      bank.zoneMaps[k]=v
+    elseif v.event=="zone_nurse" and v.confirmed==true and k:match("^center_") then
+      bank.nurses=bank.nurses or {}
+      bank.nurses[k]=true
+    elseif v.event=="zone_visit" then
+      bank.visited=bank.visited or {}
+      if not bank.visited[k] then bank.visited[k]=true bank.visitCount=(bank.visitCount or 0)+1 end
+    elseif v.event=="zone_cross" and id(v.from) and v.from~=k and v.confirmed==true then
+      local x,y=v.x,v.y
+      if type(x)~="number" or type(y)~="number" or x%1~=0 or y%1~=0 or x<0 or y<0 or x>2048 or y>2048 then return end
+      bank.crossings=bank.crossings or {}
+      local key=table.concat({v.from,k,x,y},"/")
+      if not bank.crossings[key] then bank.crossings[key]=true bank.crossCount=(bank.crossCount or 0)+1 end
+    end
+  end
+  function h:zoneLabel(k)
+    if self.nurses and self.nurses[k] then return "Nurse confirmed" end
+    if self.visited and self.visited[k] then return "Visited" end
+    local p=prefs.shared~=false and self.shared
+    if p and p.visited and p.visited[k] then return "Friend visited" end
+    return "Map only"
+  end
+  function h:gateBonus(from,to,x,y)
+    local k=table.concat({from,to,x,y},"/")
+    if self.crossings and self.crossings[k] then return 2 end
+    local p=prefs.shared~=false and self.shared
+    return p and p.crossings and p.crossings[k] and 1 or 0
+  end
+  function h:zoneLoop()
+    if not self.path or not workspace or not game.ReplicatedStorage then return end
+    local a=game.ReplicatedStorage.AventuraAnime
+    if not a or not a.MapData then return end
+    local maps=require(a.MapData)
+    local origins=require(a.Client.Overworld3D).ORIGIN
+    local craft=require(a.CraftData)
+    local drops,ids={},{}
+    for key,item in pairs(craft.MAT or {}) do
+      if item.reg then
+        drops[item.reg]=drops[item.reg] or {}
+        table.insert(drops[item.reg],{id=key,name=item.en,kind=item.k})
+      end
+    end
+    for k,m in pairs(maps) do if type(m)=="table" and m.name==k then ids[#ids+1]=k end end
+    table.sort(ids)
+    local function catalog(day)
+      local count=0
+      for _,k in ipairs(ids) do
+        if not alive or self.failed or day~=os.date("!%Y-%m-%d") then return end
+        local region=craft.MAPA_REG[k]
+        self:event("zone_map",{zoneSchema=1,zone=k,map=maps[k],region=region,materials=drops[region],
+          referenceOnly=true,placeVersion=game.PlaceVersion})
+        count=count+1
+        if count%8==0 then task.wait(.05) end
+      end
+      if alive and not self.failed then
+        local ok,crossings=pcall(function() return require(a.Client.RedeViagem).TRAVESSIAS end)
+        self:event("zone_catalog_end",{zoneSchema=1,count=count,placeVersion=game.PlaceVersion,build=control.build,
+          crossings=ok and crossings or nil})
+        log("Zone log: "..count.." maps saved")
+      end
+    end
+    local day,last,previous,seen
+    while alive and self.path and not self.failed do
+      local today=os.date("!%Y-%m-%d")
+      if day~=today then
+        day=today last=nil previous=nil seen=nil
+        if self.zoneDay~=today then
+          self.zoneDay=today
+          task.spawn(function()
+            local ok=pcall(catalog,today)
+            if not ok and alive then log("Zone catalog incomplete") end
+          end)
+        end
+      end
+      local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+      local k,x,y
+      if root then
+        for _,model in ipairs(workspace:GetChildren()) do
+          local id=model.Name:match("^Mapa3D_(.+)")
+          if id and maps[id] and origins[id] then
+            local pos=root.Position-origins[id]
+            local tx,ty=math.floor(pos.X/4),math.floor(pos.Z/4)
+            if tx>=0 and ty>=0 and tx<maps[id].w and ty<maps[id].h then k,x,y=id,tx,ty break end
+          end
+        end
+      end
+      if k and k==seen then
+        if k~=last then
+          local visit={zoneSchema=1,zone=k,x=x,y=y,from=last,goal=control.travel and control.travel.goal}
+          self:zoneRecord(self,{event="zone_visit",zoneSchema=1,zone=k})
+          self.zone=k
+          self:event("zone_visit",visit)
+          if last and previous and os.clock()-previous.at<5 and previous.char==LP.Character then
+            local best,minDist=nil,4
+            for _,edge in ipairs(control.zoneEdges(last,maps[last])) do
+              if edge.to==k then
+                local d=math.abs(previous.x-edge.x)+math.abs(previous.y-edge.y)
+                if d<minDist then best,minDist=edge,d end
+              end
+            end
+            if best then
+              local rec={event="zone_cross",zoneSchema=1,confirmed=true,zone=k,from=last,
+                x=best.x,y=best.y,approachX=previous.x,approachY=previous.y,entryX=x,entryY=y,bus=best.bus,need=best.need}
+              self:zoneRecord(self,rec)
+              self:event("zone_cross",rec)
+            end
+          end
+          last=k
+        end
+        previous={x=x,y=y,at=os.clock(),char=LP.Character}
+      end
+      seen=k
+      task.wait(.3)
+    end
+  end
   function h:readCatch()
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
@@ -1598,6 +1776,10 @@ do
         for line in readfile(file):gmatch("[^\r\n]+") do
           local ok,v=pcall(self.json.JSONDecode,self.json,line)
           if ok and type(v)=="table" then
+            if v.zoneSchema==1 then
+              if v.event=="zone_catalog_end" and v.crossings and v.build==control.build and v.placeVersion==game.PlaceVersion and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.zoneDay=os.date("!%Y-%m-%d") end
+              if v.event~="zone_map" then self:zoneRecord(self,v) end
+            end
             if v.event=="dex_reference" and v.build==control.build and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.catalogDay=os.date("!%Y-%m-%d") end
             self:trackResult(self,v,false) self:observeCatch(v)
             if v.event=="raid_effectiveness" then self:addRaid(v) end
@@ -1615,6 +1797,7 @@ do
   end
   function h:event(kind,t)
     t=t or {}
+    if not t.zoneSchema and self.zone then t.zone=t.zone or self.zone end
     t.event=kind t.time=os.time() t.session=self.session or "live" t.battle=self.active
     self:trackResult(self,t,true)
     if not self.path then return end
@@ -1719,6 +1902,21 @@ do
     if type(ko)=="boolean" and ratio==nil then return ref,a,nil,ko end
   end
   function h:ingest(pool,attempts,v)
+    if type(v)=="table" and v.zoneSchema then
+      if type(v.session)=="string" and not self.localSessions[v.session] then self:zoneRecord(pool,v) end
+      return
+    end
+    if type(v)=="table" and v.event=="raid_effectiveness" then
+      if type(v.session)=="string" and #v.session<=64 and type(v.seq)=="number" and not self.localSessions[v.session] then
+        local token="raid:"..v.session..":"..v.seq
+        if not pool.seen[token] then
+          pool.seen[token]=true
+          pool.raidEvidence=pool.raidEvidence or {}
+          self:addRaid(v,pool.raidEvidence)
+        end
+      end
+      return
+    end
     if type(v)=="table" and self:sourceTurn(v) then self:trackResult(pool,v,false) end
     local ref,a,ratio,ko=self:sharedRecord(v,attempts)
     if not ref then return end
@@ -1775,7 +1973,7 @@ do
         local files={}
         for _,file in ipairs(listfiles(dir)) do
           local base=file:match("([^/\\]+)$")
-          if base and base:lower():match("%.jsonl$") and not base:find(":",1,true) then
+          if base and base:lower():match("%.jsonl?$") and not base:find(":",1,true) then
             files[#files+1]=dir.."/"..base
           end
         end
@@ -1806,7 +2004,9 @@ do
         pool.seen=nil self.shared=pool
         if manual or pool.files>0 then
           log(("Shared: %d turns from %d files, %d duplicates, %d invalid lines."):format(pool.count,pool.files,pool.duplicates,pool.bad))
-          if pool.count==0 then log("Add friend .jsonl files to "..self.path.."Imports") end
+          if pool.zoneCount or pool.visitCount then
+            log(("Shared zones: %d maps, %d visited, %d crossings"):format(pool.zoneCount or 0,pool.visitCount or 0,pool.crossCount or 0))
+          elseif pool.count==0 then log("Add friend .jsonl files to "..self.path.."Imports") end
         end
       else log("Shared import failed. Previous data retained.") end
       self:paintShared()
@@ -1857,6 +2057,11 @@ do
     self:event("session_start",{schema=5,damageRules=5,build=control.build,trainerSwitch=prefs.trainerSwitch,emergency=prefs.emergency,autoLearn=prefs.assist,samples=self.samples,adaptive=self.enabled})
     if not pcall(self.readCatch,self) then self.catchData={} self.catchCount=0 self.catchPending=nil end
     self:importLogs(false)
+    if self.path and workspace and game.ReplicatedStorage then
+      task.spawn(function()
+        if not pcall(self.zoneLoop,self) and alive then log("Zone logging unavailable") end
+      end)
+    end
     if self.path and Data.Species then
       matchup.indexDex()
       self:catalogSnapshot()
@@ -2027,15 +2232,19 @@ do
   h.raidEvidence={}
   function h:raidHint(foe,kind)
     if not self.enabled or not foe or not kind then return end
-    local v=self.raidEvidence[foe.."/"..kind]
-    if v and v.n>=2 and not v.conflict then return v.result end
+    local k=foe.."/"..kind
+    local v=self.raidEvidence[k]
+    local b=prefs.shared~=false and self.shared and self.shared.raidEvidence and self.shared.raidEvidence[k]
+    if (v and v.conflict) or (b and b.conflict) or (v and b and v.result~=b.result) then return end
+    if (v and v.n or 0)+(b and b.n or 0)>=2 then return (v or b).result end
   end
-  function h:addRaid(v)
+  function h:addRaid(v,bank)
+    bank=bank or self.raidEvidence
     if type(v.foe)~="string" or type(v.move)~="string" or not Moves[v.move] or not v.kind
       or Moves[v.move].type~=v.kind or (v.result~="strong" and v.result~="resisted") then return end
     local k=v.foe.."/"..v.kind
-    local row=self.raidEvidence[k] or {n=0,result=v.result}
-    self.raidEvidence[k]=row
+    local row=bank[k] or {n=0,result=v.result}
+    bank[k]=row
     row.n=row.n+1
     if v.result~=row.result then row.conflict=true end
   end
@@ -2275,7 +2484,7 @@ do
     for i,o in ipairs(t.slots or {}) do
       local m=o.m or {}
       options[i]={slot=o.slot or i,move=o.id,pp=o.pp,excluded=o.excluded,traitFactor=o.passiveFactor,priority=matchup.priority(o),
-        type=m.type,category=m.cat,accuracy=m.acc,power=m.power,
+        type=m.type,category=m.cat,accuracy=m.acc,power=m.power,factorSource=o.factorSource,unknownGlyphs=o.unknownGlyphs,
         effectiveness=not t.duo and (o.effective or o.factor) or nil,
         baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
         score=not t.duo and o.rank or nil}
@@ -2525,7 +2734,7 @@ function matchup.scanGear(team)
 end
 function matchup.observeGear(text)
   local who,stat=text:match("^thetemplemagicstoneglows%?([%a]+)'s(.-)rose")
-  if not who and not text:find("cursedseal",1,true) and not text:find("zabuza'ssword",1,true) then return end
+  if not who and not text:find("cursedseal",1,true) and not text:find("vizardmask",1,true) and not text:find("zabuza'ssword",1,true) then return end
   local player,_,hud,team=matchup.read()
   if team or not player or not hud or text:find("thefoe",1,true) or text:find("thewild",1,true) then return end
   local name=plain((matchup.labels and matchup.labels[player]) or player.name)
@@ -2538,15 +2747,20 @@ function matchup.observeGear(text)
     matchup.gear[key]="pedra_templo"
   elseif text:sub(1,#name)==name and text:find("zabuza'ssword",1,true) then
     matchup.gear[key]="espada_zabuza"
+  elseif text:find("vizardmask",1,true) and text:find(name.."'s",1,true) then
+    matchup.gear[key]="mascara_vizard" matchup.boosts[key]="both"
   elseif text:find("cursedseal",1,true) and text:find(name.."'s",1,true) and not text:find("thefoe",1,true)
     and not text:find("thewild",1,true) and matchup.gear[key]=="selo_amaldicoado" then
     matchup.boosts[key]="both"
   end
 end
-function matchup.itemFactor(key,hp,m)
+function matchup.itemFactor(key,hp,m,effect)
   if not key or not m or m.cat=="sta" or m.fixedDamage or m.ohko then return 1 end
   local item=Data.Items and Data.Items[matchup.gear[key]]
   local held=item and item.held
+  if held and held.kind=="superefetivo" and effect and effect>1 then
+    return tonumber(held.mult) or 1
+  end
   if held and held.kind=="selo" and hp and hp>0 and hp<=(held.at or 1/3) and held.stages then
     local stage=held.stages[m.cat=="fis" and "atk" or "spa"]
     if stage and stage>0 then return 1+stage*.5 end
@@ -2566,7 +2780,7 @@ function matchup.applyGear(turn,options,best)
   turn.item=matchup.gear[turn.key] or nil
   local picked
   for _,o in ipairs(options) do
-    local factor=matchup.itemFactor(turn.key,turn.hp,o.m)
+    local factor=matchup.itemFactor(turn.key,turn.hp,o.m,o.effective)
     if factor>1 and o.rank>0 then
       o.rank=o.rank*factor
       o.reason=(o.reason or "")..string.format(" | gear +%.0f%%",(factor-1)*100)
@@ -2860,6 +3074,17 @@ function matchup.tactics(best,options,t)
     end
   end
   if t.follow==best.id then return note(best,"follow-up") end
+  -- Ranks already include type and accuracy. Use type only to break close, safe ties.
+  if matchup.direct(best) and not control.capture and not t.duo and best.effective<=1 then
+    local alt
+    for _,o in ipairs(options) do
+      if matchup.direct(o) and o.effective>best.effective and o.effective>=1
+        and o.rank>=best.rank*.95 and matchup.priority(o)>=matchup.priority(best)
+        and matchup.hitAccuracy(o.m)>=matchup.hitAccuracy(best.m)
+        and (not alt or o.rank>alt.rank) then alt=o end
+    end
+    if alt then return note(alt,"type advantage on close scores") end
+  end
   -- Only trade a small amount of damage for a useful on-hit effect.
   local pick,value=best,best.rank
   for _,o in ipairs(options) do
@@ -2973,6 +3198,10 @@ function matchup.duoPick(team,slots)
         local probe={id=o.id,duo=true,hp=hero and hero.hp,entry=hero and matchup.entry==plain(hero.name)}
         if #team.foes==1 then probe.factor,probe.normal=o.factor,o.normal end
         local rank,why=matchup.rank(probe,o.m,hero and hero.sp,f.sp)
+        if rank and rank>0 and hero and hero.name then
+          local id=matchup.identity(plain(hero.name),hero.level,hero.cap)
+          rank=rank*matchup.itemFactor(id,hero.hp,o.m,probe.effective)
+        end
         if rank and rank>0 then
           local acc=tonumber(o.m.acc) or 100
           if acc>1 then acc=acc/100 end
@@ -3376,6 +3605,25 @@ local function choose(d)
       foe=matchup.reserveForm(shown,hints,coarse) or shown
       if clue and clue.hud==hud and clue.shown==shown and foe==shown then foe=clue.profile end
     end
+    -- A missing badge can borrow the same attack type's visible badge on this screen only.
+    if not team and not control.capture and foe and not (hud and hud.Name=="RaidHUD") then
+      local byType={}
+      for _,o in ipairs(scans) do
+        local m=Moves[o.id]
+        local f=o.factor or (o.normal and 1)
+        if m and m.type and m.cat~="sta" and not m.fixedDamage and not m.ohko and not o.cursed and f then
+          local old=byType[m.type]
+          if old==nil then byType[m.type]=f elseif old~=f then byType[m.type]=false end
+        end
+      end
+      for _,o in ipairs(scans) do
+        local m=Moves[o.id]
+        local f=m and byType[m.type]
+        if f and f>0 and not o.factor and not o.normal and m.cat~="sta" and not m.fixedDamage and not m.ohko then
+          o.factor=f o.sameBadge=true
+        end
+      end
+    end
     local effects,hp
     if not team and player and foe and hud and hud.Name~="RaidHUD" and not control.capture then
       local selfBox=hud:FindFirstChild("playerBox")
@@ -3409,11 +3657,13 @@ local function choose(d)
               if layer.Name=="Miolo" and layer.Parent.Name=="Texto" and visible(layer) then
                 matchup.unknown=matchup.unknown or {}
                 matchup.unknown[letters(layer)]=true
+                o.unknownGlyphs=letters(layer):sub(1,450)
               end
             end
           end
         else
-          if hud and hud.Name=="RaidHUD" and foe and not o.factor and not o.normal then
+          o.raid=hud and hud.Name=="RaidHUD"
+          if o.raid and foe and not o.factor and not o.normal then
             local hint=matchup.history:raidHint(foe.name,m.type)
             if hint then o.factor=hint=="strong" and 2 or .5 o.raidHint=true end
           end
@@ -3451,7 +3701,25 @@ local function choose(d)
     if foe and foe.portrait then turn.formSource="portrait"
     elseif foe~=shown then turn.formSource=clue and clue.profile==foe and clue.source or "HUD match" turn.shown=shown end
     turn.evidence=hints turn.categories=coarse
-    if hud and hud.Name=="RaidHUD" then turn.slots=slots turn.raidHero=player and player.name end
+    if hud and hud.Name=="RaidHUD" then
+      turn.slots=slots turn.raidHero=player and player.name
+      -- The raid HUD may omit level and max HP. Never guess between duplicate heroes.
+      if player and not control.capture then
+        local who=plain((matchup.labels and matchup.labels[player]) or player.name)
+        local only
+        for id,row in pairs(matchup.party or {}) do
+          if id:match("^([^|]+)|")==who then
+            if only or not row then only=nil break end
+            only=id
+          end
+        end
+        if only and matchup.gear[only] then
+          local ctx={key=only,hp=turn.hp}
+          pick=matchup.applyGear(ctx,options,pick)
+          turn.item=ctx.item
+        end
+      end
+    end
     if foe and hud then
       matchup.hints={hud=hud,foe=shown,types=hints,resolved=foe,coarse=coarse}
     end
@@ -3583,7 +3851,7 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
         local o={id=id,preview=true,factor=factor,hp=hp,actor=active and state and state.key==actual and state.us or nil}
         local rank=matchup.rank(o,m,player,foe)
         if rank and rank>0 then
-          local value=rank*matchup.itemFactor(actual,hp,m)*(.4*level+2)*level
+          local value=rank*matchup.itemFactor(actual,hp,m,o.effective)*(.4*level+2)*level
           if value>peak then peak=value label=(names[id] or id).." "..factor.."x" end
         end
       end
@@ -3623,14 +3891,14 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
   local why=rescue and "low HP relief" or "+"..math.floor((dmg/plan.baseline-1)*100).."% est."
   return dmg*(.85+.15*hp/cap)*(fast and 1.12 or 1)*math.min(1.3,.80+.20*endurance),label.." | "..why
 end
-function matchup.trainerPlan(raw,choice,audit)
+function matchup.trainerPlan(raw,choice,audit,opened)
   if audit then
     audit.candidates={} audit.enabled=prefs.trainerSwitch
     audit.reason=not prefs.trainerSwitch and "disabled" or control.capture and "capture" or control.rescue and "switch pending"
       or control.declined==choice and "already checked" or "unreadable matchup"
   end
   if not prefs.trainerSwitch or control.capture or control.rescue or not raw or raw=="" then return end
-  if control.declined==choice then return end
+  if not opened and control.declined==choice then return end
   local player,_,hud,duo=matchup.read()
   local incoming=matchup.announced(raw)
   if audit then audit.opponent=incoming and incoming.name audit.doubles=duo~=nil end
@@ -3655,6 +3923,7 @@ function matchup.trainerPlan(raw,choice,audit)
     audit.source=party and party[id] and "party" or "historical book"
     audit.lowHP=lowHP audit.required=not lowHP and base and base*1.25 or nil audit.reason="no eligible reserve"
   end
+  if opened then return plan end
   if party and party[id] then
     for candidate,row in pairs(party) do
       if row and matchup.trainerBetter(plan,row.who,candidate,matchup.lookup(row.who,row.level,row.cap),row.level,row.hp,row.cap,audit) then return plan end
@@ -3768,6 +4037,7 @@ local function passiveScoreboard(x)
     return true
 end
 local function chestBlocked()
+    if control.purchaseHold then return true end
     local c=getCanvas()
     if not c or UIS:GetFocusedTextBox() then return true end
     local d=c:FindFirstChild("Dialog")
@@ -3899,6 +4169,12 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
       end
     end
     local ban={}
+    if mission and mission==control.travelWalk and md.name=="route10" and md.zones then
+      for i=1,#md.zones do if md.zones:sub(i,i)=="B" and not allowTrainers then ban[i]=true end end
+    end
+    if mission and mission==control.travelWalk and md.name=="karakura" and md.zones and not allowTrainers then
+      for n=1,#md.zones do if md.zones:sub(n,n)=="A" then ban[n]=true end end
+    end
     -- A roaming trainer pair intercepted the return through this intersection.
     if mission and mission==control.patrol and md.name=="karakura" and gx>=40 then
       ban[index(25,22)]=true
@@ -3922,6 +4198,8 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
             -- Static plaza blockers remain in MapData after the cutscene clears.
             if mission and mission==control.travelWalk and md.name=="usj_praca" and allowTrainers
               and (group=="triggers" or group=="npcs") then story=true end
+            if mission and mission==control.travelWalk and md.name=="karakura" and group=="triggers"
+              and (o.id=="k_a1" or o.id=="k10_ren" or o.id=="k10_gojo") then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and allowTrainers and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or o.id=="mata_pixie" or o.id=="mata_ren")) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -3932,7 +4210,8 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers)
         for _,n in ipairs({k-1,k+1,k-w,k+w}) do
             if n>=1 and n<=w*md.h and not from[n] and not blocked[n] and not ban[n]
               and (math.abs(n-k)==w or math.floor((n-1)/w)==math.floor((k-1)/w))
-              and md.solid:sub(n,n)=="0" then
+              -- Hosu's north road opens after the story even though the catalog still shows a barrier.
+              and (md.solid:sub(n,n)=="0" or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))) then
                 q[#q+1]=n
                 from[n]=k
             end
@@ -4179,6 +4458,9 @@ end
             quiet=quiet+1
             if quiet>=9 and safe() then
                 matchup.empty={}
+                local rec={event="zone_nurse",zoneSchema=1,confirmed=true,zone=center}
+                matchup.history:zoneRecord(matchup.history,rec)
+                matchup.history:event("zone_nurse",{zoneSchema=1,confirmed=true,zone=center})
                 if inside then return true,"HP and PP restored at center" end
                 report("HP and PP restored. Returning")
                 local returned,reason=leave(center,zone,saved)
@@ -4358,7 +4640,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
       local o={id=id,preview=true,entry=true,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
-        rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m)
+        rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m,o.effective)
         local h=matchup.history
         if h.enabled and not control.capture and o.effective then
           local turn={key=key,level=level,foe=opponent,enemyLevel=enemyLevel,enemy=enemyHP}
@@ -5363,6 +5645,37 @@ end
 control.rareButton.MouseButton1Click:Connect(function()
   control.rareMode(false,not prefs.stopRare)
 end)
+-- An already open trainer team picker can hide both the foe and the original Yes/No menu.
+function control.recoverTrainer(c,scene)
+  if control.capture or control.rescue or control.wildScene==scene or not prefs.trainerSwitch then return end
+  local menu=c:FindFirstChild("Menu")
+  local team=menu and menu:FindFirstChild("Equipe")
+  if not visible(team) then return end
+  local hud=scene:FindFirstChild("HUD")
+  local foe=hud and hud:FindFirstChild("foeBox")
+  if not foe or visible(foe) or not visible(hud:FindFirstChild("playerBox")) then return end
+  local d=c:FindFirstChild("Dialog")
+  local dia=d and d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  if not box or visible(box) or visible(d:FindFirstChild("Escolha")) then return end
+  local text=letters(box)
+  local _,last=text:find(intro,1,true)
+  if not last or text:sub(-#question)~=question then return end
+  local selected=team:FindFirstChild("Escolhido",true)
+  if not visible(selected) then return end
+  local send=false
+  for _,b in ipairs(buttons(selected)) do
+    if ready(b) and battleName(letters(b))=="sendout" then send=true break end
+  end
+  if not send then return end
+  matchup.scanGear(team)
+  local plan=matchup.trainerPlan(text:sub(last+1,#text-#question),team,nil,true)
+  if not plan or plan.hud~=hud then return end
+  plan.at=os.clock() plan.opened=true
+  control.rescue=plan
+  log("Resumed trainer selection vs "..(plan.foe.title or plan.foe.name))
+  return true
+end
 function control.guard()
 
   local c=getCanvas()
@@ -5408,6 +5721,7 @@ function control.guard()
     return false
   end
   if not known then
+    if control.recoverTrainer(c,scene) then return true end
     if control.rescue and (not control.capture or control.rescue.catch==control.capture) then
       local menu=c:FindFirstChild("Menu")
       if visible(menu and menu:FindFirstChild("Equipe")) then return true end
@@ -5438,12 +5752,16 @@ do
       for _,v in ipairs(list) do if v.to and v.to~=id then out[#out+1]=v end end
     end
     for _,v in ipairs(md.signs or {}) do
+      if id=="route10" and v.id=="r10_garganta" and v.x==25 and v.y==2 then
+        out[#out+1]={x=25,y=2,to="r10_garganta",rift=true,dir="up"}
+      end
       if (id=="ua" and v.id=="ua_onibus") or (id=="usj_fora" and v.id=="usj_onibus") then
         out[#out+1]={x=v.x,y=v.y,to=id=="ua" and "usj_fora" or "ua",bus=true,dir=id=="ua" and "right" or "up"}
       end
     end
     return out
   end
+  control.zoneEdges=edges
   function control.routes(maps,origins,start,skip)
     local dist,first,q={[start]=0},{},{start}
     local i=1
@@ -5470,17 +5788,92 @@ do
     local pos=LP.Character.HumanoidRootPart.Position
     local id=here(maps,function(k) return origins[k] and (pos-origins[k]).Magnitude<500 end)
     if not id then return {}, "Waiting for map" end
+    return control.zoneCatalog(maps,origins,id),maps[id].title or id
+  end
+  function control.zoneCatalog(maps,origins,id)
     local list={}
     local dist=control.routes(maps,origins,id)
-    for k,n in pairs(dist) do
-      if n>0 then list[#list+1]={id=k,title=maps[k].title or k,n=n} end
+    local names={r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
+    for k,d in pairs(maps) do
+      if type(d)=="table" then
+        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],alias=d.title or ""}
+      end
     end
     table.sort(list,function(a,b)
-      if a.n~=b.n then return a.n<b.n end
+      if a.n~=b.n then return (a.n or math.huge)<(b.n or math.huge) end
       if a.title~=b.title then return a.title<b.title end
       return a.id<b.id
     end)
-    return list,maps[id].title or id
+    return list
+  end
+  -- Test one directional connection at a time. Only real arrivals mark progress.
+  function control.surveyNext(maps,origins,start,survey)
+    local back,links={},{}
+    for k,d in pairs(maps) do
+      links[k]={}
+      for _,e in ipairs(edges(k,d)) do
+        local j=e.to
+        if maps[j] and origins[j] and not e.rift and not survey.skip[k.."/"..j] then
+          links[k][j]=true
+          back[j]=back[j] or {}
+          back[j][k]=true
+        end
+      end
+    end
+    local home,queue={[start]=true},{start}
+    for _,k in ipairs(queue) do
+      for j in pairs(back[k] or {}) do
+        if not home[j] then home[j]=true queue[#queue+1]=j end
+      end
+    end
+    -- Exhaust outdoor routes first. An interior can only be a transit step.
+    local first,dist,closed={[start]=start},{[start]=0},{}
+    local best,cost
+    local weight=#queue+1
+    while true do
+      local k
+      for id,d in pairs(dist) do
+        if not closed[id] and (not k or d<dist[k] or (d==dist[k] and id<k)) then k=id end
+      end
+      if not k then break end
+      closed[k]=true
+      for j in pairs(links[k]) do
+        if home[j] then
+          local step=k==start and j or first[k]
+          local d=dist[k]+1+(maps[j].indoor and weight or 0)
+          if not dist[j] or d<dist[j] or (d==dist[j] and step<first[j]) then
+            dist[j]=d first[j]=step
+          end
+          local fresh=j~=start and not survey.seen[j]
+          local crossing=not maps[k].indoor and not survey.done[k.."/"..j] and dist[k]<weight
+          local target=not maps[j].indoor and (fresh or crossing)
+          if survey.centers then target=j~=start and j:match("^center_") and not survey.centers[j] end
+          if target then
+            local score=d*2+(fresh and 0 or 3)
+            if not cost or score<cost or (score==cost and step<best) then best,cost=step,score end
+          end
+        end
+      end
+    end
+    return best
+  end
+  function control.beginSurvey(centers)
+    if control.travel or control.farm or control.rift or questOn then return false end
+    local s={done={},seen={},skip={},attempts={},count=0}
+    if centers then
+      s.centers={}
+      for k in pairs(matchup.history.nurses or {}) do s.centers[k]=true end
+    end
+    for k in pairs(matchup.history.visited or {}) do s.seen[k]=true end
+    for k in pairs(matchup.history.crossings or {}) do
+      local pair=k:match("^([^/]+/[^/]+)/")
+      if pair then s.done[pair]=true end
+    end
+    if not enabled then enable(true) end
+    control.travel={survey=s,title="Route survey",at=0,fail=0,steps=0,skip=s.skip}
+    control.travelBtn.Text="Stop mapping"
+    control.travelDetail.Text="Checking routes"
+    return true
   end
   function control.stopTravel(msg)
     if not control.travel then return end
@@ -5490,6 +5883,7 @@ do
     if msg then show(msg) log(msg) end
   end
   function control.startTravel(row)
+    if row.n==nil or (row.n==0 and row.id~="r10_garganta") then return end
     if questOn then setQuest(false) end
     if control.farm then control.setFarm(false) end
     if control.rift then control.setRift(false) end
@@ -5507,7 +5901,45 @@ do
     local t=control.travel
     local id=here(maps,function(k) return origins[k] and onMap(k) end)
     if not id then return "Waiting for map" end
-    if id==t.goal then return "arrived" end
+    if t.survey then
+      local a=t.survey
+      a.seen[id]=true
+      if a.centers and id:match("^center_") and not a.centers[id] then
+        control.travelDetail.Text="Nurse / "..id
+        local ok,why=nurseTrip(allowed,report)
+        if not allowed() then return "Interrupted" end
+        if not ok then return "Nurse unconfirmed" end
+        a.centers[id]=true
+        t.goal=nil
+        log("Nurse confirmed / "..id)
+      end
+      if not t.goal or t.source~=id then
+        t.source=id
+        t.goal=control.surveyNext(maps,origins,id,a)
+        if not t.goal then return a.centers and "No reachable nurses left" or "No more round trips" end
+        t.title=maps[t.goal].title or t.goal
+        t.edge=id.."/"..t.goal
+        a.attempts[t.edge]=(a.attempts[t.edge] or 0)+1
+        if a.attempts[t.edge]>12 then return "Repeated route" end
+        control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
+      end
+    end
+    if id==t.goal then
+      if id=="r10_garganta" then
+        local pos=root.Position-origins[id]
+        local x=math.floor(pos.X/4)==5 and 5 or 4
+        report("Walking to Ulquiorra rift")
+        local ok,why=walk(id,tile(id,x,2),Enum.KeyCode.W)
+        if not ok then return why or "Interrupted" end
+        local c=getCanvas()
+        if not visible(c and c:FindFirstChild("AvisoInteracao")) then
+          key(Enum.KeyCode.W,.07,function() return onMap(id) and not chestBlocked() end)
+          task.wait(.2)
+        end
+        if not visible(c and c:FindFirstChild("AvisoInteracao")) then return "Rift prompt missing" end
+      end
+      return "arrived"
+    end
     local dist,first=control.routes(maps,origins,id,t.skip)
     local dest=first[t.goal]
     if not dest then return "No open route" end
@@ -5521,21 +5953,30 @@ do
         for _,d in ipairs(dirs) do
           local span=(id=="ua" and dest=="ua_oficina" and d[3]=="up") and 2 or 1
           local ax,ay=v.x-span*d[1],v.y-span*d[2]
-          if ax>=0 and ay>=0 and ax<md.w and ay<md.h then
+          if (not v.rift or d[3]=="up") and ax>=0 and ay>=0 and ax<md.w and ay<md.h then
             local path=plan(md,x,y,ax,ay,{})
             if path then
-              local cost=#path+(d[3]==v.dir and 0 or 1000)
-              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,span=span} end
+              local cost=#path+(d[3]==v.dir and 0 or 1000)-matchup.history:gateBonus(id,dest,v.x,v.y)
+              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,rift=v.rift,span=span} end
             end
           end
         end
       end
     end
     if not best then return "Path blocked" end
+    if best.rift and id=="route10" and x>=27 and y>=10 and y<=22 then
+      local ax,ay=27,17
+      if x>=38 then ax=x end
+      if (x~=ax or y~=ay) and (x>27 or y>17) and plan(md,x,y,ax,ay,{}) then
+        report("Crossing Route 10 bridge")
+        local ok,why=walk(id,tile(id,ax,ay))
+        if not ok then return why or "Interrupted" end
+      end
+    end
     report(dist[t.goal].." left / "..(maps[dest].title or dest))
     local ok,why=walk(id,tile(id,best.x,best.y),best.key)
     if not ok or not allowed() or chestBlocked() then return why or "Interrupted" end
-    if best.bus then
+    if best.bus or best.rift then
       local function idle() return onMap(id) and not chestBlocked() end
       if not key(best.key,.09,idle) or not key(Enum.KeyCode.E,.08,idle) then return "Interrupted" end
       for i=1,24 do
@@ -5550,9 +5991,19 @@ do
         if visible(menu) and visible(box) then
           local msg=matchup.history:raidDecode(letters(box)):lower():gsub("[^a-z]","")
           local opts=buttons(menu)
-          if control.busQuestion(dest,msg) and #opts==2 and ready(opts[1])
+          local rift=best.rift and id=="route10" and dest=="r10_garganta" and msg:match("arifttearsthroughtheairstepinside$") and letters(box):sub(-6)=="309:94"
+          if (rift or (best.bus and control.busQuestion(dest,msg))) and #opts==2 and ready(opts[1])
             and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
-            key(Enum.KeyCode.E,.08,function() return onMap(id) and visible(menu) end)
+            local xy=opts[1].AbsolutePosition+opts[1].AbsoluteSize*.5+GuiService:GetGuiInset()
+            if allowed() and onMap(id) and ready(opts[1]) then
+              local release=control.mouse(xy.X,xy.Y)
+              task.wait(.08) release()
+              for i=1,40 do
+                if not allowed() then return "Interrupted" end
+                if onMap(dest) then return "entered" end
+                task.wait(.1)
+              end
+            end
             return "Interrupted"
           end
         end
@@ -5576,7 +6027,25 @@ do
       questBusy=false
       if not allowed() then return end
       t.at=os.clock()+.45
+      if t.edge and msg~="Interrupted" then
+        matchup.history:event("zone_route",{zoneSchema=1,edge=t.edge,goal=t.goal,result=ok and msg or "error",tries=t.fail+1})
+      end
       if not ok then log("Route error: "..tostring(msg)) control.stopTravel("Travel stopped / route error")
+      elseif t.survey and msg~="Interrupted" then
+        local a=t.survey
+        if msg=="entered" then
+          a.done[t.edge]=true a.count=a.count+1
+          t.goal=nil t.fail=0 t.at=os.clock()+.85
+        elseif msg=="Nurse unconfirmed" or msg=="No reachable nurses left" or msg=="No more round trips" or msg=="Repeated route" or not t.edge then
+          control.stopTravel("Mapping / "..tostring(msg))
+        else
+          t.fail=t.fail+1
+          if t.fail>=2 then
+            log("Mapping skipped "..t.edge.." / "..tostring(msg))
+            a.skip[t.edge]=true t.goal=nil t.fail=0
+          end
+          t.at=os.clock()+1
+        end
       elseif msg=="arrived" then control.stopTravel("Arrived in "..t.title)
       elseif msg=="entered" then
         t.steps=t.steps+1 t.fail=0
@@ -5781,6 +6250,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
       {"8.0.20","U.S.J. travel","Explore > Zone Travel now recognizes the school bus choice and approaches the Development Studio from the walkway."},
       {"8.0.19","Zone Travel","Open Explore to search destinations. Select one to start walking. Travel replaces Farm, Quest or Raid. F8 stops the trip."},
       {"8.0.18","Compact raids","The AFK summary appears only with Auto Raid on and the panel minimized. Expand the panel for the full controls."},
@@ -5869,7 +6339,18 @@ do
     holder.ZIndex=5
     local panel=box(holder,"Picker",0,0,368,340,dark)
     panel.Visible=false panel.Active=true
-    local location=label(panel,"Location",14,6,260,28,"",14,mint,bold)
+    local location=label(panel,"Location",14,6,121,28,"",12,mint,bold)
+    local survey=button(panel,"Survey",137,6,71,28,"Outdoors",rail)
+    local centers=button(panel,"Centers",211,6,71,28,"Centers",rail)
+    centers.TextSize=12
+    centers.MouseButton1Click:Connect(function()
+      if control.beginSurvey(true) then panel.Visible=false else location.Text="Stop other modes" end
+    end)
+    survey.TextSize=12
+    survey.MouseButton1Click:Connect(function()
+      if control.beginSurvey() then panel.Visible=false
+      else location.Text="Stop other modes first" end
+    end)
     local close=button(panel,"Back",286,6,68,28,"Back",rail)
     local search=box(panel,"Search",14,42,340,34,card,nil,"TextBox")
     search.Text="" search.PlaceholderText="Search zone, route or map ID" search.ClearTextOnFocus=false
@@ -5881,13 +6362,17 @@ do
     local function paint()
       local pagesN=math.max(1,math.ceil(#filtered/5))
       page=math.max(1,math.min(pagesN,page))
-      count.Text=#filtered==0 and "No route found" or page.." / "..pagesN.."    •    "..#filtered.." maps"
+      count.Text=#filtered==0 and "No matching maps" or page.." / "..pagesN.."    •    "..#filtered.." maps"
       prev.Visible=page>1 more.Visible=page<pagesN
       for i,b in ipairs(rows) do
         local row=filtered[(page-1)*5+i]
         b.Visible=row~=nil
         if row then
-          b.Text=row.title.."   /   "..row.n..(row.n==1 and " hop" or " hops").."\n"..row.id
+          local usable=row.n~=nil and (row.n>0 or row.id=="r10_garganta")
+          b.AutoButtonColor=usable
+          b.TextColor3=usable and ink or muted
+          local state=not row.n and "No auto route" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
+          b.Text=row.title.."   /   "..state.."\n"..row.id.."   /   "..matchup.history:zoneLabel(row.id)
         end
       end
     end
@@ -5895,7 +6380,7 @@ do
       filtered={} page=1
       local query=search.Text:lower():gsub("[^%w]",""):gsub("route0+","route")
       for _,v in ipairs(list) do
-        if (v.title.." "..v.id):lower():gsub("[^%w]",""):gsub("route0+","route"):find(query,1,true) then filtered[#filtered+1]=v end
+        if (v.title.." "..v.id.." "..(v.alias or "")):lower():gsub("[^%w]",""):gsub("route0+","route"):find(query,1,true) then filtered[#filtered+1]=v end
       end
       paint()
     end
@@ -5905,7 +6390,7 @@ do
       rows[i]=b
       b.MouseButton1Click:Connect(function()
         local row=filtered[(page-1)*5+i]
-        if row then panel.Visible=false control.startTravel(row) end
+        if row and row.n and (row.n>0 or row.id=="r10_garganta") then panel.Visible=false control.startTravel(row) end
       end)
     end
     search:GetPropertyChangedSignal("Text"):Connect(filter)
@@ -6393,6 +6878,9 @@ do
         local b=v:FindFirstAncestorWhichIsA("GuiButton")
         if v.Parent.Name=="Texto" then
           local sig=letters(v.Parent)
+          local action=b and battleName(sig)
+          if action=="chooseanimon" or action=="solo" or action=="begin" then t[action]=b end
+          if action=="solo" then t.leader=true end
           if sig==title then t.boss=true
           elseif sig=="53:67,1:67,231:67,309:67" then t.easy=b
           elseif sig=="92:67,1:67,218:67,40:67" then t.hard=b
@@ -6803,6 +7291,74 @@ function control.cancel()
   advice.Visible=false
   nurseButton.Text="Heal now"
 end
+-- Never interact with purchase choices. Only the observed platform sheet's header X is eligible.
+function control.purchaseX(header)
+  local amount=header:FindFirstChild("RobuxAmount",true)
+  if not amount or not amount:IsA("TextLabel") or not amount.Visible then return end
+  local title=amount.Text:lower()
+  if title~="buy robux and item" and title~="buy robux" and title~="buy item" then return end
+  local c=header:FindFirstChild("Content")
+  local x=c and c:FindFirstChild("CloseAffordance")
+  local icon=x and x:FindFirstChild("Icon")
+  if not (x and x:IsA("ImageButton") and x.Visible and x.Active and x.Interactable and icon
+    and icon:IsA("TextLabel") and icon.Visible and icon.Text=="x") then return false end
+  return x
+end
+function control.checkPurchase()
+  local core=game:GetService("CoreGui")
+  for _,gui in ipairs(core:GetChildren()) do
+    if gui.Name=="FoundationOverlay" and gui:IsA("ScreenGui") and gui.Enabled then
+      for _,safe in ipairs(gui:GetChildren()) do
+        local content=safe.Name=='SafeAreaFrame' and safe
+        for _,name in ipairs({"OverlayPortal","SheetContainer","Frame","Sheet","Content","Header"}) do
+          if not content or (content:IsA("GuiObject") and not content.Visible) then content=nil break end
+          content=content:FindFirstChild(name)
+        end
+        if content and content.Visible then
+          local x=control.purchaseX(content)
+          if x~=nil then
+            if not x or x.AbsoluteSize.X<8 or x.AbsoluteSize.Y<8 then return false end
+            local point=x.AbsolutePosition+x.AbsoluteSize*.5
+            for _,obj in ipairs(core:GetGuiObjectsAtPosition(point.X,point.Y)) do
+              if obj==x or obj:IsDescendantOf(x) then return x end
+              if obj:IsA("GuiButton") and obj.Active then return false end
+            end
+            return false
+          end
+        end
+      end
+    end
+  end
+end
+function control.purchaseStep()
+  local now=os.clock()
+  if now<(control.purchaseAt or 0) then return control.purchaseHold end
+  control.purchaseAt=now+.2
+  local ok,x=pcall(control.checkPurchase)
+  if not ok and control.purchaseHold then ok=true x=false end
+  if not ok or x==nil then
+    if control.purchaseHold and ok then log("Robux offer dismissed") end
+    control.purchaseHold=nil control.purchaseSince=nil
+    return false
+  end
+  if not control.purchaseHold then
+    control.purchaseHold=true control.purchaseSince=now
+    for _,release in pairs(control.held) do pcall(release) end
+  end
+  if now-control.purchaseSince>4 then
+    enable(false) control.purchaseHold=nil control.purchaseSince=nil
+    show("Check purchase window") log("Paused / unable to close Robux offer")
+  elseif x and now-control.purchaseSince>.25 and now>=(control.nextClose or 0) then
+    control.nextClose=now+1
+    local point=x.AbsolutePosition+x.AbsoluteSize*.5+GuiService:GetGuiInset()
+    VIM:SendMouseMoveEvent(point.X,point.Y,game)
+    local release=control.press("purchaseClose",function(down)
+      VIM:SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
+    end)
+    task.delay(.06,release)
+  end
+  return true
+end
 function control.pillarStep(menu)
   local window
   if menu then
@@ -6867,6 +7423,7 @@ end
 do
 local loopConn=RunService.Heartbeat:Connect(function()
   if not alive then return end
+  if enabled and (control.travel or control.farm or questOn or control.rift or tripActive or control.purchaseHold) and control.purchaseStep() then return end
   if os.clock()>=(control.inventoryAt or 0) then
     control.inventoryAt=os.clock()+.6
     local c=getCanvas()
