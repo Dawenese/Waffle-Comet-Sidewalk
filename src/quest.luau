@@ -1,0 +1,543 @@
+local function watchBattle()
+    if os.clock()<watchAt then return false end
+    watchAt=os.clock()+.35
+    local c=getCanvas()
+    local battle=c and c:FindFirstChild("Battle")
+    if not battle then return false end
+    if control.training() then inFight=false return false end
+    if control.raid(battle) then inFight=false return false end
+    if visible(battle:FindFirstChild("Batalha")) then
+        inFight=true
+    elseif inFight then
+        if control.farm then control.retryAt=os.clock()+.85 control.stalls=0 end
+        inFight=false
+    end
+    return false
+end
+
+-- Follow only a tracked destination or a physical quest marker.
+
+local questAt,questSerial=0,0
+local lastGoal,repeats,questNote=nil,0,"Tracking objective"
+local questButton=button(body,"Quest",14,340,166,32,"Auto Quest: Off   [F7]",rail)
+local function questReport(text)
+  questNote=text
+  if alive then show(text) log("Quest: "..text) end
+end
+local visits,approaches={},{}
+local stage,recheck,errors=nil,0,0
+local function setQuest(on)
+  if on and control.travel then control.stopTravel() end
+  if on and control.rift then control.setRift(false) end
+  if on and control.farm then control.setFarm(false) end
+  questSerial=questSerial+1
+  visits,approaches={},{}
+  stage,recheck,errors=nil,0,0
+  questOn=on
+  questAt=0
+  lastGoal=nil repeats=0
+  questButton.Text=on and "Auto Quest: On   [F7]" or "Auto Quest: Off   [F7]"
+  questButton.TextColor3=on and mint or ink
+  if not enabled then questNote="Tracking objective" return end
+  questReport(on and "Tracking objective" or "Quest stopped")
+end
+questButton.MouseButton1Click:Connect(function() setQuest(not questOn) end)
+glyphMap[520]=":"
+local function questCount(signature)
+  local chars={}
+  for n in signature:gmatch("%d+") do
+    chars[#chars+1]=digits[tonumber(n)] or " "
+  end
+  local a,b=table.concat(chars):match("(%d+)/(%d+)%s*$")
+  if a and tonumber(b)>0 then return tonumber(a),tonumber(b) end
+end
+local lastCount
+local function destination(c)
+  local menu=c:FindFirstChild("Menu")
+  local objective=menu and menu:FindFirstChild("Objetivo")
+  if not visible(objective) then return nil end
+  local nextName,track
+  local signature={}
+  for _,v in ipairs(objective:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) then
+      local s=word(v,digits) or ""
+      if s=="track:on" then track=true end
+      local nextMap=s:match("^next:(.+)")
+      if nextMap then nextName=nextMap
+      elseif s~="track:on" and s~="objective" then
+        for _,im in ipairs(v:GetChildren()) do
+          if im:IsA("ImageLabel") and im.Visible and im.ImageRectOffset.Y==0 then
+            signature[#signature+1]=im.ImageRectOffset.X
+          end
+        end
+      end
+    end
+  end
+  if track then return nextName or "",table.concat(signature,",") end
+end
+local function questMarker()
+  local folder=workspace:FindFirstChild("AA_Missao")
+  local marker=folder and folder:FindFirstChild("Marcador")
+  if marker and marker:IsA("BasePart") then return marker end
+end
+local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
+  local zone
+  for _,m in ipairs(workspace:GetChildren()) do
+    local id=m.Name:match("^Mapa3D_(.+)")
+    if id and origins[id] and maps[id] and onMap(id) then zone=id break end
+  end
+  if not zone then return "Waiting for map" end
+  local c=getCanvas()
+  local dest,objective=destination(c)
+  local marker=questMarker()
+  if dest==nil then return "Waiting for objective tracking" end
+  local count,total=questCount(objective)
+  local progress=count and (count.."/"..total)
+  if progress and progress~=lastCount then report("Objective progress "..progress) end
+  lastCount=progress
+  local md,origin=maps[zone],origins[zone]
+  local function grid(pos)
+    return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
+  end
+  local sx,sz=grid(root.Position)
+  local dirs={{0,-1,"up",Enum.KeyCode.W},{0,1,"down",Enum.KeyCode.S},{1,0,"right",Enum.KeyCode.D},{-1,0,"left",Enum.KeyCode.A}}
+  local best
+  local function gateAt(x,z)
+    for _,v in ipairs(md.triggers or {}) do
+      local id=v.id or ""
+      if v.x==x and v.y==z and not id:find("portal",1,true)
+        and (id:find("porta",1,true) or id:find("entrada",1,true)) then return id end
+    end
+  end
+  local function consider(x,z,dir,link,priority)
+    local ax,az=x-dir[1],z-dir[2]
+    if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    local gate=link and gateAt(ax,az)
+    if gate then
+      while gateAt(ax,az)==gate and (ax~=sx or az~=sz) do
+        ax,az=ax-dir[1],az-dir[2]
+      end
+    elseif link then
+      for _,trigger in ipairs(md.triggers or {}) do
+        if trigger.x==ax and trigger.y==az then
+          ax,az=ax-dir[1],az-dir[2]
+          break
+        end
+      end
+    end
+    if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    local path=plan(md,sx,sz,ax,az,{})
+    if path then
+      local side=ax..","..az
+      local cost=#path+priority+50000*(approaches[side] or 0)
+      if not best or cost<best.cost then
+        best={span=math.abs(x-ax)+math.abs(z-az),side=side,x=x,z=z,ax=ax,az=az,key=dir[4],link=link,cost=cost}
+      end
+    end
+  end
+  local mx,mz
+  if marker then mx,mz=grid(marker.Position) end
+  local current=table.concat({zone,dest,objective,mx or "-",mz or "-"},"/")
+  if current~=stage or (recheck>0 and os.clock()>=recheck) then
+    stage,recheck,lastGoal,repeats=current,0,nil,0
+    visits,approaches={},{}
+  end
+  local function unchanged()
+    local name,sig=destination(c)
+    return name==dest and sig==objective
+  end
+  local function retryLater(reason)
+    if recheck==0 then recheck=os.clock()+20 end
+    return reason.." - automatic retry pending"
+  end
+  -- Work backwards from the tracked title to rank reachable first doors.
+  local hops={}
+  local westbound=zone:match("^tsukimi_") and objective:find("135,324,346,433,300,207,221,499",1,true)
+  if (dest~="" or westbound) and not marker then
+    local incoming,queue={},{}
+    local goalTitle=dest
+    -- A mountain label may omit the floor. Follow the westbound quest through it.
+    if westbound then goalTitle="route04"
+    elseif dest=="mt.tsukimi" and zone=="route05" then goalTitle="mt.tsukimib2f" end
+    for id,m in pairs(maps) do
+      if origins[id] and type(m)=="table" then
+        if id~=zone and plain(m.title)==goalTitle then
+          hops[id]=0 queue[#queue+1]=id
+        end
+        if id~=zone then
+          for _,links in ipairs({m.exits or {},m.warps or {}}) do
+            for _,edge in ipairs(links) do
+              if edge.to and edge.to~=zone then
+                incoming[edge.to]=incoming[edge.to] or {}
+                incoming[edge.to][id]=true
+              end
+            end
+          end
+        end
+      end
+    end
+    local head=1
+    while head<=#queue do
+      local id=queue[head] head=head+1
+      for prev in pairs(incoming[id] or {}) do
+        if not hops[prev] then hops[prev]=hops[id]+1 queue[#queue+1]=prev end
+      end
+    end
+  end
+  -- After a return to town, the U.S.J. trip requires the school bus.
+  local transfer
+  if not marker and dest=="" and objective=="49,300,433,433,324,433,409,300,17,300,316,433,332,285,428,119,428,285,378,285,508" then
+    if zone=="musutafu" then hops.ua=0
+    elseif zone=="usj_fora" then hops.usj_praca=0
+    elseif zone=="usj_praca" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="usj_shigaraki" then
+          transfer="Shigaraki" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+          break
+        end
+      end
+    elseif zone=="ua" then
+      for _,sign in ipairs(md.signs or {}) do
+        if sign.id=="ua_onibus" then
+          transfer=true mx,mz=sign.x,sign.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+          break
+        end
+      end
+    end
+  end
+  -- The tracker hides the marker as soon as the player reaches the north road.
+  if zone=="hosu" and not marker and sx>=28 and sx<=30 and sz<=7
+    and objective:find("135,324,346,433,300,207,277",1,true) then
+    hops.route09=0
+    if sz>=5 and sx==29 then
+      best={here=true,side="north",key=Enum.KeyCode.W,officer=true,cost=math.huge}
+      transfer="North road"
+    end
+  end
+  -- Both forest maps have the same display title. Use the forward exit.
+  if not marker and objective=="17,332,324,339,339,433,409,300,9,300,285,339,433,41,324,332,300,339,433,285,316,394,332,300,285,293,409,433,409,300,428,324,394,440,300,499" then
+    if zone=="mata_sul" then hops={mata_norte=0}
+    elseif zone=="mata_norte" then hops={mata_alojamento=0} end
+  end
+  if zone:match("^center_") and not marker and dest=="" then
+    for _,exit in ipairs(md.exits or {}) do
+      if exit.dir=="down" and exit.to and maps[exit.to] then hops[exit.to]=0 end
+    end
+  end
+  for _,list in ipairs({md.exits or {},md.warps or {}}) do
+    for _,link in ipairs(list) do
+      local target=maps[link.to]
+      if target and origins[link.to] then
+        for _,dir in ipairs(dirs) do
+          if dir[3]==link.dir then
+            local marked=mx==link.x and mz==link.y
+            -- A tracker can indicate the walkable landing directly before a doorway.
+            if marker and not marked and mx==link.x-dir[1] and mz==link.y-dir[2] then
+              local occupied=false
+              for _,list2 in ipairs({md.npcs or {},md.signs or {},md.triggers or {}}) do
+                for _,v in ipairs(list2) do
+                  if v.x==mx and v.y==mz then occupied=true end
+                end
+              end
+              if not occupied then marked=true end
+            end
+            local gate=marker and gateAt(mx,mz)
+            if gate and not marked then
+              local x,z=link.x-dir[1],link.y-dir[2]
+              while gateAt(x,z)==gate do
+                if x==mx and z==mz then marked=true break end
+                x,z=x-dir[1],z-dir[2]
+              end
+            end
+            if marked or hops[link.to] then
+              local priority=(hops[link.to] or 0)*10000
+              local ax,az=link.x-dir[1],link.y-dir[2]
+              local k=az*md.w+ax+1
+              if list==md.warps and md.solid and (ax<0 or az<0 or ax>=md.w or az>=md.h or md.solid:sub(k,k)=="1") then
+                -- Warp direction can describe the arrival facing, not the walkable approach.
+                for _,other in ipairs(dirs) do
+                  if other~=dir then consider(link.x,link.y,other,link,priority) end
+                end
+              else consider(link.x,link.y,dir,link,priority) end
+            end
+          end
+        end
+      end
+    end
+  end
+  if count and count>=total and not marker and not best then return "Waiting for next objective" end
+  -- The static map retains the police line even after the story opens the road.
+  if zone=="hosu" and marker and mz==1 and mx>=28 and mx<=30 and not best then
+    for _,exit in ipairs(md.exits or {}) do
+      if exit.to=="route09" and exit.dir=="up" and maps[exit.to] and origins[exit.to] then
+        consider(exit.x,exit.y,dirs[1],exit,math.abs(exit.x-mx))
+      end
+    end
+    if not best and sx==29 and sz>=5 and sz<=7 then
+      best={here=true,side="north",key=Enum.KeyCode.W,officer=true,cost=math.huge}
+    end
+    if not best then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="hosu_policial2" then
+          consider(npc.x,npc.y,dirs[1],nil,0)
+          if best then best.officer=true end
+          break
+        end
+      end
+    end
+  end
+  -- Some counter objectives mark the interaction tile next to a character.
+  if marker and not best then
+    for _,trigger in ipairs(md.triggers or {}) do
+      local id=trigger.id or ""
+      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true))
+        and not id:find("portal",1,true) and md.solid and md.solid:sub(mz*md.w+mx+1,mz*md.w+mx+1)=="0" then
+        for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
+        if best then best.gate=true end
+        break
+      end
+    end
+  end
+  if progress and marker and not best then
+    local facing
+    for _,npc in ipairs(md.npcs or {}) do
+      if npc.x==mx and npc.y==mz then facing=false break end
+      for _,dir in ipairs(dirs) do
+        if npc.x==mx+dir[1] and npc.y==mz+dir[2] then
+          if facing==nil then facing=dir else facing=false end
+        end
+      end
+    end
+    if facing then consider(mx+facing[1],mz+facing[2],facing,nil,-5) end
+  end
+  if marker and not best and sx==mx and sz==mz and visible(c:FindFirstChild("AvisoInteracao")) then
+    best={x=mx,z=mz,ax=sx,az=sz,side="here",here=true}
+  end
+  if marker and not best then
+    -- A single beast can span several neighboring Read tiles.
+    local group
+    for _,s in ipairs(md.signs or {}) do
+      if s.x==mx and s.y==mz and s.id and s.id:match("^mata_fera%d+$") then group=s.id end
+    end
+    if group then
+      for _,s in ipairs(md.signs) do
+        if s.id==group then
+          for _,dir in ipairs(dirs) do
+            local inside=false
+            for _,other in ipairs(md.signs) do
+              if other.id==group and other.x==s.x-dir[1] and other.y==s.y-dir[2] then inside=true break end
+            end
+            if not inside then consider(s.x,s.y,dir,nil,0) end
+          end
+        end
+      end
+    else
+      for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
+    end
+  end
+  if not best and not marker then
+    local folder=workspace:FindFirstChild("AA_Missao")
+    local arrow=folder and folder:FindFirstChild("Seta")
+    local face=arrow and arrow:FindFirstChild("SurfaceGui")
+    local img=face and face.Enabled and face:FindFirstChild("Img")
+    if img and img.Visible then
+      local a=math.rad(img.Rotation)
+      local dx,dz=-math.cos(a),-math.sin(a)
+      local id=zone.."/"..sx..","..sz
+      if (visits[id] or 0)>=3 then return retryLater("Arrow route stalled") end
+      for _,links in ipairs({md.warps or {},md.exits or {}}) do
+        for _,link in ipairs(links) do
+          for _,dir in ipairs(dirs) do
+            if link.dir==dir[3] and ((sx+dir[1]==link.x and sz+dir[2]==link.y)
+              or (sx+2*dir[1]==link.x and sz+2*dir[2]==link.y and links==md.exits))
+              and dx*dir[1]+dz*dir[2]>.96 and maps[link.to] and origins[link.to] then
+              visits[id]=(visits[id] or 0)+1
+              if not allowed() or chestBlocked() or not unchanged() then return "Checking objective" end
+              if cross(zone,link.to,dir[4]) then return "Entered "..maps[link.to].title end
+              return "Waiting for map transition"
+            end
+          end
+        end
+      end
+      local score,gx,gz=0
+      for n=3,1,-1 do
+        local x,z=sx+math.floor(dx*n+.5),sz+math.floor(dz*n+.5)
+        if x>=0 and x<md.w and z>=0 and z<md.h then
+          local path=plan(md,sx,sz,x,z,{})
+          if path and #path<=n+2 then
+            local value=(x-sx)*dx+(z-sz)*dz-.2*#path-(visits[zone.."/"..x..","..z] or 0)
+            if value>score then score,gx,gz=value,x,z end
+          end
+        end
+      end
+      if not gx then
+        -- Try a sideways step around a wall instead of walking into it.
+        for _,dir in ipairs(dirs) do
+          local x,z=sx+dir[1],sz+dir[2]
+          local dot=dx*dir[1]+dz*dir[2]
+          if x>=0 and x<md.w and z>=0 and z<md.h and dot>-.5 and not visits[zone.."/"..x..","..z] then
+            local path=plan(md,sx,sz,x,z,{})
+            if path and #path==1 then gx,gz=x,z break end
+          end
+        end
+      end
+      if gx then
+        visits[id]=(visits[id] or 0)+1
+        if questNote~="Following quest arrow" then report("Following quest arrow") end
+        local ok,msg=walk(zone,tile(zone,gx,gz))
+        return ok and "Following quest arrow" or msg
+      end
+    end
+  end
+  if best then visits={} end
+  if marker and not best and recheck==0 then recheck=os.clock()+20 end
+  if marker and not best then return "Quest marker blocked. Rechecking path" end
+  if not best then return dest~="" and ("No mapped route to "..dest) or "Waiting for a quest marker" end
+  local goal=stage
+  if goal~=lastGoal then lastGoal=goal repeats=0 end
+  if repeats>=3 and not (best.here and not approaches.here) then return retryLater("Objective unchanged") end
+  repeats=repeats+1
+  approaches[best.side]=(approaches[best.side] or 0)+1
+  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..maps[best.link.to].title) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
+  local ok,msg=true,nil
+  if not best.here then
+    local approach=tile(zone,best.ax,best.az)
+    if best.officer then
+      local path=plan(md,sx,sz,best.ax,best.az,{})
+      if path and #path>6 then
+        ok,msg=walk(zone,tile(zone,path[6].x,path[6].z))
+        repeats=math.max(0,repeats-1)
+        return ok and "Approaching Hosu officer" or msg
+      end
+    end
+    ok,msg=walk(zone,approach,(best.link or best.gate) and best.key)
+  end
+  if not ok then
+    if msg=="Interrupted" then repeats=math.max(0,repeats-1) end
+    return msg
+  end
+  local function canAct()
+    return allowed() and onMap(zone) and not chestBlocked() and unchanged()
+  end
+  if not canAct() then return "Checking objective" end
+  if best.link then
+    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..maps[best.link.to].title end
+    return "Waiting for map transition"
+  end
+  local function sameTarget()
+    local m=questMarker()
+    if transfer then return not m end
+    if not m then return false end
+    local x,z=grid(m.Position)
+    return x==mx and z==mz
+  end
+  if not sameTarget() then return "Objective moved" end
+  if best.gate then
+    local function entering()
+      if not allowed() or not onMap(zone) or chestBlocked() then return false end
+      local x,z=grid(root.Position)
+      return x~=mx or z~=mz
+    end
+    key(best.key,.55,entering)
+    for i=1,12 do
+      if not allowed() or not onMap(zone) or chestBlocked() then return "Checking entrance transition" end
+      task.wait(.1)
+    end
+    if not canAct() or not sameTarget() then return "Checking objective" end
+    local x,z=grid(root.Position)
+    if x~=mx or z~=mz then return "Rechecking entrance" end
+  elseif not best.here then key(best.key,.09,canAct) task.wait(.18) end
+  if not canAct() or not sameTarget() then return "Checking objective" end
+  local prompt=c:FindFirstChild("AvisoInteracao")
+  if visible(prompt) then
+    for _,v in ipairs(prompt:GetDescendants()) do
+      if v.Name=="Miolo" and visible(v) then
+        local s=word(v)
+        if (transfer~="Shigaraki" or s=="talk") and (s=="talk" or s=="read" or s=="interact" or s=="open" or (progress and (s=="collect" or s=="rescue" or s=="inspect" or s=="challenge"))) then
+          key(Enum.KeyCode.E,.09,canAct)
+          return "Interacting with quest target"
+        end
+      end
+    end
+    return "Unrecognized interaction"
+  end
+  if best.officer and sameTarget() then
+    local function north()
+      if not canAct() or not sameTarget() or visible(c:FindFirstChild("AvisoInteracao")) then return false end
+      local x,z=grid(root.Position)
+      return x==29 and z>3
+    end
+    if north() then key(Enum.KeyCode.W,1.25,north) end
+    return "Checking Hosu north road"
+  end
+  if transfer=="Shigaraki" then return "Checking for Shigaraki talk prompt" end
+  if best.key and not best.gate then
+    key(best.key,.22,canAct)
+    -- Give the interaction hint time to appear on a walkable target.
+    for i=1,6 do
+      if not canAct() or not sameTarget() or visible(c:FindFirstChild("AvisoInteracao")) then break end
+      task.wait(.08)
+    end
+  end
+  return "Checking quest progress"
+end
+local function handleQuest()
+  if questBusy then return true end
+  if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
+  if chestBlocked() then return false end
+  questBusy=true
+  local version,token,char=questSerial,epoch,LP.Character
+  local function allowed()
+    return alive and enabled and questOn and token==epoch and version==questSerial and char and LP.Character==char and not UIS:GetFocusedTextBox()
+  end
+  task.spawn(function()
+    local ok,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then questReport(msg) end end,routeQuest)
+    questBusy=false
+    if not allowed() then return end
+    local moving=ok and (msg=="Following quest arrow" or msg=="Approaching Hosu officer"
+      or msg=="Checking objective" or msg=="Objective moved" or (type(msg)=="string" and msg:match("^Entered ")))
+    questAt=os.clock()+(moving and 0 or 1.2)
+    if moving then nextTick=0 end
+    if not ok then
+      errors=errors+1
+      questAt=os.clock()+math.min(30,2^math.min(errors,5))
+      if errors==1 then questReport("Rechecking route: "..tostring(msg)) end
+      return
+    end
+    errors=0
+    if msg~=questNote then questReport(msg) end
+  end)
+  return true
+end
+
+function control.hosuTrain(d)
+  if not questOn or not workspace:FindFirstChild("Mapa3D_musu_estacao") or UIS:GetFocusedTextBox() then return end
+  local _,objective=destination(getCanvas())
+  if not objective or not objective:find("135,324,346,433,300,207,277",1,true) then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local choice=d:FindFirstChild("Escolha")
+  local menu=choice and choice:FindFirstChild("Menu")
+  if not visible(box) or not visible(menu) then return end
+  local question="14:67,14:94,461:67,27:94,127:94,187:94,151:94,485:67,187:94,27:94,461:67,164:94,1:94,187:94,14:94,92:67,14:94,38:94,49:94,309:94"
+  if letters(box):sub(-#question)~=question then return end
+  local opts=buttons(menu)
+  if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then return opts[1] end
+end
+local function festivalReady(d)
+  if not questOn or not workspace:FindFirstChild("Mapa3D_estadio_fora") or UIS:GetFocusedTextBox() then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  local choice=d:FindFirstChild("Escolha")
+  local menu=choice and choice:FindFirstChild("Menu")
+  if not visible(box) or not visible(menu) then return end
+  -- Once the Festival starts, leaving starts it over. Ready?
+  local question="179:67,1:94,474:67,485:67,187:94,151:94,485:67,66:67,485:67,38:94,187:94,164:94,62:94,461:67,180:94,38:94,187:94,461:67,27:94,187:94,38:94,297:94,180:94,485:67,461:67,62:94,164:94,1:94,198:94,38:94,187:94,461:67,27:94,187:94,38:94,164:94,187:94,14:94,62:94,485:67,27:94,292:94,218:67,485:67,461:67,127:94,237:94,309:94"
+  if letters(box):sub(-#question)~=question then return end
+  local opts=buttons(menu)
+  if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+    return opts[1]
+  end
+end

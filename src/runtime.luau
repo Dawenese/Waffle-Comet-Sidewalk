@@ -1,0 +1,127 @@
+do
+local focusConn=RunService.RenderStepped and RunService.RenderStepped:Connect(function()
+  if alive and enabled then control.updateRaidFocus() end
+end)
+local loopConn=RunService.Heartbeat:Connect(function()
+  if not alive then return end
+  if enabled and not control.pointerBusy() and (control.travel or control.farm or questOn or control.rift or control.purchaseHold) and control.purchaseStep() then return end
+  if os.clock()>=(control.maintenanceAt or 0) then
+    control.maintenanceAt=os.clock()+1
+    if prefs.page=="Stats" then control.refreshStats() end
+    if enabled then
+      local ok,err=pcall(control.watchdog,getCanvas(),os.clock())
+      if not ok then
+        enable(false) show("Watchdog error. See Activity.") log(tostring(err))
+      end
+    end
+    if LP.UserId and not settings.writing then task.spawn(settings.save) end
+  end
+  if os.clock()>=(control.inventoryAt or 0) then
+    control.inventoryAt=os.clock()+.6
+    local c=getCanvas()
+    local menu=c and c:FindFirstChild("Menu")
+    local bag=menu and menu:FindFirstChild("Mochila")
+    if visible(bag) and control.findOrbs(bag) then control.paintCatch() end
+    if visible(menu) then control.syncCaught(menu) end
+    local party=menu and menu:FindFirstChild("Equipe")
+    if visible(party) then matchup.scanGear(party) end
+    if enabled and matchup.history.active then
+      local battle=c and c:FindFirstChild("Battle")
+      local scene=battle and battle:FindFirstChild("Batalha")
+      if visible(scene) then matchup.observeHP(scene:FindFirstChild("HUD")) end
+    end
+  end
+  if not enabled then return end
+  local canvas=getCanvas()
+  if not busy and not control.pointerBusy() then
+    local ok,active=pcall(control.pillarStep,canvas and canvas:FindFirstChild("Menu"))
+    if not ok then
+      local state=control.pillar
+      if state and state.up then pcall(state.up) end
+      control.pillar=nil
+      log("Pillar Guard: "..tostring(active))
+      enable(false)
+      return
+    end
+    if active then return end
+  end
+  if busy or os.clock()<nextTick then return end
+  -- Apply the budget even when a guard, farm or quest returns early.
+  nextTick=os.clock()+.10
+  if matchup.last and not visible(matchup.last.hud) then matchup.last=nil end
+  if matchup.submitted then
+    local c=getCanvas()
+    local d=c and c:FindFirstChild("Dialog")
+    if not visible(d and d:FindFirstChild("Golpes")) then
+      matchup.last=matchup.submitted
+      matchup.submitted=nil matchup.entry=nil
+    end
+  end
+  -- File appends can yield. Do not let the next heartbeat finish the same raid again.
+  busy=true
+  local watchToken=epoch
+  local watchOK,watchError=pcall(matchup.history.watch,matchup.history)
+  busy=false
+  if not alive or not enabled or watchToken~=epoch then return end
+  if not watchOK then log("History error: "..tostring(watchError)) end
+  if not control.guard() then return end
+  if control.dismissInvite() then return end
+  if control.rift and not questBusy then
+    local ok,handled=pcall(control.riftStep,canvas)
+    if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end
+    if handled then return end
+  end
+  if questBusy or watchBattle() then return end
+  if not control.rift and (matchup.history.mode~="raid" or not matchup.history.active) then
+    if control.travel and control.runTravel() then return end
+    if control.runFarm() then return end
+    if handleQuest() then return end
+    if chestOn and not control.travel and not questOn and handleChest() then return end
+  end
+  if advice.Visible then
+    local canvas=getCanvas()
+    local dialog=canvas and canvas:FindFirstChild("Dialog")
+    if not visible(dialog and dialog:FindFirstChild("AprenderGolpe")) then
+      advice.Visible=false
+      offerKey=nil
+    end
+  end
+  busy=true
+  local token=epoch
+  control.interval=.25
+  local ok,err=pcall(step)
+  busy=false
+  if token==epoch then nextTick=math.max(nextTick,os.clock()+control.interval) end
+  if alive and token==epoch and not ok then
+    enable(false)
+    log("Stopped: "..tostring(err))
+    show("Error. See log.")
+  end
+end)
+local inputConn=UIS.InputBegan:Connect(function(input,processed)
+  if processed or UIS:GetFocusedTextBox() then return end
+  if input.KeyCode==Enum.KeyCode.F6 then control.setFarm(not control.farm) end
+  if input.KeyCode==Enum.KeyCode.F7 then setQuest(not questOn) end
+  if input.KeyCode==Enum.KeyCode.Insert then gui.Enabled=not gui.Enabled end
+  if input.KeyCode==Enum.KeyCode.F8 then enable(not enabled) end
+end)
+local h={}
+function h:FarmLane() return control.lane end
+function h:UnknownLabels() return matchup.unknown end
+function h:Destroy()
+  chestDead=true
+  alive=false
+  enable(false)
+  if focusConn then focusConn:Disconnect() end
+  loopConn:Disconnect()
+  inputConn:Disconnect()
+  for _,conn in ipairs(control.pointerConnections or {}) do conn:Disconnect() end
+  gui:Destroy()
+end
+_G.__AnimemonAutoBattle=h
+end
+enable(false)
+matchup.loadBook()
+matchup.history:init()
+log("Panel ready")
+log(control.rareButton.Text)

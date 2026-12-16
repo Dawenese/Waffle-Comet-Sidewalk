@@ -1,0 +1,486 @@
+do
+  local dirs={{0,-1,"up",Enum.KeyCode.W},{0,1,"down",Enum.KeyCode.S},{1,0,"right",Enum.KeyCode.D},{-1,0,"left",Enum.KeyCode.A}}
+  control.raids={
+    {name="Itachi",zone="itachi_garganta",area="Route 11",hero="Luffy",x=4,Easy=true},
+    {name="Ulquiorra",zone="r10_garganta",area="Route 10",hero="Rimuru",x=4,Easy=true,Hard=true},
+    {name="DIO",zone="dio_garganta",area="DIO Hall",hero="Rimuru",x=4,Easy=true,Hard=true},
+    {name="Yoriichi",zone="lua_garganta",area="Natagumo / Sun",hero="Rimuru",x=2,Hard=true},
+    {name="Kokushibo",zone="lua_garganta",area="Natagumo / Moon",hero="Rimuru",x=6,Hard=true}
+  }
+  function control.raidMap(id,name)
+    for _,r in ipairs(control.raids) do
+      if id==r.zone and (not name or r.name==name) then return r end
+    end
+  end
+  function control.localRaid()
+    if not workspace or not workspace.FindFirstChild then return end
+    for _,r in ipairs(control.raids) do
+      if workspace:FindFirstChild("Mapa3D_"..r.zone) then return r end
+    end
+  end
+  local entrances={
+    route11={x=22,y=19,to="itachi_garganta",rift=true,dir="up"},
+    dio_hall={x=7,y=4,to="dio_garganta",rift=true,dir="up"},
+    natagumo_caverna={x=28,y=1,to="lua_garganta",rift=true,dir="up"}
+  }
+  local function edges(id,md)
+    local out={}
+    for _,list in ipairs({md.exits or {},md.warps or {}}) do
+      for _,v in ipairs(list) do if v.to and v.to~=id then out[#out+1]=v end end
+    end
+    for _,v in ipairs(md.signs or {}) do
+      if id=="route10" and v.id=="r10_garganta" and v.x==25 and v.y==2 then
+        out[#out+1]={x=25,y=2,to="r10_garganta",rift=true,dir="up"}
+      end
+      if (id=="ua" and v.id=="ua_onibus") or (id=="usj_fora" and v.id=="usj_onibus") then
+        out[#out+1]={x=v.x,y=v.y,to=id=="ua" and "usj_fora" or "ua",bus=true,dir=id=="ua" and "right" or "up"}
+      end
+    end
+    -- These north exits are only listed on the return map. Normal walking
+    -- still requires the game to have opened the trail.
+    if id=="glicinias" then
+      for _,v in ipairs(md.signs or {}) do
+        if v.id=="trilha_antiga" and v.y==2 then out[#out+1]={x=v.x,y=0,to="route11",dir="up",span=3} end
+      end
+    elseif id=="route11" then
+      for x=15,16 do out[#out+1]={x=x,y=0,to="natagumo",dir="up"} end
+    end
+    if entrances[id] then out[#out+1]=entrances[id] end
+    return out
+  end
+  control.zoneEdges=edges
+  function control.routes(maps,origins,start,skip)
+    local dist,first,q={[start]=0},{},{start}
+    local i=1
+    while i<=#q do
+      local id=q[i] i=i+1
+      for _,v in ipairs(edges(id,maps[id])) do
+        local to=v.to
+        if maps[to] and origins[to] and not dist[to] and not (skip and skip[id.."/"..to]) then
+          dist[to]=dist[id]+1 first[to]=first[id] or to q[#q+1]=to
+        end
+      end
+    end
+    return dist,first
+  end
+  local function here(maps,test)
+    for _,m in ipairs(workspace:GetChildren()) do
+      local id=m.Name:match("^Mapa3D_(.+)")
+      if id and maps[id] and test(id) then return id end
+    end
+  end
+  function control.zoneList()
+    local a=game.ReplicatedStorage.AventuraAnime
+    local maps,origins=require(a.MapData),require(a.Client.Overworld3D).ORIGIN
+    local pos=LP.Character.HumanoidRootPart.Position
+    local id=here(maps,function(k) return origins[k] and (pos-origins[k]).Magnitude<500 end)
+    if not id then return {}, "Waiting for map" end
+    return control.zoneCatalog(maps,origins,id),maps[id].title or id
+  end
+  function control.nearestCenter(rows,skip)
+    local best
+    for _,row in ipairs(rows) do
+      if row.n and row.id:match("^center_") and not (skip and skip[row.id]) and
+        (not best or row.n<best.n or (row.n==best.n and row.id<best.id)) then best=row end
+    end
+    return best
+  end
+  function control.zoneCatalog(maps,origins,id)
+    local list={}
+    local dist=control.routes(maps,origins,id)
+    local names={r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
+    for k,d in pairs(maps) do
+      if type(d)=="table" then
+        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],alias=d.title or ""}
+      end
+    end
+    table.sort(list,function(a,b)
+      if a.n~=b.n then return (a.n or math.huge)<(b.n or math.huge) end
+      if a.title~=b.title then return a.title<b.title end
+      return a.id<b.id
+    end)
+    return list
+  end
+  -- Test one directional connection at a time. Only real arrivals mark progress.
+  function control.surveyNext(maps,origins,start,survey)
+    local back,links={},{}
+    for k,d in pairs(maps) do
+      links[k]={}
+      for _,e in ipairs(edges(k,d)) do
+        local j=e.to
+        if maps[j] and origins[j] and not e.rift and not survey.skip[k.."/"..j] then
+          links[k][j]=true
+          back[j]=back[j] or {}
+          back[j][k]=true
+        end
+      end
+    end
+    local home,queue={[start]=true},{start}
+    for _,k in ipairs(queue) do
+      for j in pairs(back[k] or {}) do
+        if not home[j] then home[j]=true queue[#queue+1]=j end
+      end
+    end
+    -- Exhaust outdoor routes first. An interior can only be a transit step.
+    local first,dist,closed={[start]=start},{[start]=0},{}
+    local best,cost
+    local weight=#queue+1
+    while true do
+      local k
+      for id,d in pairs(dist) do
+        if not closed[id] and (not k or d<dist[k] or (d==dist[k] and id<k)) then k=id end
+      end
+      if not k then break end
+      closed[k]=true
+      for j in pairs(links[k]) do
+        if home[j] then
+          local step=k==start and j or first[k]
+          local d=dist[k]+1+(maps[j].indoor and weight or 0)
+          if not dist[j] or d<dist[j] or (d==dist[j] and step<first[j]) then
+            dist[j]=d first[j]=step
+          end
+          local fresh=j~=start and not survey.seen[j]
+          local crossing=not maps[k].indoor and not survey.done[k.."/"..j] and dist[k]<weight
+          local target=not maps[j].indoor and (fresh or crossing)
+          if survey.centers then target=j~=start and j:match("^center_") and not survey.centers[j] end
+          if target then
+            local score=d*2+(fresh and 0 or 3)
+            if not cost or score<cost or (score==cost and step<best) then best,cost=step,score end
+          end
+        end
+      end
+    end
+    return best
+  end
+  function control.beginSurvey(centers)
+    if control.travel or control.farm or control.rift or questOn then return false end
+    local s={done={},seen={},skip={},attempts={},count=0}
+    if centers then
+      s.centers={}
+      for k in pairs(matchup.history.nurses or {}) do s.centers[k]=true end
+    end
+    for k in pairs(matchup.history.visited or {}) do s.seen[k]=true end
+    for k in pairs(matchup.history.crossings or {}) do
+      local pair=k:match("^([^/]+/[^/]+)/")
+      if pair then s.done[pair]=true end
+    end
+    if not enabled then enable(true) end
+    control.travel={survey=s,title="Route survey",at=0,fail=0,steps=0,skip=s.skip}
+    control.travelBtn.Text="Stop mapping"
+    control.travelDetail.Text="Checking routes"
+    return true
+  end
+  function control.stopTravel(msg)
+    if not control.travel then return end
+    if control.travel.hunt then control.stopHunt() end
+    control.travel=nil
+    if control.paintRaidPage then control.paintRaidPage() end
+    control.travelBtn.Text="Zone Travel" control.travelBtn.TextColor3=mint
+    control.travelDetail.Text=msg or "Travel cancelled"
+    if msg then show(msg) log(msg) end
+  end
+  function control.startTravel(row)
+    if row.n==nil or (row.n==0 and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
+    if control.travel then control.stopTravel() end
+    if questOn then setQuest(false) end
+    if control.farm then control.setFarm(false) end
+    if control.rift then control.setRift(false) end
+    if not enabled then enable(true) end
+    control.travel={goal=row.id,title=row.title,at=0,fail=0,steps=0,skip={}}
+    control.travelBtn.Text="Cancel travel" control.travelBtn.TextColor3=ink
+    control.travelDetail.Text="To "..row.title
+    log("Zone Travel: "..row.title.." / "..row.id)
+  end
+  function control.portalText(box)
+    local parts={}
+    for _,layer in ipairs(box:GetDescendants()) do
+      if layer.Name=="Miolo" and visible(layer) then table.insert(parts,letters(layer)) end
+    end
+    return table.concat(parts,",")
+  end
+  function control.busQuestion(dest,msg)
+    return (dest=="ua" and msg=="backtoua") or (dest=="usj_fora" and msg=="totheusj")
+  end
+  function control.wisteriaFare(panel)
+    local named,pay=false,nil
+    for _,v in ipairs(panel:GetDescendants()) do
+      if visible(v) then
+        if v.Name=="Miolo" and letters(v)=="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67" then named=true end
+        if v:IsA("GuiButton") and ready(v) and letters(v)=="192:67,1:67,309:67,396:67,297:94,335:67,335:67,335:67" then pay=v end
+      end
+    end
+    return named and pay
+  end
+  function control.itachiTransfer(t,allowed,report,id,md,onMap,walk,tile,key)
+    local d=getCanvas().Dialog
+    local function valid() return allowed() and t==control.travel and onMap(id) and not control.purchaseHold end
+    local function pad() return visible(d:FindFirstChild("FastTravel")) end
+    if not pad() then
+      local x,y
+      for _,v in ipairs(md.triggers or {}) do
+        if v.id=="link_portal" and (not y or v.y>y or (v.y==y and v.x>x)) then x,y=v.x,v.y end
+      end
+      if not x then return "No transfer pad" end
+      report("Walking to the Center portal")
+      local ok,why=walk(id,tile(id,x,y+1),Enum.KeyCode.W)
+      if not ok and not pad() then return why end
+      if not pad() then key(Enum.KeyCode.W,.38,function() return valid() and not pad() and not chestBlocked() end) end
+      task.wait(.4)
+    end
+    if not valid() then return "Interrupted" end
+    if not pad() then return "Portal not open" end
+    local function tap(b)
+      if not valid() or not b or not ready(b) or control.pointerBusy() then return false end
+      local pos=b.AbsolutePosition+b.AbsoluteSize*.5+GuiService:GetGuiInset()
+      control.movePointer(pos.X,pos.Y,b) task.wait(.08)
+      if not valid() or not ready(b) then return false end
+      local up=control.mouse(pos.X,pos.Y,true,nil,b)
+      task.wait(.07) up() task.wait(.48)
+      return true
+    end
+    local function transfer()
+      if visible(d:FindFirstChild("Confirmar")) or not tap(d.FastTravel:FindFirstChild("center_glicinias",true)) then return "Check Wisteria portal" end
+      local panel=d:FindFirstChild("Confirmar")
+      if not visible(panel) then return "Check Wisteria destination" end
+      local pay=control.wisteriaFare(panel)
+      if not pay or t.paid then return "Check Wisteria fare" end
+      t.paid=true
+      if not tap(pay) then return "Transfer interrupted" end
+      for i=1,70 do
+        if not allowed() then return "Interrupted" end
+        if onMap("center_glicinias") then return "transferred" end
+        task.wait(.15)
+      end
+      return "Check transfer arrival"
+    end
+    local was=gui.Enabled gui.Enabled=false
+    local ok,msg=pcall(transfer)
+    if was and alive then gui.Enabled=true end
+    return ok and msg or "Check transfer menu"
+  end
+  function control.travelWalk(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
+    local t=control.travel
+    local id=here(maps,function(k) return origins[k] and onMap(k) end)
+    if not id then return "Waiting for map" end
+    if t.survey then
+      local a=t.survey
+      a.seen[id]=true
+      if a.centers and id:match("^center_") and not a.centers[id] then
+        control.travelDetail.Text="Nurse / "..id
+        local ok,why=nurseTrip(allowed,report)
+        if not allowed() then return "Interrupted" end
+        if not ok then return "Nurse unconfirmed" end
+        a.centers[id]=true
+        t.goal=nil
+        log("Nurse confirmed / "..id)
+      end
+      if not t.goal or t.source~=id then
+        t.source=id
+        t.goal=control.surveyNext(maps,origins,id,a)
+        if not t.goal then return a.centers and "No reachable nurses left" or "No more round trips" end
+        t.title=maps[t.goal].title or t.goal
+        t.edge=id.."/"..t.goal
+        a.attempts[t.edge]=(a.attempts[t.edge] or 0)+1
+        if a.attempts[t.edge]>12 then return "Repeated route" end
+        control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
+      end
+    end
+    if id==t.goal and t.hunt then
+      local pos=root.Position-origins[id]
+      report("Approaching grass in "..t.title)
+      return control.huntWalk(t,maps[id],math.floor(pos.X/4),math.floor(pos.Z/4),plan,walk,tile,allowed)
+    end
+    if id==t.goal and t.transfer then
+      return control.itachiTransfer(t,allowed,report,id,maps[id],onMap,walk,tile,key)
+    end
+    if id==t.goal then
+      local target=control.raidMap(id,t.raid)
+      if target then
+        local pos=root.Position-origins[id]
+        local x=math.floor(pos.X/4)==target.x+1 and target.x+1 or target.x
+        report("Walking to "..target.name.." rift")
+        local ok,why=walk(id,tile(id,x,2),Enum.KeyCode.W)
+        if not ok then return why or "Interrupted" end
+        local c=getCanvas()
+        if not visible(c and c:FindFirstChild("AvisoInteracao")) then
+          key(Enum.KeyCode.W,.07,function() return onMap(id) and not chestBlocked() end)
+          task.wait(.2)
+        end
+        if not visible(c and c:FindFirstChild("AvisoInteracao")) then return "Rift prompt missing" end
+      end
+      return "arrived"
+    end
+    local dist,first=control.routes(maps,origins,id,t.skip)
+    local dest=first[t.goal]
+    if not dest then return "No open route" end
+    local md=maps[id]
+    local pos=root.Position-origins[id]
+    local x,y=math.floor(pos.X/4),math.floor(pos.Z/4)
+    local best
+    t.edge=id.."/"..dest
+    for _,v in ipairs(edges(id,md)) do
+      if v.to==dest then
+        for _,d in ipairs(dirs) do
+          local span=v.span or (id=="ua" and dest=="ua_oficina" and d[3]=="up") and 2 or 1
+          local ax,ay=v.x-span*d[1],v.y-span*d[2]
+          if (not (v.rift or v.span) or d[3]=="up") and ax>=0 and ay>=0 and ax<md.w and ay<md.h then
+            local path=plan(md,x,y,ax,ay,{})
+            -- plan already retries with trainers, then grass, before returning nil.
+            if path then
+              local cost=#path+(d[3]==v.dir and 0 or 1000)-matchup.history:gateBonus(id,dest,v.x,v.y)
+              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,rift=v.rift,span=span} end
+            end
+          end
+        end
+      end
+    end
+    if not best then return "Path blocked" end
+    if best.rift and id=="route10" and x>=27 and y>=10 and y<=22 then
+      local ax,ay=27,17
+      if x>=38 then ax=x end
+      if (x~=ax or y~=ay) and (x>27 or y>17) and plan(md,x,y,ax,ay,{}) then
+        report("Crossing Route 10 bridge")
+        local ok,why=walk(id,tile(id,ax,ay))
+        if not ok then return why or "Interrupted" end
+      end
+    end
+    report(dist[t.goal].." left / "..(maps[dest].title or dest))
+    local ok,why=walk(id,tile(id,best.x,best.y),best.key)
+    if not ok or not allowed() or chestBlocked() then return why or "Interrupted" end
+    if best.bus or best.rift then
+      local function idle() return onMap(id) and not chestBlocked() end
+      if not key(best.key,.09,idle) or not key(Enum.KeyCode.E,.08,idle) then return "Interrupted" end
+      local intro=0
+      for i=1,65 do
+        if not allowed() then return "Interrupted" end
+        if onMap(dest) then return "entered" end
+        local c=getCanvas()
+        local d=c and c:FindFirstChild("Dialog")
+        local choice=d and d:FindFirstChild("Escolha")
+        local menu=choice and choice:FindFirstChild("Menu")
+        local dia=d and d:FindFirstChild("Dialogo")
+        local box=dia and dia:FindFirstChild("Caixa")
+        if best.rift and visible(box) and not visible(menu) and i>=12 and i>=intro then
+          local message=matchup.history:raidDecode(control.portalText(box)):lower():gsub("[^a-z]","")
+          if message:find("arifttearsthroughtheair",1,true) then
+            intro=i+10
+            key(Enum.KeyCode.E,.07,function() return onMap(id) and visible(box) and not visible(menu) end)
+          end
+        elseif visible(menu) and visible(box) then
+          local msg=matchup.history:raidDecode(control.portalText(box)):lower():gsub("[^a-z]","")
+          local opts=buttons(menu)
+          msg=msg:gsub("^edison","")
+          local rift=best.rift and control.raidMap(dest) and (msg=="arifttearsthroughtheairstepinside" or msg=="stepinside" or msg=="arifttearsthroughtheairacoldheavychakrapoursoutstepinside") and control.portalText(box):sub(-6)=="309:94"
+          if (rift or (best.bus and control.busQuestion(dest,msg))) and #opts==2 and ready(opts[1])
+            and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+            local xy=opts[1].AbsolutePosition+opts[1].AbsoluteSize*.5+GuiService:GetGuiInset()
+            if allowed() and onMap(id) and ready(opts[1]) then
+              local release=control.mouse(xy.X,xy.Y,false,nil,opts[1])
+              task.wait(.08) release()
+              for i=1,40 do
+                if not allowed() then return "Interrupted" end
+                if onMap(dest) then return "entered" end
+                task.wait(.1)
+              end
+            end
+            return "Interrupted"
+          end
+        end
+        task.wait(.1)
+      end
+    elseif cross(id,dest,best.key,best.span) then return "entered" end
+    return chestBlocked() and "Interrupted" or "Exit blocked"
+  end
+  function control.runTravel()
+    local t=control.travel
+    if not t or chestBlocked() then return false end
+    if chestBusy or os.clock()<t.at then return true end
+    local char,token=LP.Character,epoch
+    local function allowed()
+      return alive and enabled and token==epoch and t==control.travel and char and char==LP.Character and not UIS:GetFocusedTextBox()
+    end
+    if not allowed() then return true end
+    questBusy=true
+    task.spawn(function()
+      local ok,msg=pcall(nurseTrip,allowed,function(note) if allowed() then show(note) end end,control.travelWalk)
+      questBusy=false
+      if not allowed() then return end
+      t.at=os.clock()+.45
+      if t.edge and msg~="Interrupted" then
+        matchup.history:event("zone_route",{zoneSchema=1,edge=t.edge,goal=t.goal,result=ok and msg or "error",tries=t.fail+1})
+      end
+      if not ok then log("Route error: "..tostring(msg)) control.stopTravel("Travel stopped / route error")
+      elseif t.survey and msg~="Interrupted" then
+        local a=t.survey
+        if msg=="entered" then
+          a.done[t.edge]=true a.count=a.count+1
+          t.goal=nil t.fail=0 t.at=os.clock()+.85
+        elseif msg=="Nurse unconfirmed" or msg=="No reachable nurses left" or msg=="No more round trips" or msg=="Repeated route" or not t.edge then
+          control.stopTravel("Mapping / "..tostring(msg))
+        else
+          t.fail=t.fail+1
+          if t.fail>=2 then
+            log("Mapping skipped "..t.edge.." / "..tostring(msg))
+            a.skip[t.edge]=true t.goal=nil t.fail=0
+          end
+          t.at=os.clock()+1
+        end
+      elseif msg=="transferred" and t.transfer then
+        t.goal=t.transfer t.transfer=nil t.title="Itachi" t.fail=0 t.skip={} t.edge=nil t.at=os.clock()+1
+        control.travelDetail.Text="To Itachi via Route 11"
+        log("Arrived in Wisteria / continuing to Itachi")
+      elseif t.transfer and msg and (t.paid or msg:find("^Check ")) then
+        control.stopTravel(msg) log(msg)
+      elseif msg=="arrived" then
+        local target=t.hunt
+        t.hunt=nil
+        control.stopTravel("Arrived in "..t.title)
+        if t.nearest then
+          enable(false) show("Arrived in "..t.title)
+        end
+        if target and control.collection.active and control.collection.ready then
+          control.hunt=nil
+          control.setFarm(true) control.hunt=target control.refreshDex(true)
+        elseif target then
+          control.stopHunt() enable(false) show("Refresh Caught before hunting")
+        end
+        if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
+      elseif msg=="entered" then
+        t.steps=t.steps+1 t.fail=0
+        if t.steps>80 then control.stopTravel("Travel stopped / route loop") end
+      elseif msg~="Interrupted" then
+        t.fail=t.fail+1
+        if t.fail==2 and t.edge then t.skip[t.edge]=true end
+        if t.fail>=4 or msg=="No open route" or msg=="No safe grass route" then
+          if t.hunt then
+            local skipped=t.huntSkip or {}
+            skipped[t.hunt.id.."/"..t.hunt.area]=true
+            local n=0 for _ in pairs(skipped) do n=n+1 end
+            control.stopTravel("Hunt route blocked / "..t.title)
+            if n<3 then control.beginHunt(true,skipped)
+            else enable(false) show("Three hunt routes blocked. Check map.") end
+          else control.stopTravel("Travel stopped / "..tostring(msg)) end
+        else show("Rechecking route") t.at=os.clock()+1 end
+      end
+    end)
+    return true
+  end
+end
+control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
+function control.setFarm(on)
+  if control.hunt then control.stopHunt() end
+  if not on and control.ev then control.ev=nil control.paintEV() end
+  if on and control.travel then control.stopTravel() end
+  if on and control.rift then control.setRift(false) end
+  control.stalls,control.retryAt=0,0
+  control.farm=on
+  control.lane=nil control.returning=nil
+  control.farmButton.Text=on and "Auto Farm: On  [F6]" or "Auto Farm: Off  [F6]"
+  control.farmButton.TextColor3=on and mint or ink
+  if on then
+    if questOn then setQuest(false) end
+    if enabled then show("Finding a wild encounter lane") end
+  end
+  log(on and "Farm: wild encounters only" or "Farm off")
+end
+control.farmButton.MouseButton1Click:Connect(function() control.setFarm(not control.farm) end)
