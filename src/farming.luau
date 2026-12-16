@@ -63,7 +63,7 @@ function control.patrol(allowed,report,maps,origins,root,onMap,plan,walk,tile,ke
       if not lane or across~=lane.row or along<lane.left or along>lane.right
         or fresh.vertical~=lane.vertical or fresh.left>lane.left or fresh.right<lane.right then
         lane=fresh lane.zone=zone control.lane=lane
-        log(("Grass only: %s %d, tiles %d to %d"):format(lane.vertical and "column" or "row",lane.row,lane.left,lane.right))
+        log(("Farm lane: %s %d, tiles %d to %d"):format(lane.vertical and "column" or "row",lane.row,lane.left,lane.right))
       end
       -- Leave a braking tile at each end on longer strips. Never pathfind off the strip.
       local pad=lane.right-lane.left>=4 and 1 or 0
@@ -85,7 +85,7 @@ function control.patrol(allowed,report,maps,origins,root,onMap,plan,walk,tile,ke
         if forward then return a<hi+.12 end
         return a>lo+.88
       end
-      report(forward and "Farming grass  >" or "Farming grass  <")
+      report((md.cave and not (md.grass or ""):find("1",1,true) and "Farming floor" or "Farming grass")..(forward and "  >" or "  <"))
       if not key(code,1,moving) then return "Interrupted" end
       if not allowed() or not onMap(zone) or chestBlocked() then return "Interrupted" end
       local a,b=position()
@@ -105,6 +105,10 @@ function matchup.farmResult(h)
   if not control.farm or not control.lane then return end
   if h.result~="loss" and (not h.wild or h.mode~="wild") then return end
   local area=control.lane
+  if control.hunt and not control.areaPick and h.wild and h.mode=="wild" then
+    if h.result=="caught" then control.dryBattles=0
+    elseif h.result=="win" then control.dryBattles=(control.dryBattles or 0)+1 end
+  end
   if h.result=="loss" then
     control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
@@ -357,7 +361,18 @@ function control.runFarm()
   end
   if control.hunt and control.farm and not control.moving and not control.capture and not questBusy and not chestBusy and not matchup.history.active and not chestBlocked() then
     if control.justCaught then return false end
-    if control.huntComplete() then
+    if not control.returning and not control.areaPick and (control.dryBattles or 0)>=32 then
+      local z=control.hunt
+      local skip=control.huntSkip or {}
+      skip[z.id.."/"..z.area]=true
+      local ok,nextArea=pcall(control.huntData,skip)
+      control.dryBattles=0
+      if ok and nextArea then
+        log("Rotating after 32 battles without a catch")
+        control.beginHunt(true,skip) return true
+      end
+    end
+    if not control.returning and control.huntComplete() then
       if control.batch then
         local ok,rows=pcall(control.zoneList)
         local row=ok and control.nearestCenter(rows)
@@ -372,7 +387,7 @@ function control.runFarm()
       end
       if control.areaPick then
         control.setFarm(false) enable(false) show("Selected area complete")
-      else control.beginHunt(true) end
+      else control.beginHunt(true,control.huntSkip) end
       return true
     end
   end

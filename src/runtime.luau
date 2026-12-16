@@ -9,7 +9,8 @@ local loopConn=RunService.Heartbeat:Connect(function()
     show("Player changed. Reload to sync the new Dex.")
     return
   end
-  if enabled and not control.pointerBusy() and (control.travel or control.farm or questOn or control.rift or control.purchaseHold) and control.purchaseStep() then return end
+  if (enabled or control.purchaseHold or control.dexScanning) and control.purchaseStep() then return end
+  if control.dexScanning then return end
   if os.clock()>=(control.maintenanceAt or 0) then
     control.maintenanceAt=os.clock()+1
     if prefs.page=="Store" then control.paintStore() end

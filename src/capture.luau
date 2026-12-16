@@ -192,6 +192,7 @@ function control.storeCatch(c)
   if not control.capture then return true end
 end
 function control.collectWild(scene,foe,rare)
+  if matchup.history and matchup.history.scene==scene and matchup.history.mode=="trainer" then return end
   local u=control.collection
   local id=control.collectID(foe)
   if not u.ready or not id then return "Check Dex or wild identity" end
@@ -199,7 +200,7 @@ function control.collectWild(scene,foe,rare)
     if rare then return "Rare on Center trip. Review manually." end
     return
   end
-  if control.hunt and (not control.farm or not control.hunt.weights[id] or
+  if control.hunt and (not control.farm or control.returning or
       control.batch and control.batch.target and control.batch.target~=id) then
     if rare then return "Rare outside hunt target. Review manually." end
     return

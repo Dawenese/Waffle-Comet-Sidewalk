@@ -214,10 +214,31 @@ function control.requestOrganize(inspect,resume)
   end)
 end
 -- Exclude NPCs, signs, trainer sightlines, story triggers, doors and exits.
+-- Cave maps roll encounters on walkable floor, including designated street tables.
+function control.wildTile(md,i)
+  if (md.grass or ""):sub(i,i)=="1" then return true end
+  if not md.cave or (md.grass or ""):find("1",1,true) or md.solid:sub(i,i)~="0" then return false end
+  local area=(md.zones or ""):sub(i,i)
+  if area=="" then return #(md.encounters or {})>0 end
+  return area~="0" and md.tables and md.tables[area]~=nil
+end
+control.sources={
+  broly="Alpha / Forest Depths",grimmjow="Alpha / Forest of Menos",hanami="Alpha / Witches' Forest",
+  luffy="Research 74 / East Mangrove",naruto="Research 82 / Wisteria Forest",goku="Research 92 / Route 05",
+  gojo_shinjuku="Store / paid",sukuna_heian="Store / paid",monet="Holiday bundle",
+  michikatsu="Raid boss / reward unknown",yoriichi="Raid boss / reward unknown",kizaru="Boss / reward unknown"
+}
+function control.bonusWild(zone,area,add)
+  local fixed={menos_fundo="broly",menos_2="grimmjow",bosque_bruxas="hanami"}
+  local research={sab_mangue="luffy",route02="naruto",route05="goku"}
+  if fixed[zone] then add(fixed[zone],"Alpha") end
+  local starter=research[zone]
+  if starter and control.unlocks and control.unlocks[starter] then add(starter,"Research") end
+end
 function control.findLane(md,x,z,wantedArea)
   local w=md.w
   local ban={}
-  if type(md.grass)~="string" or #md.grass~=w*md.h then return end
+  if not md.cave and (type(md.grass)~="string" or #md.grass~=w*md.h) then return end
   for _,group in ipairs({"npcs","triggers","exits","warps","signs"}) do
     for _,v in ipairs(md[group] or {}) do ban[v.y*w+v.x+1]=true end
   end
@@ -233,7 +254,7 @@ function control.findLane(md,x,z,wantedArea)
   local function wild(i,j)
     if not open(i,j) then return false end
     local k=j*w+i+1
-    if nearby[k] or md.grass:sub(k,k)~="1" then return false end
+    if nearby[k] or not control.wildTile(md,k) then return false end
     local area=(md.zones or ""):sub(k,k)
     if wantedArea and (area=="" and "0" or area)~=wantedArea then return false end
     if area~="" and area~="0" then return md.tables and md.tables[area]~=nil end
@@ -257,24 +278,45 @@ end
 -- Build a local encounter index. A distinct encounter table is a separate farm area.
 function control.huntIndex(maps,species)
   local index={zones={},byId={}}
-  for id,sp in pairs(species) do index.byId[id]={id=id,name=sp.name or id,locations={}} end
+  local numbered=false
+  for _,sp in pairs(species) do if sp.dexNo then numbered=true break end end
+  for id,sp in pairs(species) do
+    if sp.dexNo or not numbered then
+      index.byId[id]={id=id,name=sp.name or id,locations={},source=control.sources[id]}
+    end
+  end
   for zone,md in pairs(maps) do
-    if type(md)=="table" and type(md.grass)=="string" and md.grass:find("1",1,true) and md.w and md.h and md.solid then
+    if type(md)=="table" and md.w and md.h and md.solid and (md.cave or (md.grass or ""):find("1",1,true)) then
       local areas={}
-      for k=1,#md.grass do
-        if md.grass:sub(k,k)=="1" then
+      for k=1,md.w*md.h do
+        if control.wildTile(md,k) then
           local a=(md.zones or ""):sub(k,k)
           if a=="" then a="0" end
-          if areas[a]==nil then
+          if not areas[a] then
             local entries=a=="0" and md.encounters or (md.tables or {})[a]
-            local row={id=zone,area=a,title=md.title or zone,weights={},total=0}
+            local row={id=zone,area=a,title=md.title or zone,weights={},extra={},total=0}
             for _,e in ipairs(entries or {}) do
               local weight=tonumber(e.w) or 0
               if weight>0 and index.byId[e.species] then
                 row.weights[e.species]=(row.weights[e.species] or 0)+weight
                 row.total=row.total+weight
+                if e.min and e.max then
+                  row.low=math.min(row.low or e.min,e.min)
+                  row.high=math.max(row.high or e.max,e.max)
+                end
               end
             end
+            local function add(id,method)
+              if index.byId[id] and not row.weights[id] then
+                row.weights[id]=0 row.extra[id]=method
+              end
+            end
+            if a~="0" then
+              for _,e in ipairs(md.encounters or {}) do
+                if (e.w or 0)>0 then add(e.species,"Map") end
+              end
+            end
+            control.bonusWild(zone,a,add)
             for id in pairs(row.weights) do
               local item=index.byId[id]
               item.sighting=item.sighting or row.title
@@ -301,9 +343,15 @@ function control.huntRank(index,owned,dist,skip)
   for _,z in ipairs(index.zones) do
     z.n=dist[z.id]
     local missing=0
-    for id,n in pairs(z.weights) do if not owned[id] then missing=missing+n end end
+    z.bonus=false
+    for id,n in pairs(z.weights) do
+      if not owned[id] then
+        missing=missing+n
+        if n==0 then z.bonus=true end
+      end
+    end
     z.chance=missing/z.total
-    z.score=z.n and z.chance/(1+.08*z.n) or 0
+    z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
     if z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
@@ -313,10 +361,10 @@ function control.huntRank(index,owned,dist,skip)
       for _,z in ipairs(item.locations) do
         local rate=z.weights[id]/z.total
         if not spot or (z.n and not spot.n) or ((z.n~=nil)==(spot.n~=nil) and rate>spot.rate) then
-          spot={title=z.title,n=z.n,rate=rate,area=z.area}
+          spot={title=z.title,n=z.n,rate=rate,area=z.area,method=z.extra and z.extra[id]}
         end
       end
-      table.insert(list,{name=item.name,id=id,spot=spot,sighting=item.sighting})
+      table.insert(list,{name=item.name,id=id,spot=spot,source=item.source,sighting=item.sighting})
     end
   end
   table.sort(list,function(a,b) return a.name<b.name or (a.name==b.name and a.id<b.id) end)
@@ -333,8 +381,8 @@ end
 function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
   local area=t.hunt.area
   local choices={}
-  for i=1,#md.grass do
-    if md.grass:sub(i,i)=="1" then
+  for i=1,md.w*md.h do
+    if control.wildTile(md,i) then
       local a=(md.zones or ""):sub(i,i)
       if a==area or (area=="0" and a=="") then
         local u,v=(i-1)%md.w,math.floor((i-1)/md.w)
@@ -371,9 +419,117 @@ function control.stopHunt()
   end
   if control.refreshDex then control.refreshDex(false) end
 end
+-- Scan the current player's rewards and caught cards before selecting a route.
+function control.readUnlocks(menu)
+  local ids={["175:0,417:0,428:0,394:0,87:0,346:0,402:0,402:0,464:0"]="luffy",
+    ["175:0,417:0,428:0,394:0,103:0,285:0,332:0,346:0,433:0,324:0"]="naruto",
+    ["175:0,417:0,428:0,394:0,49:0,324:0,421:0,346:0"]="goku"}
+  local result={}
+  for _,row in ipairs(menu:GetDescendants()) do
+    if row.Name:match("^Recompensa%d+$") and visible(row) then
+      local id,open
+      for _,layer in ipairs(row:GetDescendants()) do
+        if layer.Name=="Miolo" and visible(layer) then
+          local sig=letters(layer)
+          id=ids[sig] or id
+          if sig=="159:0,316:0,428:0,324:0,293:0,421:0,300:0,394:0" then open=true end
+          if sig=="87:0,324:0,293:0,421:0,300:0,394:0" then open=false end
+        end
+      end
+      if id then result[id]=open end
+    end
+  end
+  if next(result) then control.unlocks=result control.huntCache=nil end
+end
+function control.syncAndHunt()
+  if control.dexScanning then enable(false) return end
+  if control.travel or control.farm or control.rift or control.sorting or control.moving or questBusy or chestBusy or control.capture or matchup.history.active or chestBlocked() then
+    show("Finish the battle or close game menus first") return
+  end
+  if not enabled then enable(true) end
+  local token=epoch
+  control.dexScanning=true
+  local function check()
+    assert(alive and enabled and token==epoch and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen,"Scan interrupted")
+  end
+  local function scan()
+    check()
+    local menu=getCanvas().Menu
+    local function key(k)
+      check() local up=control.key(k) task.wait(.08) up() task.wait(.42) check()
+    end
+    local function tap(name)
+      local b
+      for i=1,16 do
+        check() b=menu:FindFirstChild(name,true)
+        if ready(b) then break end
+        task.wait(.1)
+      end
+      assert(ready(b),"Missing "..name)
+      local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+      local pt=xy+GuiService:GetGuiInset()
+      control.movePointer(pt.X,pt.Y,b) task.wait(.08) check()
+      assert(ready(b) and control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear","Check "..name)
+      local up=control.mouse(pt.X,pt.Y,true,nil,b)
+      task.wait(.08) up() task.wait(.65) check()
+    end
+    show("Reading Dex rewards")
+    key(Enum.KeyCode.Tab) tap("Op_dex")
+    if visible(menu:FindFirstChild("U5_recompensas",true)) then
+      tap("U5_recompensas")
+      control.readUnlocks(menu)
+      key(Enum.KeyCode.X)
+    end
+    tap("U5_lista") tap("Filtro_caught")
+    local u=control.collection
+    u.total=nil u.ready=false
+    local back=false
+    for i=1,32 do
+      local previous=u.scanned
+      for attempt=1,5 do
+        check()
+        control.syncCaught(menu)
+        if u.ready or u.scanned>previous then break end
+        task.wait(.16)
+      end
+      if u.ready then break end
+      show("Reading Caught "..u.scanned.."/"..(u.total or "?"))
+      -- Under load the next button may skip a page. Sweep back from the
+      -- final card instead of repeatedly clicking the disabled next arrow.
+      if visible(menu:FindFirstChild("Entrada_1",true)) then back=false
+      elseif u.total and visible(menu:FindFirstChild("Entrada_"..u.total,true)) then back=true end
+      tap(back and "PagAnterior" or "PagSeguinte")
+    end
+    assert(u.ready,"Incomplete Caught pages")
+    for i=1,4 do
+      if not visible(menu:FindFirstChild("AnimonDex2")) and not visible(menu:FindFirstChild("U5_close",true)) and not visible(menu:FindFirstChild("Op_party",true)) then break end
+      key(Enum.KeyCode.X)
+    end
+    assert(not chestBlocked(),"Close game menus")
+  end
+  task.spawn(function()
+    task.wait(.35)
+    local was=frame.Visible
+    frame.Visible=false
+    local ok,err=pcall(scan)
+    control.dexScanning=nil
+    if not alive then return end
+    frame.Visible=was
+    if epoch~=token or not enabled then return end
+    if not ok then enable(false) show("Dex / "..tostring(err):sub(-46)) log(tostring(err)) return end
+    local pick=control.areaPick
+    if pick then
+      control.huntData()
+      for _,z in ipairs(control.huntCache.zones) do
+        if z.id==pick.id and z.area==pick.area then control.areaPick=z break end
+      end
+    end
+    control.beginHunt(false)
+  end)
+end
 function control.beginHunt(auto,skipped)
   local u=control.collection
-  if not u.ready then show("Sync Dex > Entries > Caught first") return end
+  if not u.ready then control.syncAndHunt() return end
   if control.sorting or control.capture or matchup.history.active or control.rift or control.ev or control.moving or questBusy or chestBusy or control.purchaseHold or chestBlocked() then
     show("Wait for idle or stop the active mode") return
   end
@@ -381,12 +537,14 @@ function control.beginHunt(auto,skipped)
   if ok and control.areaPick then
     spot=control.areaPick
     if not spot.n or skipped then enable(false) show("Selected area route blocked") return end
-    if spot.chance==0 and not control.targetPick and not control.batchLimit then show("All species here already caught") return end
+    if spot.chance==0 and not spot.bonus and not control.targetPick and not control.batchLimit then enable(false) show("Area complete. Choose another or IV hunt.") return end
   end
   if not ok or not spot then
-    if auto then control.setFarm(false) enable(false) end
-    show(ok and "No reachable missing grass species" or "Map unavailable") return
+    if auto then control.setFarm(false) end enable(false)
+    show(ok and "No reachable missing wild species" or "Map unavailable") return
   end
+  control.huntSkip=skipped or {}
+  control.dryBattles=0
   control.startTravel({id=spot.id,title=spot.title,n=spot.n,hunt=true})
   control.beforeHunt=u.active
   u.active=true control.paintCatch()

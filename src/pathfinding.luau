@@ -36,6 +36,13 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
         for _,o in ipairs(md[group] or {}) do
             local story=mission and mission~=control.patrol and md.name=="hosu" and group=="triggers"
               and (o.id=="hosu_vis1" or o.id=="hosu_vis2" or o.id=="hosu_vis4" or o.id=="hosu_praca" or o.id=="hosu_beco")
+            -- Completed story strips remain in the static map. Try ordinary walking
+            -- across known strips only when the unobstructed road search fails.
+            if mission and mission==control.travelWalk and allowTrainers and group=="triggers" and (
+              (md.name=="route11" and (o.id=="r11_zenitsu_medo" or o.id=="r11_sope"))
+              or (md.name=="konoha" and o.id=="konoha_leste")
+              or (md.name=="glicinias" and (o.id=="glic_portao" or o.id=="ondas_portao"))
+              or (md.name=="tsukimi_b2f" and o.id=="kabuto_gate")) then story=true end
             -- Westbound Great Bridge quest crosses the bridgehead story strip.
             if mission and mission~=control.patrol and md.name=="costa_ondas" and group=="triggers"
               and o.id=="ond_cabeceira" and sx>=12 and gx<=1 then story=true end

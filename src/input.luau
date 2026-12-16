@@ -61,7 +61,7 @@ end
 function control.press(id,send)
   if (id=="mouse" or id=="purchaseClose") and control.pointerBusy() then return function() end end
   if control.purchaseHold and id~="purchaseClose" then return function() end end
-  if not alive or not enabled then return function() end end
+  if not alive or (not enabled and id~="purchaseClose") then return function() end end
   local function release()
     if control.held[id]~=release then return end
     control.held[id]=nil

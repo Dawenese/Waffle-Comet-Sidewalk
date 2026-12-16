@@ -507,10 +507,20 @@ do
           if t.hunt then
             local skipped=t.huntSkip or {}
             skipped[t.hunt.id.."/"..t.hunt.area]=true
-            local n=0 for _ in pairs(skipped) do n=n+1 end
+            local _,places=pcall(control.zoneList)
+            if t.edge and type(places)=="table" then
+              local source=t.edge:match("^([^/]+)/")
+              local ok,maps=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.MapData) end)
+              if ok and source then
+                local origins=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN
+                local _,first=control.routes(maps,origins,source)
+                for _,z in ipairs(control.huntCache and control.huntCache.zones or {}) do
+                  if first[z.id] and source.."/"..first[z.id]==t.edge then skipped[z.id.."/"..z.area]=true end
+                end
+              end
+            end
             control.stopTravel("Hunt route blocked / "..t.title)
-            if n<3 then control.beginHunt(true,skipped)
-            else enable(false) show("Three hunt routes blocked. Check map.") end
+            control.beginHunt(true,skipped)
           elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
           elseif t.returnLane then enable(false) show("Farm return blocked / "..tostring(msg))
           else control.stopTravel("Travel stopped / "..tostring(msg)) end

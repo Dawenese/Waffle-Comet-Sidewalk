@@ -1181,8 +1181,9 @@ do
     end
     matchup.observeGear(text)
     self:passive(text,t)
-    if has("awild") or has("thewild") then self.wild=true self.mode="wild"
-    elseif has("wantstobattle") then self.mode="trainer" end
+    if has("wantstobattle") or has("wouldliketobattle") or has("challengedyou") or has("challengedby") then
+      self.mode="trainer" self.wild=nil
+    elseif self.mode~="trainer" and (has("awild") or has("thewild")) then self.wild=true self.mode="wild" end
     if t and has("used") then
       t.enemyAction=has("thefoe") or has("thewild") or has("theopposing") or has("enemy")
     end

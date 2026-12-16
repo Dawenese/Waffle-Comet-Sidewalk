@@ -162,6 +162,9 @@ local function step()
   end
   if kind=="throw" or kind=="orb" or kind=="pocket" or kind=="bag" then
     local cap=control.capture
+    if matchup.history.mode=="trainer" and matchup.history.scene==control.scene then
+      control.capture=nil pending=nil return
+    end
     local hp=cap and cap.wild and control.catchHP(cap.scene)
     local orb=cap and cap.orb or prefs.orb
     if not hp or hp<=0 or (hp>control.catchLimit and not cap.unique) or (cap.throws or 0)>=control.throwLimit(cap) or not control.orbAllowed(orb) then

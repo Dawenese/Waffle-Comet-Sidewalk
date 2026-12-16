@@ -19,6 +19,7 @@ function control.checkPurchase()
         local content=safe.Name=='SafeAreaFrame' and safe
         for _,name in ipairs({"OverlayPortal","SheetContainer","Frame","Sheet","Content","Header"}) do
           if not content or (content:IsA("GuiObject") and not content.Visible) then content=nil break end
+          if name=="SheetContainer" then content=content:FindFirstChild("ShadowHost") or content end
           content=content:FindFirstChild(name)
         end
         if content and content.Visible then
@@ -59,6 +60,8 @@ function control.purchaseStep()
     control.nextClose=now+1
     local point=x.AbsolutePosition+x.AbsoluteSize*.5+GuiService:GetGuiInset()
     if not control.movePointer(point.X,point.Y) then return end
+    local valid,current=pcall(control.checkPurchase)
+    if not valid or current~=x then return true end
     local release=control.press("purchaseClose",function(down)
       VIM:SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
     end)

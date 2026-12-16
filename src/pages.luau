@@ -534,7 +534,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
-      {"8.2.1","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
+      {"8.2.2","Dex Hunter","Scans Caught pages, retries missed entries and hunts cave floors. Fights trainers and tries other areas when blocked."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
@@ -906,10 +906,10 @@ do
       summary.Text=u.ready and (u.count.." caught   /   "..size.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
       local pick=control.hunt or control.areaPick
       tip.Text=
-        not u.ready and "Open Menu > Dex > Entries > Caught. View each page." or
+        not u.ready and "Select Hunt to sync your Caught pages automatically." or
         control.dexError and "Map data unavailable. Reopen Dex to retry." or pick and
         ((control.hunt and "Hunting " or "Selected ")..pick.title.." / "..pick.area.." / "..math.floor(pick.chance*100+.5).."% missing") or
-        best and ("Best grass: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable grass targets."
+        best and ("Best area: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable wild targets."
       if control.targetPick then tip.Text="Keep all. Check at Center after each catch until 6/6." end
       if control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
       for i,pair in ipairs(slots) do
@@ -917,7 +917,7 @@ do
         local item=u.ready and list[start+i-1]
         local spot=item and item.spot
         pair[1].Text=item and item.name or ""
-        pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..string.format("%.1f%%",spot.rate*100)) or "  /  No route")) or item and (item.sighting and (item.sighting.." / No lane") or "No mapped grass") or ""
+        pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..(spot.method or string.format("%.1f%%",spot.rate*100))) or "  /  No route")) or item and (item.source or item.sighting and (item.sighting.." / No lane") or "Source unverified") or ""
         if Enum.TextTruncate then pair[1].TextTruncate=Enum.TextTruncate.AtEnd pair[2].TextTruncate=Enum.TextTruncate.AtEnd end
       end
       page.Text=size>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(size/6)) or "Grass locations"
@@ -929,7 +929,7 @@ do
       if control.hunt then show("Stop the hunt first") return end
       local rows={{"Auto select",false,not control.areaPick}}
       for _,z in ipairs(areas) do
-        if z.n then table.insert(rows,{z.title.." / "..z.area.."   ("..z.n.." hops)",z,control.areaPick==z}) end
+        if z.n then table.insert(rows,{z.title.." / "..z.area..(z.high and ("  Lv "..z.low.."-"..z.high) or "").."  ("..z.n.." hops)",z,control.areaPick==z}) end
       end
       dropdown(areaButton,rows,function(z)
         if control.hunt then return end

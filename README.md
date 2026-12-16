@@ -16,10 +16,12 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
-## Version 8.2.1
+## Version 8.2.2
 
-- **Sync your own Dex** after loading. Open Menu > Dex > Entries > Caught and view each page until the panel displays your caught and missing species. Caught includes previously released heroes. The script starts with an empty list each time. Shared logs never set ownership.
-- **Dex > Choose area** limits hunting to selected grass. Open the **Missing only** dropdown to select a single-species IV target or a fixed catch count. Target hunts return to a Center after each catch to check for six IVs of 31. Check free storage before starting. All modes keep every catch and choose Send to Box when offered.
+- **Dex > Auto hunt missing** scans your Caught pages when needed and goes back for skipped entries. Counts group evolutions by species line and exclude unnumbered legacy entries. Some species have no verified wild route.
+- **Automatic hunting** can use cave floors, retry known story crossings and switch areas when a route is blocked or after 32 battles without a catch. Trainer fights use battle moves and skip capture.
+- **Dex ownership** comes from your current account. Caught includes previously released heroes. The script starts with an empty list each time. Shared logs never set ownership.
+- **Dex > Choose area** limits hunting to the selected encounter area. Open the **Missing only** dropdown to select a single-species IV target or a fixed catch count. Target hunts return to a Center after each catch to check for six IVs of 31. Check free storage before starting. All modes keep every catch and choose Send to Box when offered.
 - **Stats > Box Organize** groups stored copies by species on demand. **Check Box IVs** reads summaries without moving heroes. Pause and open Box 1 in Move mode at the Center PC first. These tools cover the first eight unlocked Boxes and stop if they cannot verify a page or selection.
 - **Store** lists all eligible orbs. Selecting one starts a trip when a vendor is mapped. Open a shop manually for unverified sellers. If a long route is blocked, transfer to a nearby Center and try again. Max accounts for coins and current stock up to 199. Review the total before confirming. Orders use at most 99 per batch. The next batch requires verified coin and stock changes. The shop closes after a completed order.
 - Movement keeps the mount active. Farming saves its grass lane for a return after a team wipe. Collection continues through forced send-outs.

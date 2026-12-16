@@ -240,7 +240,13 @@ function control.guard()
     else return false end
     local h=matchup.history
     local collecting=control.collection.active and not control.ev and not control.rift
-    if collecting and h.scene==scene then
+    if h.scene==scene and h.mode=="trainer" then
+      control.wildScene=nil rare=nil
+      if control.capture then
+        control.capture=nil pending=nil
+        if control.rescue and control.rescue.catch then control.rescue=nil end
+      end
+    elseif collecting and h.scene==scene then
       if h.mode=="trainer" then control.wildScene=nil
       elseif h.wild then control.wildScene=scene end
     end
