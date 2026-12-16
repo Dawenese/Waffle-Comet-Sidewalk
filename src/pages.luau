@@ -534,7 +534,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
-      {"8.2.0","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
+      {"8.2.1","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},

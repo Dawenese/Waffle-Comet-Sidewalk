@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.0
+-- Animemon Auto Battle v8.2.1
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.0"
+  local version="8.2.1"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -3889,7 +3889,7 @@ function control.throwButton(bag,id)
       elseif v.Name=="Miolo" then
         local sig=letters(v)
         local amount=sig:match("^65:0,316:0,386:0,285:0,440:0,520:0,(.+)$")
-        if amount then stock=decodeHP(amount..",550:0,215:0,207:0,207:0") end
+        if amount then stock=decodeHP(amount..",550:0,215:0,277:0,277:0") end
       elseif v.Name=="Botao" and v:IsA("TextButton") and ready(v) and v:FindFirstChild("ui_check",true) then
         for _,x in ipairs(v:GetDescendants()) do
           if x.Name=="Miolo" and visible(x) and battleName(letters(x))=="throw" then btn=v end
@@ -3940,8 +3940,16 @@ function control.bagStep(bag,cap)
       if os.clock()-cap.thrown>3 then return control.captureStop("Check the last throw") end
       return nil,"Waiting for throw"
     end
+    cap.verifyAt=nil
     return throw,"Throw "..Data.Items[id].name,"throw"
   end
+  local detail=bag:FindFirstChild("Detalhe")
+  if visible(detail) and visible(detail:FindFirstChild("item_"..id,true)) then
+    cap.verifyAt=cap.verifyAt or os.clock()
+    if os.clock()-cap.verifyAt>3 then cap.verifyAt=nil return control.captureStop("Check orb stock and Throw button") end
+    return nil,"Verifying orb stock"
+  end
+  cap.verifyAt=nil
   if list:IsA("ScrollingFrame") then
     local y=b.AbsolutePosition.Y-list.AbsolutePosition.Y
     if y<0 or y+b.AbsoluteSize.Y>list.AbsoluteSize.Y then
@@ -7935,7 +7943,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
-      {"8.2.0","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
+      {"8.2.1","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},

@@ -16,7 +16,7 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
-## Version 8.2.0
+## Version 8.2.1
 
 - **Sync your own Dex** after loading. Open Menu > Dex > Entries > Caught and view each page until the panel displays your caught and missing species. Caught includes previously released heroes. The script starts with an empty list each time. Shared logs never set ownership.
 - **Dex > Choose area** limits hunting to selected grass. Open the **Missing only** dropdown to select a single-species IV target or a fixed catch count. Target hunts return to a Center after each catch to check for six IVs of 31. Check free storage before starting. All modes keep every catch and choose Send to Box when offered.

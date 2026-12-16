@@ -282,7 +282,7 @@ function control.throwButton(bag,id)
       elseif v.Name=="Miolo" then
         local sig=letters(v)
         local amount=sig:match("^65:0,316:0,386:0,285:0,440:0,520:0,(.+)$")
-        if amount then stock=decodeHP(amount..",550:0,215:0,207:0,207:0") end
+        if amount then stock=decodeHP(amount..",550:0,215:0,277:0,277:0") end
       elseif v.Name=="Botao" and v:IsA("TextButton") and ready(v) and v:FindFirstChild("ui_check",true) then
         for _,x in ipairs(v:GetDescendants()) do
           if x.Name=="Miolo" and visible(x) and battleName(letters(x))=="throw" then btn=v end
@@ -333,8 +333,16 @@ function control.bagStep(bag,cap)
       if os.clock()-cap.thrown>3 then return control.captureStop("Check the last throw") end
       return nil,"Waiting for throw"
     end
+    cap.verifyAt=nil
     return throw,"Throw "..Data.Items[id].name,"throw"
   end
+  local detail=bag:FindFirstChild("Detalhe")
+  if visible(detail) and visible(detail:FindFirstChild("item_"..id,true)) then
+    cap.verifyAt=cap.verifyAt or os.clock()
+    if os.clock()-cap.verifyAt>3 then cap.verifyAt=nil return control.captureStop("Check orb stock and Throw button") end
+    return nil,"Verifying orb stock"
+  end
+  cap.verifyAt=nil
   if list:IsA("ScrollingFrame") then
     local y=b.AbsolutePosition.Y-list.AbsolutePosition.Y
     if y<0 or y+b.AbsoluteSize.Y>list.AbsoluteSize.Y then
