@@ -106,7 +106,7 @@ function matchup.farmResult(h)
   if h.result~="loss" and (not h.wild or h.mode~="wild") then return end
   local area=control.lane
   if h.result=="loss" then
-    control.returning=true matchup.party=nil matchup.empty={} matchup.boosts={}
+    control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
   end
   if h.rareFarm or not h.farmFoe or (h.result~="win" and h.result~="loss") then return end
@@ -342,9 +342,39 @@ do
     return done
   end
 end
+function control.resumeLane(lane)
+  if not lane or not lane.zone or not lane.left or not lane.right or not lane.row then return false end
+  control.travel={goal=lane.zone,title="saved grass",returnLane=lane,at=0,fail=0,steps=0,skip={}}
+  control.travelBtn.Text="Cancel travel"
+  control.travelDetail.Text="Returning to "..lane.zone
+  log("Farm return / "..lane.zone)
+  return true
+end
 function control.runFarm()
+  if control.farm and control.returning and control.lane and not control.moving and not control.travel and
+    not matchup.history.active and not control.capture and not chestBlocked() and os.clock()>=(control.retryAt or 0) then
+    if control.resumeLane(control.lane) then return true end
+  end
   if control.hunt and control.farm and not control.moving and not control.capture and not questBusy and not chestBusy and not matchup.history.active and not chestBlocked() then
-    if control.huntComplete() then control.beginHunt(true) return true end
+    if control.justCaught then return false end
+    if control.huntComplete() then
+      if control.batch then
+        local ok,rows=pcall(control.zoneList)
+        local row=ok and control.nearestCenter(rows)
+        local inspect=control.batch.target
+        control.setFarm(false)
+        if row and row.n>0 then
+          control.startTravel(row) control.travel.nearest=true
+          control.travel.inspect=inspect control.travel.resume=control.areaPick
+          log("Box batch complete / returning to Center")
+        else enable(false) show("Batch complete. Check the Box") end
+        return true
+      end
+      if control.areaPick then
+        control.setFarm(false) enable(false) show("Selected area complete")
+      else control.beginHunt(true) end
+      return true
+    end
   end
   if control.moving then return true end
   if not control.farm or chestBlocked() then return false end

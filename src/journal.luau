@@ -1212,6 +1212,7 @@ do
       if opponent and self.wild then self.result="win" end
     elseif has("wascaught") or has("wascaptured") or has("successfullycaught")
       or (control.capture and control.capture.awaiting and (has("youcaught") or has("gotcha") or has("youcaptured"))) then
+      if control.capture and not control.capture.unique then control.justCaught={id=control.capture.rare,at=os.clock()} end
       if control.capture and control.capture.unique then
         control.collectionResult(control.capture,true)
       elseif control.collection.ready then
@@ -1220,7 +1221,7 @@ do
         control.paintCatch()
       end
       self.result="caught" event="captured"
-    elseif has("brokefree") or has("escapedfrom") then control.collectionResult(control.capture,false) event="capture_failed"
+    elseif has("brokefree") or has("escapedfrom") or has("appearedtobecaught") then control.collectionResult(control.capture,false) event="capture_failed"
     elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
     elseif has("outofusableanimon") or has("outofusablehero") or has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
       self.result="loss" event="loss"

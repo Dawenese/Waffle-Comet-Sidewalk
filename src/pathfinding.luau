@@ -121,10 +121,11 @@ local function walk(name,target,exitKey)
         local x,z=tile(pos)
         local path=plan(md,x,z,tx,tz,blocked)
         if not path then return false,"No clear route" end
+        local riding=LP and LP.Character and LP.Character.FindFirstChild and LP.Character:FindFirstChild("AA_Montaria")
         local gx,gz=target.X,target.Z
         if #path>0 then
             local v=path[1]
-            for j=2,math.min(#path,questWalk and 12 or 4) do
+            for j=2,math.min(riding and math.max(1,#path-3) or #path,questWalk and 12 or 4) do
                 if path[j].x~=x and path[j].z~=z then break end
                 v=path[j]
             end

@@ -55,7 +55,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.1.0"
+  local version="8.2.0"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -194,7 +194,7 @@ do
   note.TextWrapped=true
   function control.showIV(r,last)
     control.ivDisplay=r
-    phase.Text=last and "LAST ENEMY IVs" or "ENEMY IVs"
+    phase.Text=r.mode=="box" and "BOX IVs" or last and "LAST ENEMY IVs" or "ENEMY IVs"
     name.Text=r.foe or "Unknown opponent"
     local rarity=r.shiny and r.alpha and "Shiny Alpha" or r.shiny and "Shiny" or r.alpha and "Alpha"
     detail.Text=(r.level and "Lv "..r.level or "Lv --").."   /   "..(rarity or (r.mode=="wild" and "Wild" or r.mode=="trainer" and "Trainer" or "Encounter"))
@@ -235,7 +235,9 @@ do
     RaidHard="Choose Hard if available. Stop repeats before changing difficulty.",
     AutoRaid="Walk to the selected rift and repeat raids. Click again to stop.",
     NearestCenter="Walk to the healing Center with the fewest mapped crossings. Pause inside without healing or paying a fare.",
-    Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to three eligible orbs per missing wild species. F8 pauses.",
+    Organize="At a Center PC in Move mode, pause and click to group boxed species alphabetically. Only moves storage slots. F8 cancels.",
+    Batch="Click to cycle catch limits. All includes duplicates. Check Box capacity first. No automatic releases.",
+    Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to four eligible orbs per missing wild species. F8 pauses.",
     Watchdog="After a minute without progress, recheck twice. Pause after three minutes. Never answers prompts or starts a paused job.",
     Unique="Collect missing wild species. Lightning first, then Marine for Water or Haki. Never releases heroes or uses Supreme Orbs.",
     CatchMode="Try to catch rare enemies with the selected orb. Attacks can still knock them out.",
@@ -249,7 +251,7 @@ do
     Encounter="IVs range from 0 to 31. All six must read 31 to confirm a perfect opponent.",
     Storage="Daily logs include encounter checks. Samples count usable learning records."
   }
-  local pages={Stats="View raid earnings and manage the stall watchdog.",Dex="See missing species, grass locations and collection trips.",Home="Browse features and read the update history.",Battle="Manage move learning and hero switching.",Explore="Travel, farm, follow quests and collect chests.",Raids="Choose a raid, difficulty and destination.",Catch="Set rare pauses, Auto Catch and the orb to use.",Intel="Review typing, traits, weaknesses and counters.",NPC="Browse shops and vendors. Travel to their map and use the displayed coordinates to find the counter.",Activity="View recent decisions and manage shared learning."}
+  local pages={Store="Buy eligible orbs with coins at an open shop. Review the total before confirming.",Stats="View raid earnings and manage the stall watchdog.",Dex="See missing species, grass locations and collection trips.",Home="Browse features and read the update history.",Battle="Manage move learning and hero switching.",Explore="Travel, farm, follow quests and collect chests.",Raids="Choose a raid, difficulty and destination.",Catch="Set rare pauses, Auto Catch and the orb to use.",Intel="Review typing, traits, weaknesses and counters.",NPC="Browse shops and vendors. Travel to their map and use the displayed coordinates to find the counter.",Activity="View recent decisions and manage shared learning."}
   local owner
   function control.resetHelp()
     owner=nil heading.Text="QUICK HELP"

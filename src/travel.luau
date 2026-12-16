@@ -180,7 +180,7 @@ do
     if msg then show(msg) log(msg) end
   end
   function control.startTravel(row)
-    if row.n==nil or (row.n==0 and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
+    if row.n==nil or (row.n==0 and not row.vendor and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
     if control.travel then control.stopTravel() end
     if questOn then setQuest(false) end
     if control.farm then control.setFarm(false) end
@@ -284,6 +284,45 @@ do
         if a.attempts[t.edge]>12 then return "Repeated route" end
         control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
       end
+    end
+    if id==t.goal and t.returnLane then
+      local lane=t.returnLane
+      local mid=math.floor((lane.left+lane.right)/2)
+      local x,z=lane.vertical and lane.row or mid,lane.vertical and mid or lane.row
+      report("Returning to saved grass")
+      local ok,why=walk(id,tile(id,x,z))
+      return ok and "arrived" or why or "No clear route"
+    end
+    if id==t.goal and t.vendor then
+      local md=maps[id]
+      for _,v in ipairs(md.npcs or {}) do
+        if v.id=="kiy_orbes" or v.id:match("^vendedor_") or v.id=="tenten" then
+          local y=v.y+1
+          if md.solid:sub(y*md.w+v.x+1,y*md.w+v.x+1)=="1" then y=y+1 end
+          report("Approaching "..t.title.." counter")
+          local ok,why=walk(id,tile(id,v.x,y),Enum.KeyCode.W)
+          if not ok then return why or "Interrupted" end
+          local function idle() return onMap(id) and not chestBlocked() end
+          if not key(Enum.KeyCode.W,.07,idle) or not key(Enum.KeyCode.E,.07,idle) then return "Interrupted" end
+          t.atCounter=os.clock()
+          return "Interrupted"
+        end
+      end
+      return "Vendor unavailable"
+    end
+    if id==t.goal and t.inspect then
+      for _,v in ipairs(maps[id].signs or {}) do
+        if v.id=="pc_box" then
+          local ok,why=walk(id,tile(id,v.x,v.y+1),Enum.KeyCode.W)
+          if ok then
+            local function idle() return onMap(id) and not chestBlocked() end
+            if not key(Enum.KeyCode.W,.06,idle) or not key(Enum.KeyCode.E,.07,idle) then return "Interrupted" end
+            task.wait(.6)
+            return "arrived"
+          elseif why=="Interrupted" then return why end
+        end
+      end
+      return "No reachable Box PC"
     end
     if id==t.goal and t.hunt then
       local pos=root.Position-origins[id]
@@ -393,6 +432,14 @@ do
   end
   function control.runTravel()
     local t=control.travel
+    if t and t.vendor and t.atCounter then
+      local menu=getCanvas().Menu
+      if visible(menu:FindFirstChild("Loja")) then
+        control.stopTravel("Vendor reached") enable(false) show("Shop open. Review your order.") return true
+      elseif os.clock()-t.atCounter>8 then
+        enable(false) show("Check the shop counter") return true
+      elseif not chestBlocked() then return true end
+    end
     if not t or chestBlocked() then return false end
     if chestBusy or os.clock()<t.at then return true end
     local char,token=LP.Character,epoch
@@ -435,8 +482,13 @@ do
         local target=t.hunt
         t.hunt=nil
         control.stopTravel("Arrived in "..t.title)
+        if t.returnLane then
+          control.returning=nil control.lane=t.returnLane control.stalls=0
+          log("Back on saved grass / "..t.goal)
+        end
         if t.nearest then
           enable(false) show("Arrived in "..t.title)
+          if t.inspect then control.requestOrganize(t.inspect,t.resume) end
         end
         if target and control.collection.active and control.collection.ready then
           control.hunt=nil
@@ -459,6 +511,8 @@ do
             control.stopTravel("Hunt route blocked / "..t.title)
             if n<3 then control.beginHunt(true,skipped)
             else enable(false) show("Three hunt routes blocked. Check map.") end
+          elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
+          elseif t.returnLane then enable(false) show("Farm return blocked / "..tostring(msg))
           else control.stopTravel("Travel stopped / "..tostring(msg)) end
         else show("Rechecking route") t.at=os.clock()+1 end
       end
@@ -468,6 +522,7 @@ do
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
 function control.setFarm(on)
+  if control.travel and control.travel.returnLane then control.stopTravel() end
   if control.hunt then control.stopHunt() end
   if not on and control.ev then control.ev=nil control.paintEV() end
   if on and control.travel then control.stopTravel() end

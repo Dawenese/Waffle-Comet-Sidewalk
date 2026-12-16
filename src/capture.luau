@@ -12,7 +12,11 @@ function control.captureStop(msg)
   return nil,msg
 end
 -- A caught form counts for its entire evolution line. Never infer ownership from Seen.
-control.collection={owned={},cards={},count=0,scanned=0}
+-- Dex ownership comes exclusively from this player's visible Caught entries and confirmed catches.
+function control.newDex()
+  return {owner=LP.UserId,owned={},cards={},count=0,scanned=0}
+end
+control.collection=control.newDex()
 function control.collectID(foe)
   if not foe then return end
   for id,base in pairs(Data.Species or {}) do
@@ -25,6 +29,7 @@ function control.recordOwned(id)
   u.owned[id]=true u.count=u.count+1
 end
 function control.syncCaught(menu)
+  if control.collection.owner~=LP.UserId then return end
   local dex=menu and menu:FindFirstChild("AnimonDex2")
   if not visible(dex) then return end
   local filter=dex:FindFirstChild("Filtro_caught",true)
@@ -63,6 +68,7 @@ function control.syncCaught(menu)
   end
   if u.total~=total then
     u.total=total u.cards={} u.scanned=0 u.ready=false
+    u.owned={} u.count=0
   end
   if u.ready and not u.uncertain then return end
   for _,row in ipairs(panel:GetChildren()) do
@@ -83,6 +89,7 @@ function control.syncCaught(menu)
     end
   end
   if u.scanned==total then
+    u.owned={} u.count=0
     for _,id in pairs(u.cards) do control.recordOwned(id) end
     u.ready=true u.uncertain=nil
     log("Dex verified: "..u.count.." species / "..total.." caught entries")
@@ -95,32 +102,136 @@ function control.collectionResult(cap,success)
   cap.awaiting=nil
   if success then
     cap.done=true
+    control.justCaught={id=cap.unique,at=os.clock()}
+    if control.onCaught then control.onCaught(cap) end
     control.recordOwned(cap.unique)
     log("Collected "..cap.unique.." / "..control.collection.count.." species")
     if control.refreshDex then control.refreshDex(true) end
     control.paintCatch()
   end
 end
+-- Patience is repeatable after the first turn. Other orb types get one attempt.
 function control.collectionOrb(cap,rows)
   local n=cap.throws or 0
-  for _,id in ipairs({n==0 and "orbe_relampago" or "",cap.water and "orbe_marinha" or "",
-    "orbe_haki","orbe_paciencia","orbe_marinha"}) do
-    if rows[id] and control.orbAllowed(id) then return id end
+  local used=cap.used or {}
+  local function available(id)
+    if rows[id] and (not used[id] or id=="orbe_paciencia") and control.orbAllowed(id) then return id end
   end
+  if n==0 and available("orbe_relampago") then return "orbe_relampago" end
+  if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
+  if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
+  if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
+  return available("orbe_haki") or (n>0 and available("orbe_paciencia") or nil)
+end
+function control.throwLimit(cap)
+  return cap.unique and math.huge or 3
+end
+function control.storageOption(choice)
+  if not visible(choice) then return end
+  local send,team
+  for _,v in ipairs(choice:GetDescendants()) do
+    if v:IsA("GuiButton") and visible(v) and v.Name=="Botao" then
+      local sig=letters(v)
+      if sig=="231:67,53:67,166:67,40:67,244:67,179:67,14:67,179:67,296:67" then send=v
+      elseif sig=="1:67,40:67,40:67,244:67,179:67,244:67,53:67,1:67,153:67" then team=true end
+    end
+  end
+  if send and team then return send end
+end
+function control.storeCatch(c)
+  local d=c and c:FindFirstChild("Dialog")
+  if not d then return end
+  local v=control.justCaught
+  if not v then
+    if not visible(d:FindFirstChild("Escolha")) or not control.storageOption(d.Escolha) then return end
+    v={id="wild catch",at=os.clock()} control.justCaught=v
+  end
+  if os.clock()-v.at>22 then
+    control.justCaught=nil control.captureStop("Box delivery unverified. Check team.") return true
+  end
+  if control.pointerBusy() or UIS:GetFocusedTextBox() or os.clock()<(v.next or 0) then return true end
+  local choice=d:FindFirstChild("Escolha")
+  local b=control.storageOption(choice)
+  if b and ready(b) then
+    if (v.tries or 0)>=3 then control.captureStop("Check storage prompt") return true end
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+    local hit=control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="blocked" then return true end
+    if hit=="panel" then
+      frame.Visible=false task.delay(.4,function() if alive then frame.Visible=true end end)
+      return true
+    end
+    xy=xy+GuiService:GetGuiInset()
+    control.movePointer(xy.X,xy.Y,b)
+    local up=control.mouse(xy.X,xy.Y,true,nil,b)
+    task.delay(.07,up)
+    v.next=os.clock()+.65 v.tries=(v.tries or 0)+1
+    log("Send to Box / "..v.id)
+    return true
+  end
+  if visible(choice) or visible(d:FindFirstChild("Confirmar")) then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  if not control.capture and visible(box) and visible(box:FindFirstChild("Seta",true)) then
+    local text=""
+    for _,layer in ipairs(box:GetDescendants()) do
+      if layer.Name=="Miolo" and visible(layer) then text=text..matchup.history:raidDecode(letters(layer)) end
+    end
+    if letters(box):find("75:94,461:67,38:94,38:94,485:67,1:94,187:94,187:94,14:94,187:94,151:94,485:67,14:67,14:94,88:94",1,true) or text:lower():gsub("[^a-z]",""):find("wassenttothebox",1,true) then
+      if not v.sent then
+        log("Box confirmed / "..v.id)
+        matchup.history:event("box_confirmed",{species=v.id})
+        v.sent=true
+      end
+      local up=control.key(Enum.KeyCode.Z) task.delay(.07,up)
+      v.next=os.clock()+.55
+      return true
+    end
+  end
+  if not control.capture and not visible(box) and v.sent then control.justCaught=nil return end
+  if not control.capture then return true end
 end
 function control.collectWild(scene,foe,rare)
   local u=control.collection
   local id=control.collectID(foe)
   if not u.ready or not id then return "Check Dex or wild identity" end
-  if u.owned[id] then
+  if control.travel and control.travel.inspect then
+    if rare then return "Rare on Center trip. Review manually." end
+    return
+  end
+  if control.hunt and (not control.farm or not control.hunt.weights[id] or
+      control.batch and control.batch.target and control.batch.target~=id) then
+    if rare then return "Rare outside hunt target. Review manually." end
+    return
+  end
+  local batch=control.batch and control.farm and control.hunt and control.hunt.weights[id]
+  if u.owned[id] and not batch then
     if rare then return "Already owned "..rare..". Review manually." end
     return
   end
   local water=false
   for _,v in pairs(foe.types or {}) do if v=="Agua" or v=="Water" or v=="\195\129gua" then water=true end end
   control.capture={scene=scene,rare=rare or "New species",unique=id,wild=true,water=water}
+  local hud=scene and scene.FindFirstChild and scene:FindFirstChild("HUD")
+  local cap=control.capture
+  cap.batch=not not batch
+  cap.level=hud and matchup.stats(hud:FindFirstChild("foeBox"))
+  if workspace and workspace.GetChildren then
+    for _,model in ipairs(workspace:GetChildren()) do
+      local zone=model.Name:match("^Mapa3D_(.+)")
+      if zone then
+        local md=require(game.ReplicatedStorage.AventuraAnime.MapData)[zone]
+        if md then cap.cave=md.cave cap.underwater=md.underwater cap.zone=zone end
+        break
+      end
+    end
+  end
+  if control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+    control.capture=nil
+    return "Outside hunt zone. Check location"
+  end
   pending=nil
-  log("Missing species: "..id.." / orbs only")
+  log((batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
 end
 function control.catchHP(scene)
   local hud=scene and scene:FindFirstChild("HUD")
@@ -135,7 +246,7 @@ function control.catchHP(scene)
   if cap and cap.unique then
     local _,foe,actual,team=matchup.read()
     if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique
-      or not control.collection.active or not control.collection.ready or control.collection.owned[cap.unique] then return end
+      or not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
   elseif not shiny and not alpha then return end
   return matchup.health(box)
 end
@@ -181,9 +292,22 @@ function control.throwButton(bag,id)
   end
   if item and stock and stock>0 then return btn end
 end
+-- The pocket can appear before the item icons, especially after a failed throw.
+function control.readCollectionOrb(cap,rows,now)
+  local n=cap.throws or 0
+  if cap.readTurn~=n then cap.readTurn=n cap.readAt=now end
+  local id=control.collectionOrb(cap,rows)
+  if now-cap.readAt<.45 then return nil,"Reading collection orbs" end
+  if id then cap.readAt=now-.5 return id end
+  if now-cap.readAt<3 then return nil,"Rechecking collection orbs" end
+  cap.readTurn=nil
+  if not next(rows) then return nil,nil,"No eligible orbs visible. Check bag." end
+  local retry=control.collectionOrb({throws=n,level=cap.level,water=cap.water,cave=cap.cave,underwater=cap.underwater},rows)
+  return nil,nil,retry and "Suitable orb types already tried" or "No suitable orb for this turn"
+end
 function control.bagStep(bag,cap)
   local id=prefs.orb
-  if not control.orbAllowed(id) then return control.captureStop("Choose an eligible orb") end
+  if not cap.unique and not control.orbAllowed(id) then return control.captureStop("Choose an eligible orb") end
   local rows,list=control.findOrbs(bag)
   if not rows then
     local tab=bag:FindFirstChild("Bolso_ball",true)
@@ -195,8 +319,10 @@ function control.bagStep(bag,cap)
       if os.clock()-cap.thrown>3 then return control.captureStop("Check the last throw") end
       return nil,"Waiting for throw"
     end
-    id=control.collectionOrb(cap,rows)
-    if not id then return control.captureStop("No collection orbs left") end
+    local waiting,reason
+    id,waiting,reason=control.readCollectionOrb(cap,rows,os.clock())
+    if waiting then return nil,waiting end
+    if reason then return control.captureStop(reason) end
     cap.orb=id
   end
   local b=rows[id]
@@ -270,7 +396,7 @@ function control.catchAction(d,cap)
   local hp=control.catchHP(cap.scene)
   if not hp or hp<=0 then return control.captureStop("Cannot verify target HP") end
   if hp>1 then return control.captureStop("Check opponent HP") end
-  if (cap.throws or 0)>=3 and not cap.thrown then return control.captureStop("3 throws used. Review catch.") end
+  if (cap.throws or 0)>=control.throwLimit(cap) and not cap.thrown then return control.captureStop("Throw limit reached. Review catch.") end
   if hp>control.catchLimit and not cap.unique then
     if cap.plan then
       if cap.plan.enemy~=hp then return control.captureStop("Rare HP changed before switch") end
@@ -304,7 +430,7 @@ function control.catchAction(d,cap)
     return control.captureStop("Close moves to throw")
   end
   cap.thrown=nil
-  if (cap.throws or 0)>=3 then return control.captureStop("3 throws used. Review catch.") end
+  if (cap.throws or 0)>=control.throwLimit(cap) then return control.captureStop("Throw limit reached. Review catch.") end
   for _,b in ipairs(buttons(a)) do
     if ready(b) and b:FindFirstChild("menu_bag",true) then
       return b,cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"

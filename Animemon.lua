@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.1.0
+-- Animemon Auto Battle v8.2.0
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.1.0"
+  local version="8.2.0"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -296,7 +296,7 @@ do
   note.TextWrapped=true
   function control.showIV(r,last)
     control.ivDisplay=r
-    phase.Text=last and "LAST ENEMY IVs" or "ENEMY IVs"
+    phase.Text=r.mode=="box" and "BOX IVs" or last and "LAST ENEMY IVs" or "ENEMY IVs"
     name.Text=r.foe or "Unknown opponent"
     local rarity=r.shiny and r.alpha and "Shiny Alpha" or r.shiny and "Shiny" or r.alpha and "Alpha"
     detail.Text=(r.level and "Lv "..r.level or "Lv --").."   /   "..(rarity or (r.mode=="wild" and "Wild" or r.mode=="trainer" and "Trainer" or "Encounter"))
@@ -337,7 +337,9 @@ do
     RaidHard="Choose Hard if available. Stop repeats before changing difficulty.",
     AutoRaid="Walk to the selected rift and repeat raids. Click again to stop.",
     NearestCenter="Walk to the healing Center with the fewest mapped crossings. Pause inside without healing or paying a fare.",
-    Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to three eligible orbs per missing wild species. F8 pauses.",
+    Organize="At a Center PC in Move mode, pause and click to group boxed species alphabetically. Only moves storage slots. F8 cancels.",
+    Batch="Click to cycle catch limits. All includes duplicates. Check Box capacity first. No automatic releases.",
+    Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to four eligible orbs per missing wild species. F8 pauses.",
     Watchdog="After a minute without progress, recheck twice. Pause after three minutes. Never answers prompts or starts a paused job.",
     Unique="Collect missing wild species. Lightning first, then Marine for Water or Haki. Never releases heroes or uses Supreme Orbs.",
     CatchMode="Try to catch rare enemies with the selected orb. Attacks can still knock them out.",
@@ -351,7 +353,7 @@ do
     Encounter="IVs range from 0 to 31. All six must read 31 to confirm a perfect opponent.",
     Storage="Daily logs include encounter checks. Samples count usable learning records."
   }
-  local pages={Stats="View raid earnings and manage the stall watchdog.",Dex="See missing species, grass locations and collection trips.",Home="Browse features and read the update history.",Battle="Manage move learning and hero switching.",Explore="Travel, farm, follow quests and collect chests.",Raids="Choose a raid, difficulty and destination.",Catch="Set rare pauses, Auto Catch and the orb to use.",Intel="Review typing, traits, weaknesses and counters.",NPC="Browse shops and vendors. Travel to their map and use the displayed coordinates to find the counter.",Activity="View recent decisions and manage shared learning."}
+  local pages={Store="Buy eligible orbs with coins at an open shop. Review the total before confirming.",Stats="View raid earnings and manage the stall watchdog.",Dex="See missing species, grass locations and collection trips.",Home="Browse features and read the update history.",Battle="Manage move learning and hero switching.",Explore="Travel, farm, follow quests and collect chests.",Raids="Choose a raid, difficulty and destination.",Catch="Set rare pauses, Auto Catch and the orb to use.",Intel="Review typing, traits, weaknesses and counters.",NPC="Browse shops and vendors. Travel to their map and use the displayed coordinates to find the counter.",Activity="View recent decisions and manage shared learning."}
   local owner
   function control.resetHelp()
     owner=nil heading.Text="QUICK HELP"
@@ -575,6 +577,7 @@ function control.mouse(x,y,checkedText,kind,b,covered)
   return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
 end
 local function enable(v)
+  if control.sorting and v then epoch=epoch+1 return end
   epoch=epoch+1
   control.stall=nil control.raidClock(os.clock(),v and control.rift~=nil)
   enabled=v
@@ -2935,6 +2938,7 @@ do
       if opponent and self.wild then self.result="win" end
     elseif has("wascaught") or has("wascaptured") or has("successfullycaught")
       or (control.capture and control.capture.awaiting and (has("youcaught") or has("gotcha") or has("youcaptured"))) then
+      if control.capture and not control.capture.unique then control.justCaught={id=control.capture.rare,at=os.clock()} end
       if control.capture and control.capture.unique then
         control.collectionResult(control.capture,true)
       elseif control.collection.ready then
@@ -2943,7 +2947,7 @@ do
         control.paintCatch()
       end
       self.result="caught" event="captured"
-    elseif has("brokefree") or has("escapedfrom") then control.collectionResult(control.capture,false) event="capture_failed"
+    elseif has("brokefree") or has("escapedfrom") or has("appearedtobecaught") then control.collectionResult(control.capture,false) event="capture_failed"
     elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
     elseif has("outofusableanimon") or has("outofusablehero") or has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
       self.result="loss" event="loss"
@@ -3615,7 +3619,11 @@ function control.captureStop(msg)
   return nil,msg
 end
 -- A caught form counts for its entire evolution line. Never infer ownership from Seen.
-control.collection={owned={},cards={},count=0,scanned=0}
+-- Dex ownership comes exclusively from this player's visible Caught entries and confirmed catches.
+function control.newDex()
+  return {owner=LP.UserId,owned={},cards={},count=0,scanned=0}
+end
+control.collection=control.newDex()
 function control.collectID(foe)
   if not foe then return end
   for id,base in pairs(Data.Species or {}) do
@@ -3628,6 +3636,7 @@ function control.recordOwned(id)
   u.owned[id]=true u.count=u.count+1
 end
 function control.syncCaught(menu)
+  if control.collection.owner~=LP.UserId then return end
   local dex=menu and menu:FindFirstChild("AnimonDex2")
   if not visible(dex) then return end
   local filter=dex:FindFirstChild("Filtro_caught",true)
@@ -3666,6 +3675,7 @@ function control.syncCaught(menu)
   end
   if u.total~=total then
     u.total=total u.cards={} u.scanned=0 u.ready=false
+    u.owned={} u.count=0
   end
   if u.ready and not u.uncertain then return end
   for _,row in ipairs(panel:GetChildren()) do
@@ -3686,6 +3696,7 @@ function control.syncCaught(menu)
     end
   end
   if u.scanned==total then
+    u.owned={} u.count=0
     for _,id in pairs(u.cards) do control.recordOwned(id) end
     u.ready=true u.uncertain=nil
     log("Dex verified: "..u.count.." species / "..total.." caught entries")
@@ -3698,32 +3709,136 @@ function control.collectionResult(cap,success)
   cap.awaiting=nil
   if success then
     cap.done=true
+    control.justCaught={id=cap.unique,at=os.clock()}
+    if control.onCaught then control.onCaught(cap) end
     control.recordOwned(cap.unique)
     log("Collected "..cap.unique.." / "..control.collection.count.." species")
     if control.refreshDex then control.refreshDex(true) end
     control.paintCatch()
   end
 end
+-- Patience is repeatable after the first turn. Other orb types get one attempt.
 function control.collectionOrb(cap,rows)
   local n=cap.throws or 0
-  for _,id in ipairs({n==0 and "orbe_relampago" or "",cap.water and "orbe_marinha" or "",
-    "orbe_haki","orbe_paciencia","orbe_marinha"}) do
-    if rows[id] and control.orbAllowed(id) then return id end
+  local used=cap.used or {}
+  local function available(id)
+    if rows[id] and (not used[id] or id=="orbe_paciencia") and control.orbAllowed(id) then return id end
   end
+  if n==0 and available("orbe_relampago") then return "orbe_relampago" end
+  if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
+  if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
+  if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
+  return available("orbe_haki") or (n>0 and available("orbe_paciencia") or nil)
+end
+function control.throwLimit(cap)
+  return cap.unique and math.huge or 3
+end
+function control.storageOption(choice)
+  if not visible(choice) then return end
+  local send,team
+  for _,v in ipairs(choice:GetDescendants()) do
+    if v:IsA("GuiButton") and visible(v) and v.Name=="Botao" then
+      local sig=letters(v)
+      if sig=="231:67,53:67,166:67,40:67,244:67,179:67,14:67,179:67,296:67" then send=v
+      elseif sig=="1:67,40:67,40:67,244:67,179:67,244:67,53:67,1:67,153:67" then team=true end
+    end
+  end
+  if send and team then return send end
+end
+function control.storeCatch(c)
+  local d=c and c:FindFirstChild("Dialog")
+  if not d then return end
+  local v=control.justCaught
+  if not v then
+    if not visible(d:FindFirstChild("Escolha")) or not control.storageOption(d.Escolha) then return end
+    v={id="wild catch",at=os.clock()} control.justCaught=v
+  end
+  if os.clock()-v.at>22 then
+    control.justCaught=nil control.captureStop("Box delivery unverified. Check team.") return true
+  end
+  if control.pointerBusy() or UIS:GetFocusedTextBox() or os.clock()<(v.next or 0) then return true end
+  local choice=d:FindFirstChild("Escolha")
+  local b=control.storageOption(choice)
+  if b and ready(b) then
+    if (v.tries or 0)>=3 then control.captureStop("Check storage prompt") return true end
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+    local hit=control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="blocked" then return true end
+    if hit=="panel" then
+      frame.Visible=false task.delay(.4,function() if alive then frame.Visible=true end end)
+      return true
+    end
+    xy=xy+GuiService:GetGuiInset()
+    control.movePointer(xy.X,xy.Y,b)
+    local up=control.mouse(xy.X,xy.Y,true,nil,b)
+    task.delay(.07,up)
+    v.next=os.clock()+.65 v.tries=(v.tries or 0)+1
+    log("Send to Box / "..v.id)
+    return true
+  end
+  if visible(choice) or visible(d:FindFirstChild("Confirmar")) then return end
+  local dia=d:FindFirstChild("Dialogo")
+  local box=dia and dia:FindFirstChild("Caixa")
+  if not control.capture and visible(box) and visible(box:FindFirstChild("Seta",true)) then
+    local text=""
+    for _,layer in ipairs(box:GetDescendants()) do
+      if layer.Name=="Miolo" and visible(layer) then text=text..matchup.history:raidDecode(letters(layer)) end
+    end
+    if letters(box):find("75:94,461:67,38:94,38:94,485:67,1:94,187:94,187:94,14:94,187:94,151:94,485:67,14:67,14:94,88:94",1,true) or text:lower():gsub("[^a-z]",""):find("wassenttothebox",1,true) then
+      if not v.sent then
+        log("Box confirmed / "..v.id)
+        matchup.history:event("box_confirmed",{species=v.id})
+        v.sent=true
+      end
+      local up=control.key(Enum.KeyCode.Z) task.delay(.07,up)
+      v.next=os.clock()+.55
+      return true
+    end
+  end
+  if not control.capture and not visible(box) and v.sent then control.justCaught=nil return end
+  if not control.capture then return true end
 end
 function control.collectWild(scene,foe,rare)
   local u=control.collection
   local id=control.collectID(foe)
   if not u.ready or not id then return "Check Dex or wild identity" end
-  if u.owned[id] then
+  if control.travel and control.travel.inspect then
+    if rare then return "Rare on Center trip. Review manually." end
+    return
+  end
+  if control.hunt and (not control.farm or not control.hunt.weights[id] or
+      control.batch and control.batch.target and control.batch.target~=id) then
+    if rare then return "Rare outside hunt target. Review manually." end
+    return
+  end
+  local batch=control.batch and control.farm and control.hunt and control.hunt.weights[id]
+  if u.owned[id] and not batch then
     if rare then return "Already owned "..rare..". Review manually." end
     return
   end
   local water=false
   for _,v in pairs(foe.types or {}) do if v=="Agua" or v=="Water" or v=="\195\129gua" then water=true end end
   control.capture={scene=scene,rare=rare or "New species",unique=id,wild=true,water=water}
+  local hud=scene and scene.FindFirstChild and scene:FindFirstChild("HUD")
+  local cap=control.capture
+  cap.batch=not not batch
+  cap.level=hud and matchup.stats(hud:FindFirstChild("foeBox"))
+  if workspace and workspace.GetChildren then
+    for _,model in ipairs(workspace:GetChildren()) do
+      local zone=model.Name:match("^Mapa3D_(.+)")
+      if zone then
+        local md=require(game.ReplicatedStorage.AventuraAnime.MapData)[zone]
+        if md then cap.cave=md.cave cap.underwater=md.underwater cap.zone=zone end
+        break
+      end
+    end
+  end
+  if control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+    control.capture=nil
+    return "Outside hunt zone. Check location"
+  end
   pending=nil
-  log("Missing species: "..id.." / orbs only")
+  log((batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
 end
 function control.catchHP(scene)
   local hud=scene and scene:FindFirstChild("HUD")
@@ -3738,7 +3853,7 @@ function control.catchHP(scene)
   if cap and cap.unique then
     local _,foe,actual,team=matchup.read()
     if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique
-      or not control.collection.active or not control.collection.ready or control.collection.owned[cap.unique] then return end
+      or not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
   elseif not shiny and not alpha then return end
   return matchup.health(box)
 end
@@ -3784,9 +3899,22 @@ function control.throwButton(bag,id)
   end
   if item and stock and stock>0 then return btn end
 end
+-- The pocket can appear before the item icons, especially after a failed throw.
+function control.readCollectionOrb(cap,rows,now)
+  local n=cap.throws or 0
+  if cap.readTurn~=n then cap.readTurn=n cap.readAt=now end
+  local id=control.collectionOrb(cap,rows)
+  if now-cap.readAt<.45 then return nil,"Reading collection orbs" end
+  if id then cap.readAt=now-.5 return id end
+  if now-cap.readAt<3 then return nil,"Rechecking collection orbs" end
+  cap.readTurn=nil
+  if not next(rows) then return nil,nil,"No eligible orbs visible. Check bag." end
+  local retry=control.collectionOrb({throws=n,level=cap.level,water=cap.water,cave=cap.cave,underwater=cap.underwater},rows)
+  return nil,nil,retry and "Suitable orb types already tried" or "No suitable orb for this turn"
+end
 function control.bagStep(bag,cap)
   local id=prefs.orb
-  if not control.orbAllowed(id) then return control.captureStop("Choose an eligible orb") end
+  if not cap.unique and not control.orbAllowed(id) then return control.captureStop("Choose an eligible orb") end
   local rows,list=control.findOrbs(bag)
   if not rows then
     local tab=bag:FindFirstChild("Bolso_ball",true)
@@ -3798,8 +3926,10 @@ function control.bagStep(bag,cap)
       if os.clock()-cap.thrown>3 then return control.captureStop("Check the last throw") end
       return nil,"Waiting for throw"
     end
-    id=control.collectionOrb(cap,rows)
-    if not id then return control.captureStop("No collection orbs left") end
+    local waiting,reason
+    id,waiting,reason=control.readCollectionOrb(cap,rows,os.clock())
+    if waiting then return nil,waiting end
+    if reason then return control.captureStop(reason) end
     cap.orb=id
   end
   local b=rows[id]
@@ -3873,7 +4003,7 @@ function control.catchAction(d,cap)
   local hp=control.catchHP(cap.scene)
   if not hp or hp<=0 then return control.captureStop("Cannot verify target HP") end
   if hp>1 then return control.captureStop("Check opponent HP") end
-  if (cap.throws or 0)>=3 and not cap.thrown then return control.captureStop("3 throws used. Review catch.") end
+  if (cap.throws or 0)>=control.throwLimit(cap) and not cap.thrown then return control.captureStop("Throw limit reached. Review catch.") end
   if hp>control.catchLimit and not cap.unique then
     if cap.plan then
       if cap.plan.enemy~=hp then return control.captureStop("Rare HP changed before switch") end
@@ -3907,7 +4037,7 @@ function control.catchAction(d,cap)
     return control.captureStop("Close moves to throw")
   end
   cap.thrown=nil
-  if (cap.throws or 0)>=3 then return control.captureStop("3 throws used. Review catch.") end
+  if (cap.throws or 0)>=control.throwLimit(cap) then return control.captureStop("Throw limit reached. Review catch.") end
   for _,b in ipairs(buttons(a)) do
     if ready(b) and b:FindFirstChild("menu_bag",true) then
       return b,cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"
@@ -4745,10 +4875,11 @@ local function walk(name,target,exitKey)
         local x,z=tile(pos)
         local path=plan(md,x,z,tx,tz,blocked)
         if not path then return false,"No clear route" end
+        local riding=LP and LP.Character and LP.Character.FindFirstChild and LP.Character:FindFirstChild("AA_Montaria")
         local gx,gz=target.X,target.Z
         if #path>0 then
             local v=path[1]
-            for j=2,math.min(#path,questWalk and 12 or 4) do
+            for j=2,math.min(riding and math.max(1,#path-3) or #path,questWalk and 12 or 4) do
                 if path[j].x~=x and path[j].z~=z then break end
                 v=path[j]
             end
@@ -6211,7 +6342,7 @@ function control.guard()
   local scene=battle and battle:FindFirstChild("Batalha")
   if not visible(scene) then
     local cap=control.capture
-    if cap and cap.unique and cap.awaiting then
+    if cap and cap.unique and cap.awaiting and not (control.farm and matchup.history.result=="loss") then
       local u=control.collection
       u.ready=false u.uncertain=true u.total=nil
       control.paintCatch()
@@ -6295,6 +6426,8 @@ function control.guard()
     return false
   end
   if not known then
+    local menu=c:FindFirstChild("Menu")
+    if visible(menu and menu:FindFirstChild("Equipe")) and matchup.fainted(scene:FindFirstChild("HUD")) then return true end
     if control.recoverTrainer(c,scene) then return true end
     if control.rescue and (not control.capture or control.rescue.catch==control.capture) then
       local menu=c:FindFirstChild("Menu")
@@ -6500,7 +6633,7 @@ do
     if msg then show(msg) log(msg) end
   end
   function control.startTravel(row)
-    if row.n==nil or (row.n==0 and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
+    if row.n==nil or (row.n==0 and not row.vendor and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
     if control.travel then control.stopTravel() end
     if questOn then setQuest(false) end
     if control.farm then control.setFarm(false) end
@@ -6604,6 +6737,45 @@ do
         if a.attempts[t.edge]>12 then return "Repeated route" end
         control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
       end
+    end
+    if id==t.goal and t.returnLane then
+      local lane=t.returnLane
+      local mid=math.floor((lane.left+lane.right)/2)
+      local x,z=lane.vertical and lane.row or mid,lane.vertical and mid or lane.row
+      report("Returning to saved grass")
+      local ok,why=walk(id,tile(id,x,z))
+      return ok and "arrived" or why or "No clear route"
+    end
+    if id==t.goal and t.vendor then
+      local md=maps[id]
+      for _,v in ipairs(md.npcs or {}) do
+        if v.id=="kiy_orbes" or v.id:match("^vendedor_") or v.id=="tenten" then
+          local y=v.y+1
+          if md.solid:sub(y*md.w+v.x+1,y*md.w+v.x+1)=="1" then y=y+1 end
+          report("Approaching "..t.title.." counter")
+          local ok,why=walk(id,tile(id,v.x,y),Enum.KeyCode.W)
+          if not ok then return why or "Interrupted" end
+          local function idle() return onMap(id) and not chestBlocked() end
+          if not key(Enum.KeyCode.W,.07,idle) or not key(Enum.KeyCode.E,.07,idle) then return "Interrupted" end
+          t.atCounter=os.clock()
+          return "Interrupted"
+        end
+      end
+      return "Vendor unavailable"
+    end
+    if id==t.goal and t.inspect then
+      for _,v in ipairs(maps[id].signs or {}) do
+        if v.id=="pc_box" then
+          local ok,why=walk(id,tile(id,v.x,v.y+1),Enum.KeyCode.W)
+          if ok then
+            local function idle() return onMap(id) and not chestBlocked() end
+            if not key(Enum.KeyCode.W,.06,idle) or not key(Enum.KeyCode.E,.07,idle) then return "Interrupted" end
+            task.wait(.6)
+            return "arrived"
+          elseif why=="Interrupted" then return why end
+        end
+      end
+      return "No reachable Box PC"
     end
     if id==t.goal and t.hunt then
       local pos=root.Position-origins[id]
@@ -6713,6 +6885,14 @@ do
   end
   function control.runTravel()
     local t=control.travel
+    if t and t.vendor and t.atCounter then
+      local menu=getCanvas().Menu
+      if visible(menu:FindFirstChild("Loja")) then
+        control.stopTravel("Vendor reached") enable(false) show("Shop open. Review your order.") return true
+      elseif os.clock()-t.atCounter>8 then
+        enable(false) show("Check the shop counter") return true
+      elseif not chestBlocked() then return true end
+    end
     if not t or chestBlocked() then return false end
     if chestBusy or os.clock()<t.at then return true end
     local char,token=LP.Character,epoch
@@ -6755,8 +6935,13 @@ do
         local target=t.hunt
         t.hunt=nil
         control.stopTravel("Arrived in "..t.title)
+        if t.returnLane then
+          control.returning=nil control.lane=t.returnLane control.stalls=0
+          log("Back on saved grass / "..t.goal)
+        end
         if t.nearest then
           enable(false) show("Arrived in "..t.title)
+          if t.inspect then control.requestOrganize(t.inspect,t.resume) end
         end
         if target and control.collection.active and control.collection.ready then
           control.hunt=nil
@@ -6779,6 +6964,8 @@ do
             control.stopTravel("Hunt route blocked / "..t.title)
             if n<3 then control.beginHunt(true,skipped)
             else enable(false) show("Three hunt routes blocked. Check map.") end
+          elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
+          elseif t.returnLane then enable(false) show("Farm return blocked / "..tostring(msg))
           else control.stopTravel("Travel stopped / "..tostring(msg)) end
         else show("Rechecking route") t.at=os.clock()+1 end
       end
@@ -6788,6 +6975,7 @@ do
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
 function control.setFarm(on)
+  if control.travel and control.travel.returnLane then control.stopTravel() end
   if control.hunt then control.stopHunt() end
   if not on and control.ev then control.ev=nil control.paintEV() end
   if on and control.travel then control.stopTravel() end
@@ -6804,6 +6992,221 @@ function control.setFarm(on)
   log(on and "Farm: wild encounters only" or "Farm off")
 end
 control.farmButton.MouseButton1Click:Connect(function() control.setFarm(not control.farm) end)
+-- Manual PC organizer. Work only with storage cells in Move mode.
+function control.boxPlan(slots)
+  local sorted,current,moves={},{},{}
+  for i,v in pairs(slots) do
+    sorted[#sorted+1]=v current[i]=v
+  end
+  table.sort(sorted,function(a,b)
+    if a.group~=b.group then return a.group<b.group end
+    return a.index<b.index
+  end)
+  for i,item in ipairs(sorted) do
+    if current[i]~=item then
+      local j=item.index
+      if current[j]~=item then for pos,v in pairs(current) do if v==item then j=pos break end end end
+      assert(j>i and current[j]==item)
+      moves[#moves+1]={from=j,to=i,src=item.image,dst=current[i] and current[i].image}
+      current[j],current[i]=current[i],current[j]
+    end
+  end
+  return moves
+end
+function control.pcTools(valid)
+  local m=getCanvas().Menu
+  local pc=m:FindFirstChild("BoxPC")
+  assert(visible(pc),"Open the Center PC first")
+  local function get(id) return pc:FindFirstChild(id,true) end
+  local function check()
+    assert(valid() and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen,"Cancelled")
+  end
+  local function tap(b,delay)
+    check()
+    assert(b and ready(b) and (b:IsDescendantOf(pc) or b:IsDescendantOf(m.Resumo)),"PC control unavailable")
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+    assert(control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear","PC control covered")
+    xy=xy+GuiService:GetGuiInset()
+    assert(control.movePointer(xy.X,xy.Y,b))
+    task.wait(.06) check()
+    assert(ready(b),"PC changed")
+    assert(not control.pointerBusy(),"Pointer busy")
+    VIM:SendMouseButtonEvent(xy.X,xy.Y,0,true,game,0)
+    task.wait(.07) VIM:SendMouseButtonEvent(xy.X,xy.Y,0,false,game,0) task.wait(delay or .32) check()
+  end
+  local function back()
+    check() VIM:SendKeyEvent(true,Enum.KeyCode.X,false,game) task.wait(.07) VIM:SendKeyEvent(false,Enum.KeyCode.X,false,game) task.wait(.35) check()
+  end
+  local function page()
+    local title=letters(get("NomeBox"))
+    local digit=tonumber(title:match("^14:67,179:67,296:67,(%d+):67$"))
+    local n=digit and (digit==348 and 1 or (digit-331)/13)
+    assert(n and n>=1 and n<=8 and n%1==0 and not visible(get("Desbloquear")),"Open a numbered unlocked Box")
+    return n
+  end
+  local function go(n)
+    check()
+    assert(n>=1 and n<=8)
+    for step=1,8 do
+      local i=page()
+      if i==n then return end
+      tap(get(i<n and "SetaDir" or "SetaEsq"),.24)
+    end
+    error("Box navigation failed")
+  end
+  local function holding()
+    local f=get("Modo").Parent
+    for _,v in ipairs(f:GetChildren()) do
+      if v.Name=="TextoPixel" and visible(v) then
+        local sig=letters(v)
+        if sig:find("^175:0,409:0,300:0,332:0,300:0") then return true end
+        if sig:find("^25:0,332:0,285:0,440:0") then return false end
+      end
+    end
+    error("Unrecognized Box prompt")
+  end
+  local function slot(i)
+    assert(page()==math.ceil(i/30) and letters(get("Modo"))=="95:0,111:0,167:0,33:0","Use Box Move mode")
+    local b=get("Espaco"..i)
+    assert(ready(b) and b:FindFirstAncestor("Grade"),"Invalid Box slot")
+    local icon=b:FindFirstChild("Criatura",true)
+    return b,icon and (icon.Image..":"..tostring(icon.ImageRectOffset))
+  end
+  local function identify()
+    for _,v in ipairs(get("Detalhe"):GetDescendants()) do
+      if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Conteudo" then
+        local species=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
+        if species then return control.collectID(species) end
+      end
+    end
+  end
+  return get,tap,back,page,go,holding,slot,identify
+end
+function control.pcStats(id,get,tap,back)
+  local function find(root,name,parent)
+    for _,v in ipairs(root:GetDescendants()) do
+      if v:IsA("GuiButton") and v.Parent.Name==parent and visible(v) and battleName(letters(v))==name then return v end
+    end
+  end
+  tap(get("Detalhe"):FindFirstChild("Resumo",true),.5)
+  local board=getCanvas().Menu.Resumo.Prancha
+  local data=board.Conteudo
+  tap(find(data,"stats","Conteudo"))
+  if not find(data,"basic","Aba") then tap(find(data,"advanced","Aba")) end
+  assert(find(data,"basic","Aba"),"Advanced unavailable")
+  local matched=false
+  for _,v in ipairs(board:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Cartao" then
+      local s=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
+      if control.collectID(s)==id then matched=true end
+    end
+  end
+  assert(matched,"Check Summary identity")
+  local aba=data.Aba
+  local rows={}
+  for _,v in ipairs(aba:GetDescendants()) do
+    if v.Name=="Miolo" and visible(v) and v.Parent.Parent==aba and v.Parent.Name=="TextoPixel" then
+      local offset=v.AbsolutePosition-aba.AbsolutePosition
+      local x,y=offset.X/aba.AbsoluteSize.X,offset.Y/aba.AbsoluteSize.Y
+      if x>.64 and x<.75 and y>.17 and y<.73 then
+        table.insert(rows,{y=y,n=tonumber(word(v,digits))})
+      end
+    end
+  end
+  assert(#rows==6,"Expected six IVs, found "..#rows)
+  table.sort(rows,function(a,b) return a.y<b.y end)
+  local r={foe=id,mode="box",iv={},ivCount=6,maxIVs=0}
+  for i,k in ipairs({"hp","atk","def","spa","spd","spe"}) do
+    local n=rows[i].n
+    assert(n and n>=0 and n<=31 and (i==1 or rows[i].y-rows[i-1].y>.04),"Invalid IV")
+    r.iv[k]=n
+    if n==31 then r.maxIVs=r.maxIVs+1 end
+  end
+  r.perfectIV=r.maxIVs==6
+  back()
+  assert(not visible(getCanvas().Menu:FindFirstChild("Resumo")),"Close Summary")
+  return r
+end
+function control.organizePC(valid,inspect,resume)
+  matchup.indexDex()
+  local get,tap,back,page,go,holding,slot,identify=control.pcTools(valid)
+  local original=page()
+  assert(not holding(),"Cancel the current selection first")
+  local items={}
+  local best,count=nil,0
+  for n=1,8 do
+    show("Reading Box "..n.." of 8")
+    go(n)
+    for i=n*30-29,n*30 do
+      local b,image=slot(i)
+      if image then
+        assert(not holding())
+        tap(b)
+        assert(holding(),"Check Box selection")
+        local id=identify()
+        if not id then back() error("Unknown species at "..i..". No moves made") end
+        items[i]={index=i,group=id,image=image}
+        count=count+1
+        if inspect==true or inspect==id then
+          local r=control.pcStats(id,get,tap,back)
+          r.slot=i
+          matchup.history:event("box_iv",r)
+          log("Box "..n.." / "..id.." / "..r.maxIVs.." perfect IVs")
+          if not best or r.maxIVs>best.maxIVs then best=r end
+        end
+        if holding() then back() end
+        assert(not holding())
+      end
+    end
+  end
+  if inspect then
+    go(original)
+    assert(best,"No matching hero in storage")
+    control.showIV(best,true)
+    if resume and not best.perfectIV and count<240 then
+      back()
+      assert(not visible(getCanvas().Menu:FindFirstChild("BoxPC")),"Close PC first")
+    end
+    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
+  end
+  local moves=control.boxPlan(items)
+  for n,m in ipairs(moves) do
+    show("Organizing "..n.." / "..#moves)
+    go(math.ceil(m.from/30))
+    local a,image=slot(m.from)
+    assert(not holding() and image==m.src,"Source changed")
+    tap(a)
+    assert(holding(),"Source not selected")
+    go(math.ceil(m.to/30))
+    local b,target=slot(m.to)
+    assert(holding() and target==m.dst,"Destination changed")
+    tap(b,.65)
+    assert(not holding() and select(2,slot(m.to))==m.src,"Check destination")
+    go(math.ceil(m.from/30))
+    assert(select(2,slot(m.from))==m.dst,"Check source")
+  end
+  go(original)
+  return #moves
+end
+function control.requestOrganize(inspect,resume)
+  if enabled or control.sorting or control.moving or questBusy or busy then show("Pause first and open the PC") return end
+  local token=epoch
+  control.sorting=true
+  task.spawn(function()
+    task.wait(.4)
+    local was=frame.Visible
+    frame.Visible=false
+    local ok,n,again=pcall(control.organizePC,function() return alive and not enabled and epoch==token and control.sorting end,inspect,resume)
+    control.sorting=nil
+    if not alive then return end
+    frame.Visible=was
+    local msg=ok and (inspect and n or ("Boxes organized / "..n.." moves")) or ("PC stopped / "..tostring(n):sub(-70))
+    show(msg) log(msg)
+    if ok and again and resume and epoch==token and control.targetPick==inspect and resume==control.areaPick then
+      control.beginHunt(false)
+    end
+  end)
+end
 -- Exclude NPCs, signs, trainer sightlines, story triggers, doors and exits.
 function control.findLane(md,x,z,wantedArea)
   local w=md.w
@@ -6944,8 +7347,18 @@ function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
   end
   return "No safe grass route"
 end
+function control.onCaught(cap)
+  local b=control.batch
+  if not b or (b.target and b.target~=cap.unique) or not control.hunt or not control.farm or cap.zone~=control.hunt.id then return end
+  local row={species=cap.unique,level=cap.level,rare=cap.rare,orb=cap.orb,zone=cap.zone,throws=cap.throws}
+  table.insert(b.catches,row)
+  row.sequence=#b.catches
+  matchup.history:event("collection_catch",row)
+  log(("Box batch %d/%d / %s"):format(#b.catches,b.limit,cap.unique))
+end
 function control.stopHunt()
   control.hunt=nil
+  if control.batch then control.lastBatch=control.batch control.batch=nil end
   if control.beforeHunt~=nil then
     control.collection.active=control.beforeHunt control.beforeHunt=nil
     control.paintCatch()
@@ -6955,10 +7368,15 @@ end
 function control.beginHunt(auto,skipped)
   local u=control.collection
   if not u.ready then show("Sync Dex > Entries > Caught first") return end
-  if control.capture or matchup.history.active or control.rift or control.ev or control.moving or questBusy or chestBusy or control.purchaseHold or chestBlocked() then
+  if control.sorting or control.capture or matchup.history.active or control.rift or control.ev or control.moving or questBusy or chestBusy or control.purchaseHold or chestBlocked() then
     show("Wait for idle or stop the active mode") return
   end
   local ok,spot=pcall(control.huntData,skipped)
+  if ok and control.areaPick then
+    spot=control.areaPick
+    if not spot.n or skipped then enable(false) show("Selected area route blocked") return end
+    if spot.chance==0 and not control.targetPick and not control.batchLimit then show("All species here already caught") return end
+  end
   if not ok or not spot then
     if auto then control.setFarm(false) enable(false) end
     show(ok and "No reachable missing grass species" or "Map unavailable") return
@@ -6967,17 +7385,22 @@ function control.beginHunt(auto,skipped)
   control.beforeHunt=u.active
   u.active=true control.paintCatch()
   control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=skipped
+  if control.areaPick and (control.batchLimit or control.targetPick) then
+    control.batch={limit=control.batchLimit or 1,target=control.targetPick,catches={}}
+    control.batchLimit=nil
+  end
   log(("Hunt %s / area %s / %.1f%% missing"):format(spot.title,spot.area,spot.chance*100))
   control.refreshDex(false)
 end
 function control.huntComplete()
   local target=control.hunt
+  if control.batch then return #control.batch.catches>=control.batch.limit end
   if not target or not control.farm or not control.collection.active or not control.collection.ready then return false end
   for id in pairs(target.weights) do if not control.collection.owned[id] then return false end end
   return true
 end
 do
-  local pages={Dex={},Stats={},Home={},Battle={},Explore={},Raids={},Catch={},Intel={},NPC={},Activity={}}
+  local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Raids={},Catch={},Intel={},NPC={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
@@ -6989,7 +7412,30 @@ do
     local hint=put(page,label(body,page.."Tip",16,y+26,336,38,desc,13,muted))
     hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
   end
+  local popup
+  local function closeList()
+    if popup then popup:Destroy() popup=nil end
+  end
+  local function dropdown(anchor,choices,onPick)
+    if popup then closeList() return end
+    if #choices==0 then show("No options available") return end
+    local h=math.min(224,#choices*37+4)
+    local y=anchor.Position.Y.Offset+anchor.Size.Y.Offset+3
+    if y+h>385 then y=math.max(42,anchor.Position.Y.Offset-h-3) end
+    popup=box(body,"Options",14,y,340,h,dark,nil,"ScrollingFrame")
+    popup.ZIndex=25 popup.Active=true popup.ScrollBarThickness=5
+    popup.CanvasSize=UDim2.fromOffset(0,#choices*37+4)
+    for i,row in ipairs(choices) do
+      local b=button(popup,"Option"..i,2,2+(i-1)*37,328,35,row[1],row[3] and rail or card)
+      b.TextSize=14 b.TextColor3=row[3] and mint or ink
+      b.MouseButton1Click:Connect(function()
+        closeList()
+        onPick(row[2])
+      end)
+    end
+  end
   local function tab(page)
+    closeList()
     if not pages[page] then page="Home" end
     control.resetHelp()
     prefs.page=page
@@ -7000,17 +7446,342 @@ do
       tabs[name].BackgroundColor3=active and card or dark
     end
     if control.paintCatch then control.paintCatch() end
+    if page=="Store" then control.paintStore() end
     if page=="Dex" and control.refreshDex then control.refreshDex(true) end
     if page=="Stats" and control.refreshStats then control.refreshStats() end
   end
   box(body,"TabRule",4,39,600,1,rail)
-  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Dex","Intel","NPC","Stats","Activity"}) do
-    local x=4+(i-1)*60
-    local b=button(body,"Tab"..name,x,0,59,39,name,dark)
+  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Dex","Intel","NPC","Store","Stats","Activity"}) do
+    local x=4+(i-1)*54
+    local b=button(body,"Tab"..name,x,0,53,39,name,dark)
     b.TextSize=12
     tabs[name]=b
-    put(name,box(body,"Active"..name,x,38,59,3,mint))
+    put(name,box(body,"Active"..name,x,38,53,3,mint))
     b.MouseButton1Click:Connect(function() tab(name) end)
+  end
+  do
+    local function add(v) return put("Store",v) end
+    line("Store",52,"Orb Store","Pick an orb to visit its shop. Max fills to 199 within your balance. Purchases require confirmation.")
+    local name=add(button(body,"StoreOrb",14,122,340,38,"Open Buy",rail))
+    name.TextColor3=mint
+    local price=add(label(body,"StorePrice",14,166,340,26,"",14,ink))
+    local qty=add(box(body,"StoreAmount",14,201,164,38,card,nil,"TextBox"))
+    qty.Text="1" qty.PlaceholderText="Quantity" qty.TextSize=16 qty.TextColor3=ink qty.Font=bold
+    local max=add(button(body,"StoreMax",186,201,168,38,"Max",rail))
+    local total=add(label(body,"StoreTotal",14,249,340,25,"",15,ink,bold))
+    local buy=add(button(body,"StoreBuy",14,283,340,42,"Review order",rail))
+    local note=add(label(body,"StoreNote",14,332,340,49,"",13,muted))
+    note.TextWrapped=true
+    local chosen,review,working,shop
+    local function number(sig)
+      local n=0
+      if not sig or sig=="" then return end
+      for part in sig:gmatch("[^,]+") do
+        local x=tonumber(part:match("^(%d+):67$"))
+        if not x then return end
+        local d=x==335 and 0 or x==348 and 1 or (x-331)/13
+        if d<0 or d>9 or d%1~=0 then return end
+        n=n*10+d
+      end
+      return n
+    end
+    function control.storeOrder(balance,unit,raw,stock)
+      if not balance or not unit or unit<=0 or not stock or stock<0 or stock>199 then return 0 end
+      local limit=math.min(199-stock,math.floor(balance/unit))
+      local n=raw:match("^%d+$") and tonumber(raw)
+      if n and n>=1 and n<=limit then return limit,n*unit end
+      return limit
+    end
+    function control.storeConfirm(panel,id,count,cost)
+      if not visible(panel) or not control.orbAllowed(id) then return end
+      local text=panel:FindFirstChild("Texto")
+      if not visible(text) then return end
+      local sig=letters(text)
+      if not sig:match(",309:94$") then return end
+      local tokens={}
+      for token in sig:sub(1,-8):gmatch("[^,]+") do
+        local ch=number(token) or battleName(token)
+        if not ch then return end
+        table.insert(tokens,tostring(ch))
+      end
+      local expected="buy"..Data.Items[id].name:lower():gsub(" ","").."x"..count.."for"..cost.."coins"
+      if table.concat(tokens)~=expected then return end
+      for _,b in ipairs(panel:GetChildren()) do
+        if b:IsA("GuiButton") and ready(b) and letters(b)=="14:67,257:67,309:67" then return b end
+      end
+    end
+    local function read()
+      local c=getCanvas()
+      local m=c and c:FindFirstChild("Menu")
+      local s=m and m:FindFirstChild("Loja")
+      if not visible(s) then return end
+      local dt=s:FindFirstChild("Detalhe")
+      local list=s:FindFirstChild("Lista",true)
+      if not visible(dt) or not visible(list) then return end
+      local ok=dt:FindFirstChild("Botao",true)
+      if not ready(ok) or letters(ok)~="14:67,257:67,309:67" then return end
+      local r={shop=s,dt=dt,list=list,button=ok,ids={},rows={}}
+      for _,v in ipairs(dt:GetDescendants()) do
+        if visible(v) then
+          if v.Name=="Miolo" then
+            local sig=letters(v)
+            local group=v.Parent.Parent.Name
+            local stock=sig:match("^65:0,316:0,386:0,285:0,440:0,520:0,(.+)$")
+            if stock then r.stock=decodeHP(stock..",550:0,215:0,277:0,277:0")
+            elseif group=="Valor" then r.coins=number(sig)
+            elseif group=="inset" then r.n=number(sig:match("^88:94,(.+)$"))
+            elseif group=="Frame" and number(sig) then
+              if not r.totalY or v.AbsolutePosition.Y>r.totalY then r.total=number(sig) r.totalY=v.AbsolutePosition.Y end
+            end
+          elseif v.Name:match("^item_") then r.selected=v.Name:sub(6) end
+        end
+      end
+      for _,b in ipairs(list:GetChildren()) do
+        local id=b.Name:match("^Item_(.+)$")
+        if id and visible(b) and control.orbAllowed(id) and b:FindFirstChild("item_"..id,true) then
+          for _,v in ipairs(b:GetDescendants()) do
+            if v.Name=="Miolo" and number(letters(v)) then
+              r.rows[id]={b=b,unit=number(letters(v))}
+              table.insert(r.ids,id) break
+            end
+          end
+        end
+      end
+      table.sort(r.ids)
+      if r.coins and #r.ids>0 then return r end
+    end
+    local vendors={
+      orbe={"shop_glicinias","shop_ondas","shop_sabaody","shop_gyojin","musu_kiyashi"},
+      orbe_ninja={"shop_glicinias","musu_kiyashi"},orbe_glicinia={"shop_glicinias"},
+      orbe_haki={"shop_glicinias","shop_ondas","shop_sabaody","musu_kiyashi"},
+      orbe_marinha={"shop_sabaody"},orbe_paciencia={"shop_sabaody","musu_kiyashi"},
+      orbe_relampago={"musu_kiyashi","shop_gyojin"}
+    }
+    local titles={shop_glicinias="Wisteria",shop_ondas="Wave Village",shop_sabaody="Sabaody",shop_gyojin="Fish-Man Island",musu_kiyashi="Kiyashi Mall"}
+    function control.leaveShop(token)
+      if not alive or token~=epoch or GuiService.MenuIsOpen or control.purchaseHold then return end
+        if read() then
+          if not UIS:GetFocusedTextBox() and not visible(getCanvas().Dialog:FindFirstChild("Confirmar")) then
+            VIM:SendKeyEvent(true,Enum.KeyCode.X,false,game) task.wait(.07) VIM:SendKeyEvent(false,Enum.KeyCode.X,false,game) task.wait(.5)
+            for i=1,20 do
+              if not alive or epoch~=token or UIS:GetFocusedTextBox() or control.purchaseHold then break end
+              local d=getCanvas().Dialog
+              local dia=d:FindFirstChild("Dialogo")
+              local box=dia and dia:FindFirstChild("Caixa")
+              if visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("Escolha")) or not visible(box) then break end
+              if visible(box:FindFirstChild("Seta",true)) then
+                VIM:SendKeyEvent(true,Enum.KeyCode.Z,false,game) task.wait(.06) VIM:SendKeyEvent(false,Enum.KeyCode.Z,false,game)
+              end
+              task.wait(.18)
+            end
+          end
+        end
+    end
+    local exit=add(button(body,"LeaveShop",238,49,116,27,"Close shop",rail))
+    exit.TextSize=12
+    exit.MouseButton1Click:Connect(function()
+      if working or enabled or not read() then return end
+      working=true review=nil
+      control.leaveShop(epoch)
+      working=false control.paintStore()
+    end)
+    local function visit(id)
+      if not control.orbAllowed(id) or not vendors[id] or working then return end
+      if control.rift or control.farm or control.hunt or control.travel or control.capture or questOn or control.sorting or matchup.history.active then
+        show("Stop the current activity before shopping") return
+      end
+      local ok,list=pcall(control.zoneList)
+      local nearest
+      if ok then
+        for _,row in ipairs(list) do
+          if row.n and table.find(vendors[id],row.id) and (not nearest or row.n<nearest.n) then nearest=row end
+        end
+      end
+      if not nearest then show("No mapped route to an orb vendor") return end
+      local token=epoch
+      working=true
+      task.spawn(function()
+        control.leaveShop(token)
+        working=false
+        if not alive or token~=epoch or id~=chosen or control.travel or chestBlocked() then show("Close game menus before travel") return end
+        control.startTravel({id=nearest.id,n=nearest.n,title=titles[nearest.id],vendor=id})
+        if control.travel then control.travel.vendor=id end
+      end)
+    end
+    function control.paintStore()
+      if working then return end
+      if prefs.page~="Store" then review=nil return end
+      local r=read()
+      if not chosen and r then chosen=r.rows[r.selected] and r.selected or r.ids[1] end
+      if not r or not r.rows[chosen] then
+        shop=nil review=nil max.Text="Max" total.Text=""
+        name.Text=chosen and (Data.Items[chosen].name.."   v") or "Choose orb   v"
+        local route=chosen and vendors[chosen]
+        local trip=control.travel and control.travel.vendor
+        price.Text=trip and ("Travel to "..control.travel.title) or route and ("Vendor  /  "..titles[route[1]]) or ""
+        buy.Text=trip and "Cancel trip" or route and "Walk to vendor" or "Choose orb"
+        note.Text=trip and "Walking to the counter. No automatic purchases." or not chosen and "Select an orb to see available vendors." or not route and "No verified coin vendor. Available if stocked by an open shop." or "Open the vendor to check current price and stock."
+        return
+      end
+      if shop~=r.shop then shop=r.shop review=nil note.Text="" end
+      local unit=r.rows[chosen].unit
+      local limit,cost=control.storeOrder(r.coins,unit,qty.Text,r.selected==chosen and r.stock)
+      name.Text=Data.Items[chosen].name.."   v"
+      price.Text=unit.." each   /   "..r.coins.." coins   /   "..(r.selected==chosen and r.stock or "?").."/199"
+      if r.selected~=chosen or not r.stock then
+        review=nil max.Text="Max" buy.Text="Load stock" total.Text="Select an orb to read stock"
+        return r
+      end
+      max.Text="Max  "..limit
+      total.Text=cost and ("Total   "..cost.." coins") or (r.stock==199 and "Bag full  /  199 of 199" or "Choose a valid quantity")
+      if review and (review.stock~=r.stock or review.cost~=cost or review.coins~=r.coins or review.id~=chosen or os.clock()>review.untilTime) then review=nil end
+      buy.Text=review and ("Confirm buy   "..qty.Text.." x "..Data.Items[chosen].name) or "Review order"
+      return r,limit,cost
+    end
+    local function selectOrb(id,fill)
+      local r=read()
+      if working or enabled or not r or visible(getCanvas().Dialog:FindFirstChild("Confirmar")) or not r.rows[id] or control.sorting then note.Text="Pause and open Buy first." return end
+      local token=epoch
+      chosen=id review=nil working=true
+      task.spawn(function()
+        task.wait(.3)
+        local was=frame.Visible frame.Visible=false
+        local ok=pcall(function()
+          if r.selected~=id then
+            local b=r.rows[id].b
+            local y=b.AbsolutePosition.Y-r.list.AbsolutePosition.Y
+            r.list.CanvasPosition=Vector2.new(0,math.max(0,r.list.CanvasPosition.Y+y-5))
+            task.wait(.24)
+            local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+            local pos=xy+GuiService:GetGuiInset()
+            VIM:SendMouseMoveEvent(pos.X,pos.Y,game) task.wait(.06)
+            local a=read()
+            assert(alive and epoch==token and not enabled and not control.purchaseHold and a and a.shop==r.shop and a.rows[id].b==b and a.selected~=id)
+            assert(ready(b) and control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear")
+            VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
+            task.wait(.06) VIM:SendMouseButtonEvent(pos.X,pos.Y,0,false,game,0) task.wait(.35)
+          end
+          local a=read()
+          assert(a and a.selected==id and a.stock)
+          if fill then qty.Text=tostring((control.storeOrder(a.coins,a.rows[id].unit,"",a.stock))) end
+        end)
+        working=false
+        if alive then frame.Visible=was note.Text=ok and "" or "Could not verify stock. Check shop." control.paintStore() end
+      end)
+    end
+    name.MouseButton1Click:Connect(function()
+      if working or (control.travel and control.travel.vendor) then return end
+      review=nil
+      local choices={}
+      local r=read()
+      for id,item in pairs(Data.Items) do
+        if control.orbAllowed(id) then
+          local here=r and r.rows[id]
+          local where=here and (here.unit.." coins here") or vendors[id] and (titles[vendors[id][1]]) or "Vendor unknown"
+          table.insert(choices,{item.name.."  /  "..where,id,id==chosen})
+        end
+      end
+      table.sort(choices,function(a,b) return a[1]<b[1] end)
+      dropdown(name,choices,function(id)
+        chosen=id review=nil qty.Text="1"
+        local current=read()
+        if current and current.rows[id] then selectOrb(id,false) else visit(id) end
+        control.paintStore()
+      end)
+    end)
+    max.MouseButton1Click:Connect(function()
+      local r,limit=control.paintStore()
+      if not r then return end
+      if not limit then selectOrb(chosen,true) return end
+      qty.Text=tostring(limit) review=nil control.paintStore()
+    end)
+    buy.MouseButton1Click:Connect(function()
+      if working then return end
+      if control.travel and control.travel.vendor then enable(false) return end
+      local r,limit,cost=control.paintStore()
+      if not r then visit(chosen) return end
+      if r and not limit then selectOrb(chosen,false) return end
+      if not r or not cost or working then return end
+      if enabled or control.sorting then note.Text="Pause automation first." return end
+      if visible(getCanvas().Dialog:FindFirstChild("Confirmar")) then note.Text="Finish the open confirmation first." return end
+      if not review then
+        review={stock=r.stock,coins=r.coins,id=chosen,cost=cost,untilTime=os.clock()+15}
+        note.Text="Check the total. Confirm within 15 seconds to spend coins."
+        control.paintStore() return
+      end
+      local id,amount,unit,token=chosen,tonumber(qty.Text),r.rows[chosen].unit,epoch
+      review=nil working=true
+      local spent,stock,batch=0,r.stock,math.min(99,amount)
+      local function check()
+        assert(alive and epoch==token and not enabled and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen)
+        local a=read()
+        assert(a and a.shop==r.shop and a.coins==r.coins-spent and a.stock==stock and a.selected==id and a.rows[id] and a.rows[id].unit==unit and control.orbAllowed(id))
+        return a
+      end
+      local function tap(b,final)
+        assert(ready(b) and (final=="confirm" or b:IsDescendantOf(r.shop)))
+        local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+        local pos=xy+GuiService:GetGuiInset()
+        VIM:SendMouseMoveEvent(pos.X,pos.Y,game)
+        task.wait(.05)
+        local a=check()
+        assert(ready(b) and (b.AbsolutePosition+b.AbsoluteSize*.5-xy).Magnitude<1)
+        assert(control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear")
+        if final then
+          assert(a.selected==id and a.n==batch and a.total==batch*unit)
+          local confirm=getCanvas().Dialog:FindFirstChild("Confirmar")
+          if final=="confirm" then
+            assert(visible(confirm) and control.storeConfirm(confirm:FindFirstChild("Painel"),id,batch,batch*unit)==b)
+          else assert(not visible(confirm) and b==a.button) end
+        else
+          assert(b==a.rows[id].b or (a.selected==id and (b.Name=="Mais" or b.Name=="Dez" or b.Name=="Menos")))
+        end
+        VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
+        task.wait(.06) VIM:SendMouseButtonEvent(pos.X,pos.Y,0,false,game,0) task.wait(.16)
+      end
+      task.spawn(function()
+        task.wait(.3)
+        local was=frame.Visible frame.Visible=false
+        local ok,result=pcall(function()
+          for i=1,350 do
+            local a=check()
+            assert(a.n and a.total==unit*a.n and stock+batch<=199)
+            local diff=batch-a.n
+            if diff==0 then
+              tap(a.button,true)
+              local verified,confirmed=false,false
+              for j=1,28 do
+                task.wait(.18)
+                local confirm=getCanvas().Dialog:FindFirstChild("Confirmar")
+                if visible(confirm) and not confirmed then
+                  local b=control.storeConfirm(confirm:FindFirstChild("Painel"),id,batch,batch*unit)
+                  if not b then return "Review shop prompt. Order does not match." end
+                  confirmed=true tap(b,"confirm")
+                end
+                local after=read()
+                if after and after.selected==id and after.coins==r.coins-spent-unit*batch and after.stock==stock+batch then
+                  r.shop=after.shop verified=true break
+                end
+              end
+              if not verified then return "Order sent once. Check confirmation and stock. No retry." end
+              spent=spent+batch*unit stock=stock+batch
+              if spent==cost then control.leaveShop(token) return "Purchase verified." end
+              batch=math.min(99,amount-(stock-r.stock))
+            else
+              tap(a.dt:FindFirstChild(diff<0 and "Menos" or diff>=10 and "Dez" or "Mais",true))
+              assert(check().n~=a.n)
+            end
+          end
+          error("Quantity did not settle")
+        end)
+        working=false
+        if alive then
+          frame.Visible=was control.paintStore()
+          note.Text=ok and result or "Store stopped. Check the shop and balance before retrying."
+          log(name.Text.." x"..amount.." / "..note.Text)
+        end
+      end)
+    end)
   end
   do
     local vendors={
@@ -7164,6 +7935,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.0","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
@@ -7422,8 +8194,16 @@ do
   local auto=put("Catch",button(body,"CatchMode",14,130,148,44,"",rail))
   put("Catch",control.rareButton,174,130,180,44)
   local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
-  local grid=put("Catch",box(body,"OrbList",14,216,340,85,nil,nil,"ScrollingFrame"))
-  grid.ScrollBarThickness=3 grid.ScrollBarImageColor3=accent
+  local grid=put("Catch",button(body,"OrbList",14,216,340,42,"Choose orb  v",rail))
+  grid.MouseButton1Click:Connect(function()
+    local rows={}
+    for _,id in ipairs(prefs.orbs) do
+      if control.orbAllowed(id) then table.insert(rows,{Data.Items[id].name,id,id==prefs.orb}) end
+    end
+    dropdown(grid,rows,function(id)
+      if control.orbAllowed(id) then prefs.orb=id control.paintCatch() log("Capture orb: "..Data.Items[id].name) end
+    end)
+  end)
   local note=put("Catch",label(body,"CatchNote",16,307,336,36,"Open Bag > Orbs to refresh. Supreme Orbs are always excluded.",12,muted))
   note.TextWrapped=true
   local unique=put("Catch",button(body,"Unique",14,346,340,34,"",rail))
@@ -7438,11 +8218,11 @@ do
     info.Position=UDim2.fromOffset(16,56)
     info.Size=UDim2.fromOffset(336,242)
     info.Visible=unique.Visible and u.active
-    info.Text="One of each species\n\nFirst throw: Lightning Orb\nWater: Marine Orb\nFallback: Haki, Patience, Marine\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
-    unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." owned species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
+    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
+    unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
-    elseif u.active then note.Text="Up to 3 throws at full HP. No attacks on new species. Never releases a hero." end
+    elseif u.active then note.Text="Patience repeats until caught or out of stock. Keeps every catch." end
   end
   unique.MouseButton1Click:Connect(function()
     if control.capture then show("Finish this encounter first") return end
@@ -7452,7 +8232,6 @@ do
     control.paintCatch()
     log("Collect missing: "..(u.active and "On" or "Off"))
   end)
-  local orbButtons={}
   function control.paintCatch()
     note.Text=(not prefs.autoCatch and not prefs.stopRare) and "Both off. Normal attacks can KO Alphas, Shinies and Shiny Alphas." or "Open Bag > Orbs to refresh. Supreme Orbs are always excluded."
     note.TextColor3=(not prefs.autoCatch and not prefs.stopRare) and rgb(255,178,115) or muted
@@ -7462,37 +8241,13 @@ do
     auto.TextColor3=prefs.autoCatch and dark or ink
     if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
     control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
-    heading.Text="Selected orb    "..(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose an orb")
-    local n=0
-    for _,btn in pairs(orbButtons) do btn.Visible=false end
-    for _,id in ipairs(prefs.orbs) do
-      if control.orbAllowed(id) then
-        local btn=orbButtons[id]
-        if not btn then
-          btn=button(grid,"Pick_"..id,0,0,162,36,"",rail)
-          if control.helpBound then control.bindHelp(btn) end
-          orbButtons[id]=btn
-          btn.MouseButton1Click:Connect(function()
-            if not control.orbAllowed(id) then return end
-            prefs.orb=id
-            log("Capture orb: "..Data.Items[id].name)
-            control.paintCatch()
-          end)
-        end
-        btn.Position=UDim2.fromOffset((n%2)*170,math.floor(n/2)*43)
-        btn.Visible=true
-        btn.Text=Data.Items[id].name
-        btn.BackgroundColor3=id==prefs.orb and rgb(27,63,62) or card
-        btn.TextColor3=id==prefs.orb and mint or ink
-        n=n+1
-      end
-    end
-    grid.CanvasSize=UDim2.fromOffset(0,math.max(0,math.ceil(n/2)*43-6))
+    heading.Text="Rare capture orb"
+    grid.Text=(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose orb").."   v"
   end
   auto.MouseButton1Click:Connect(function()
     control.rareMode(not prefs.autoCatch,false)
   end)
-  do
+  ;(function()
     local summary=put("Dex",label(body,"DexSummary",14,52,340,26,"",16,ink,bold))
     local tip=put("Dex",label(body,"DexTip",14,80,340,44,"",13,muted))
     tip.TextWrapped=true
@@ -7505,9 +8260,28 @@ do
     local prev=put("Dex",button(body,"DexPrev",14,308,64,30,"Prev",rail))
     local page=put("Dex",label(body,"DexPage",90,308,180,30,"",13,muted))
     local nextPage=put("Dex",button(body,"DexNext",290,308,64,30,"Next",rail))
-    local hunt=put("Dex",button(body,"Hunt",14,346,340,36,"",rail))
+    local areaButton=put("Dex",button(body,"AreaSelect",14,346,141,36,"Choose area",rail))
+    local hunt=put("Dex",button(body,"Hunt",162,346,192,36,"",rail))
+    local batch=put("Dex",button(body,"Batch",222,51,132,29,"Missing only",rail))
+    batch.TextSize=12
+    batch.MouseButton1Click:Connect(function()
+      if control.hunt then return end
+      local rows={{"Missing only","missing",not control.targetPick and not control.batchLimit}}
+      local ids={}
+      for id in pairs(control.areaPick.weights) do table.insert(ids,id) end
+      table.sort(ids)
+      for _,id in ipairs(ids) do table.insert(rows,{"IV hunt  /  "..Data.Species[id].name,id,control.targetPick==id}) end
+      for _,n in ipairs({1,5,10,15,20,22,25,30}) do table.insert(rows,{"Catch any  /  "..n,n,control.batchLimit==n}) end
+      dropdown(batch,rows,function(v)
+        if control.hunt then return end
+        control.targetPick=type(v)=="string" and v~="missing" and v or nil
+        control.batchLimit=type(v)=="number" and v or nil
+        control.refreshDex(false)
+      end)
+    end)
     local start=1
     local list,best={},nil
+    local areas={}
     function control.refreshDex(rebuild)
       if prefs.page~="Dex" then return end
       local u=control.collection
@@ -7515,23 +8289,55 @@ do
         local ok,z,l=pcall(control.huntData)
         best=ok and z or nil list=ok and l or {}
         control.dexError=not ok
+        areas={}
+        for _,row in ipairs(control.huntCache and control.huntCache.zones or {}) do table.insert(areas,row) end
+        table.sort(areas,function(a,b)
+          if a.n~=b.n then return (a.n or math.huge)<(b.n or math.huge) end
+          return a.title..a.area<b.title..b.area
+        end)
       end
-      if start>#list then start=1 end
-      summary.Text=u.ready and (u.count.." owned   /   "..#list.." missing") or "Sync your caught species"
-      tip.Text=not u.ready and "Open Menu > Dex > Entries > Caught. View each page. Seen alone does not count." or
-        control.dexError and "Map data unavailable. Reopen Dex to retry." or control.hunt and ("Hunting in "..control.hunt.title.."  /  area "..control.hunt.area) or
-        best and ("Best grass: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable grass targets. Other sources may exist."
+      batch.Visible=control.areaPick~=nil
+      batch.TextScaled=true
+      batch.Text=control.targetPick and ("IV: "..control.targetPick) or control.batch and ("Caught "..#control.batch.catches.."/"..control.batch.limit) or control.batchLimit and ("All x"..control.batchLimit) or "Missing only"
+      batch.Text=batch.Text.."  v"
+      summary.TextSize=batch.Visible and 13 or 16
+      summary.Size=UDim2.fromOffset(batch.Visible and 205 or 340,26)
+      local size=#list
+      if start>size then start=1 end
+      summary.Text=u.ready and (u.count.." caught   /   "..size.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
+      local pick=control.hunt or control.areaPick
+      tip.Text=
+        not u.ready and "Open Menu > Dex > Entries > Caught. View each page." or
+        control.dexError and "Map data unavailable. Reopen Dex to retry." or pick and
+        ((control.hunt and "Hunting " or "Selected ")..pick.title.." / "..pick.area.." / "..math.floor(pick.chance*100+.5).."% missing") or
+        best and ("Best grass: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable grass targets."
+      if control.targetPick then tip.Text="Keep all. Check at Center after each catch until 6/6." end
+      if control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
       for i,pair in ipairs(slots) do
+        pair[1].Visible=true pair[2].Visible=true
         local item=u.ready and list[start+i-1]
         local spot=item and item.spot
         pair[1].Text=item and item.name or ""
         pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..string.format("%.1f%%",spot.rate*100)) or "  /  No route")) or item and (item.sighting and (item.sighting.." / No lane") or "No mapped grass") or ""
         if Enum.TextTruncate then pair[1].TextTruncate=Enum.TextTruncate.AtEnd pair[2].TextTruncate=Enum.TextTruncate.AtEnd end
       end
-      page.Text=u.ready and #list>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(#list/6)) or "Grass locations"
-      hunt.Text=control.hunt and "Stop collection trip" or "Auto hunt missing species"
+      page.Text=size>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(size/6)) or "Grass locations"
+      areaButton.Text=control.areaPick and "Change area  v" or "Choose area  v"
+      hunt.Text=control.hunt and "Stop hunt" or control.areaPick and "Hunt this area" or "Auto hunt missing"
       hunt.TextColor3=control.hunt and ink or mint
     end
+    areaButton.MouseButton1Click:Connect(function()
+      if control.hunt then show("Stop the hunt first") return end
+      local rows={{"Auto select",false,not control.areaPick}}
+      for _,z in ipairs(areas) do
+        if z.n then table.insert(rows,{z.title.." / "..z.area.."   ("..z.n.." hops)",z,control.areaPick==z}) end
+      end
+      dropdown(areaButton,rows,function(z)
+        if control.hunt then return end
+        control.areaPick=z or nil control.targetPick=nil control.batchLimit=nil
+        start=1 control.refreshDex(true)
+      end)
+    end)
     prev.MouseButton1Click:Connect(function() start=math.max(1,start-6) control.refreshDex(false) end)
     nextPage.MouseButton1Click:Connect(function() if start+6<=#list then start=start+6 end control.refreshDex(false) end)
     hunt.MouseButton1Click:Connect(function()
@@ -7541,7 +8347,7 @@ do
         control.stopHunt() enable(false)
       else control.beginHunt(false) end
     end)
-  end
+  end)()
   do
     put("Stats",label(body,"RatesHeading",14,52,340,26,"Raid session",17,ink,bold))
     local rates=put("Stats",label(body,"Rates",14,82,340,54,"",13,mint))
@@ -7550,8 +8356,14 @@ do
     scroll.ScrollBarThickness=4
     local drops=label(scroll,"Loot",10,6,310,138,"",14,ink)
     drops.TextYAlignment=Enum.TextYAlignment.Top
-    local watch=put("Stats",button(body,"Watchdog",14,298,340,38,"",rail))
-    local save=put("Stats",label(body,"SettingsState",14,342,340,38,"",13,muted))
+    local watch=put("Stats",button(body,"Watchdog",14,298,170,38,"",rail))
+    watch.TextSize=13
+    local sort=put("Stats",button(body,"Organize",190,298,164,38,"Box Organize",rail))
+    sort.TextColor3=mint
+    sort.MouseButton1Click:Connect(function() control.requestOrganize() end)
+    local scan=put("Stats",button(body,"ScanIV",190,342,164,38,"Check Box IVs",rail))
+    scan.MouseButton1Click:Connect(function() control.requestOrganize(true) end)
+    local save=put("Stats",label(body,"SettingsState",14,342,170,38,"",13,muted))
     save.TextWrapped=true
     function control.refreshStats()
       local counts,loot=control.rateText(os.clock())
@@ -7561,7 +8373,7 @@ do
       drops.Size=UDim2.fromOffset(310,h) scroll.CanvasSize=UDim2.fromOffset(0,h+12)
       watch.Text="AFK watchdog: "..(prefs.watchdog==false and "Off" or "On")
       watch.TextColor3=prefs.watchdog==false and ink or mint
-      save.Text=(settings.error or "Settings saved locally").."  /  Starts paused. Rates exclude pauses and travel."
+      save.Text=(settings.error or "Settings saved locally")
     end
     watch.MouseButton1Click:Connect(function()
       prefs.watchdog=prefs.watchdog==false control.stall=nil control.refreshStats()
@@ -7715,7 +8527,7 @@ function matchup.farmResult(h)
   if h.result~="loss" and (not h.wild or h.mode~="wild") then return end
   local area=control.lane
   if h.result=="loss" then
-    control.returning=true matchup.party=nil matchup.empty={} matchup.boosts={}
+    control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
   end
   if h.rareFarm or not h.farmFoe or (h.result~="win" and h.result~="loss") then return end
@@ -7951,9 +8763,39 @@ do
     return done
   end
 end
+function control.resumeLane(lane)
+  if not lane or not lane.zone or not lane.left or not lane.right or not lane.row then return false end
+  control.travel={goal=lane.zone,title="saved grass",returnLane=lane,at=0,fail=0,steps=0,skip={}}
+  control.travelBtn.Text="Cancel travel"
+  control.travelDetail.Text="Returning to "..lane.zone
+  log("Farm return / "..lane.zone)
+  return true
+end
 function control.runFarm()
+  if control.farm and control.returning and control.lane and not control.moving and not control.travel and
+    not matchup.history.active and not control.capture and not chestBlocked() and os.clock()>=(control.retryAt or 0) then
+    if control.resumeLane(control.lane) then return true end
+  end
   if control.hunt and control.farm and not control.moving and not control.capture and not questBusy and not chestBusy and not matchup.history.active and not chestBlocked() then
-    if control.huntComplete() then control.beginHunt(true) return true end
+    if control.justCaught then return false end
+    if control.huntComplete() then
+      if control.batch then
+        local ok,rows=pcall(control.zoneList)
+        local row=ok and control.nearestCenter(rows)
+        local inspect=control.batch.target
+        control.setFarm(false)
+        if row and row.n>0 then
+          control.startTravel(row) control.travel.nearest=true
+          control.travel.inspect=inspect control.travel.resume=control.areaPick
+          log("Box batch complete / returning to Center")
+        else enable(false) show("Batch complete. Check the Box") end
+        return true
+      end
+      if control.areaPick then
+        control.setFarm(false) enable(false) show("Selected area complete")
+      else control.beginHunt(true) end
+      return true
+    end
   end
   if control.moving then return true end
   if not control.farm or chestBlocked() then return false end
@@ -8350,9 +9192,18 @@ local function step()
   local d=c and c:FindFirstChild("Dialog")
   local menu=c and c:FindFirstChild("Menu")
   if not visible(d) and not (d and control.capture and menu and visible(menu:FindFirstChild("Mochila")))
-    and not (control.rescue and menu and visible(menu:FindFirstChild("Equipe"))) then pending=nil show("Waiting for dialog") return end
+    and not (menu and visible(menu:FindFirstChild("Equipe")) and (control.rescue or control.capture or control.farm)) then pending=nil show("Waiting for dialog") return end
   if visible(menu and menu:FindFirstChild("Equipe")) then
     matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.submitted=nil matchup.entry=nil
+    if control.capture and not control.rescue then
+      local battle=c:FindFirstChild("Battle")
+      local scene=battle and battle:FindFirstChild("Batalha")
+      local hud=scene and scene:FindFirstChild("HUD")
+      if scene==control.capture.scene and matchup.fainted(hud) then
+        local cap=control.capture
+        cap.awaiting=nil cap.thrown=nil cap.plan=nil cap.lastHP=nil cap.peak=nil
+      end
+    end
     if control.rescue then control.rescue.opened=true end
     if control.ev then control.evStop("Broly needs attention / check team") return end
     pending=nil show("Checking team")
@@ -8464,6 +9315,12 @@ local function step()
   if not top or (top~=b and not top:IsDescendantOf(b)) then
     show("Button covered. Move the panel or press Insert.") return
   end
+  if covered and control.capture and not control.pointerBusy() and frame.Visible then
+    frame.Visible=false
+    task.delay(.45,function() if alive and frame.Parent then frame.Visible=true end end)
+    control.interval=.06
+    return
+  end
   local inset=GuiService:GetGuiInset()
   local x,y=math.floor(center.X+inset.X),math.floor(center.Y+inset.Y)
   if kind=="catchTeam" then
@@ -8496,13 +9353,18 @@ local function step()
     local cap=control.capture
     local hp=cap and cap.wild and control.catchHP(cap.scene)
     local orb=cap and cap.orb or prefs.orb
-    if not hp or hp<=0 or (hp>control.catchLimit and not cap.unique) or (cap.throws or 0)>=3 or not control.orbAllowed(orb) then
+    if not hp or hp<=0 or (hp>control.catchLimit and not cap.unique) or (cap.throws or 0)>=control.throwLimit(cap) or not control.orbAllowed(orb) then
       control.captureStop("Recheck HP and orb") return
     end
     if kind=="throw" then
       local bag=menu:FindFirstChild("Mochila")
       if not visible(bag) or cap.thrown or control.throwButton(bag,orb)~=b then
         control.captureStop("Orb verification failed") return
+      end
+      if cap.unique then
+        cap.used=cap.used or {}
+        if cap.used[orb] and orb~="orbe_paciencia" then control.captureStop("Orb already tried") return end
+        cap.used[orb]=true
       end
       cap.awaiting=true cap.thrown=os.clock() cap.throws=(cap.throws or 0)+1
     end
@@ -8776,9 +9638,15 @@ local focusConn=RunService.RenderStepped and RunService.RenderStepped:Connect(fu
 end)
 local loopConn=RunService.Heartbeat:Connect(function()
   if not alive then return end
+  if Players.LocalPlayer~=LP or LP.UserId~=control.collection.owner then
+    if enabled then enable(false) end
+    show("Player changed. Reload to sync the new Dex.")
+    return
+  end
   if enabled and not control.pointerBusy() and (control.travel or control.farm or questOn or control.rift or control.purchaseHold) and control.purchaseStep() then return end
   if os.clock()>=(control.maintenanceAt or 0) then
     control.maintenanceAt=os.clock()+1
+    if prefs.page=="Store" then control.paintStore() end
     if prefs.page=="Stats" then control.refreshStats() end
     if enabled then
       local ok,err=pcall(control.watchdog,getCanvas(),os.clock())
@@ -8805,6 +9673,14 @@ local loopConn=RunService.Heartbeat:Connect(function()
   end
   if not enabled then return end
   local canvas=getCanvas()
+  if (control.travel or control.farm or questOn or control.rift or chestOn) and not busy and not questBusy and not control.moving
+    and os.clock()>=(control.mountAt or 0) and LP.Character and LP.Character.FindFirstChild and Enum.KeyCode.B
+    and not LP.Character:FindFirstChild("AA_Montaria") and not chestBlocked() and not matchup.history.active and not control.capture then
+    control.mountAt=os.clock()+2
+    local up=control.key(Enum.KeyCode.B)
+    task.delay(.08,up)
+    return
+  end
   if not busy and not control.pointerBusy() then
     local ok,active=pcall(control.pillarStep,canvas and canvas:FindFirstChild("Menu"))
     if not ok then
@@ -8837,6 +9713,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not alive or not enabled or watchToken~=epoch then return end
   if not watchOK then log("History error: "..tostring(watchError)) end
   if not control.guard() then return end
+  if control.storeCatch(canvas) then return end
   if control.dismissInvite() then return end
   if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)

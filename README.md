@@ -16,11 +16,19 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
-## Version 8.1.0
+## Version 8.2.0
+
+- **Sync your own Dex** after loading. Open Menu > Dex > Entries > Caught and view each page until the panel displays your caught and missing species. Caught includes previously released heroes. The script starts with an empty list each time. Shared logs never set ownership.
+- **Dex > Choose area** limits hunting to selected grass. Open the **Missing only** dropdown to select a single-species IV target or a fixed catch count. Target hunts return to a Center after each catch to check for six IVs of 31. Check free storage before starting. All modes keep every catch and choose Send to Box when offered.
+- **Stats > Box Organize** groups stored copies by species on demand. **Check Box IVs** reads summaries without moving heroes. Pause and open Box 1 in Move mode at the Center PC first. These tools cover the first eight unlocked Boxes and stop if they cannot verify a page or selection.
+- **Store** lists all eligible orbs. Selecting one starts a trip when a vendor is mapped. Open a shop manually for unverified sellers. If a long route is blocked, transfer to a nearby Center and try again. Max accounts for coins and current stock up to 199. Review the total before confirming. Orders use at most 99 per batch. The next batch requires verified coin and stock changes. The shop closes after a completed order.
+- Movement keeps the mount active. Farming saves its grass lane for a return after a team wipe. Collection continues through forced send-outs.
+
+## Other features
 
 - **Explore > Nearest Center** walks to a healing Center using the fewest mapped crossings. It pauses inside. The button does not buy travel or request healing.
 - **Dex** lists missing species. Open the game's Dex, choose Entries and Caught, and view each page until the total matches. Repeat after reloading. Evolutions share one species. Locations and percentages use grass encounter weights. Availability can vary with story progress.
-- **Auto hunt missing species** starts travel and collection. It favors a high share of missing species and fewer crossings. It moves on when the area is complete. Stop the trip from Dex. Only use this if you want to spend orbs. It tries up to three eligible orbs at full HP, never uses Supreme Orbs, keeps all copies and pauses on already-owned rares.
+- **Auto hunt missing species** starts travel and collection. It favors a high share of missing species and fewer crossings. It moves on when the area is complete. Stop the trip from Dex. Only use this if you want to spend orbs. It uses situational orbs and can repeat Patience until caught or depleted, never uses Supreme Orbs, keeps all copies and pauses on already-owned rares.
 - **Stats** shows active raid time, wins, losses, coins per hour and drops. Rates appear after one active minute. The watchdog rechecks stalled jobs at one and two minutes and pauses at three. F8 controls the master pause.
 - Settings use a local per-player JSON file when file access is available. Jobs always start paused. The tracker needs a fresh Caught scan each load.
 

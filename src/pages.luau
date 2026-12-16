@@ -1,5 +1,5 @@
 do
-  local pages={Dex={},Stats={},Home={},Battle={},Explore={},Raids={},Catch={},Intel={},NPC={},Activity={}}
+  local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Raids={},Catch={},Intel={},NPC={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
@@ -11,7 +11,30 @@ do
     local hint=put(page,label(body,page.."Tip",16,y+26,336,38,desc,13,muted))
     hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
   end
+  local popup
+  local function closeList()
+    if popup then popup:Destroy() popup=nil end
+  end
+  local function dropdown(anchor,choices,onPick)
+    if popup then closeList() return end
+    if #choices==0 then show("No options available") return end
+    local h=math.min(224,#choices*37+4)
+    local y=anchor.Position.Y.Offset+anchor.Size.Y.Offset+3
+    if y+h>385 then y=math.max(42,anchor.Position.Y.Offset-h-3) end
+    popup=box(body,"Options",14,y,340,h,dark,nil,"ScrollingFrame")
+    popup.ZIndex=25 popup.Active=true popup.ScrollBarThickness=5
+    popup.CanvasSize=UDim2.fromOffset(0,#choices*37+4)
+    for i,row in ipairs(choices) do
+      local b=button(popup,"Option"..i,2,2+(i-1)*37,328,35,row[1],row[3] and rail or card)
+      b.TextSize=14 b.TextColor3=row[3] and mint or ink
+      b.MouseButton1Click:Connect(function()
+        closeList()
+        onPick(row[2])
+      end)
+    end
+  end
   local function tab(page)
+    closeList()
     if not pages[page] then page="Home" end
     control.resetHelp()
     prefs.page=page
@@ -22,17 +45,342 @@ do
       tabs[name].BackgroundColor3=active and card or dark
     end
     if control.paintCatch then control.paintCatch() end
+    if page=="Store" then control.paintStore() end
     if page=="Dex" and control.refreshDex then control.refreshDex(true) end
     if page=="Stats" and control.refreshStats then control.refreshStats() end
   end
   box(body,"TabRule",4,39,600,1,rail)
-  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Dex","Intel","NPC","Stats","Activity"}) do
-    local x=4+(i-1)*60
-    local b=button(body,"Tab"..name,x,0,59,39,name,dark)
+  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Dex","Intel","NPC","Store","Stats","Activity"}) do
+    local x=4+(i-1)*54
+    local b=button(body,"Tab"..name,x,0,53,39,name,dark)
     b.TextSize=12
     tabs[name]=b
-    put(name,box(body,"Active"..name,x,38,59,3,mint))
+    put(name,box(body,"Active"..name,x,38,53,3,mint))
     b.MouseButton1Click:Connect(function() tab(name) end)
+  end
+  do
+    local function add(v) return put("Store",v) end
+    line("Store",52,"Orb Store","Pick an orb to visit its shop. Max fills to 199 within your balance. Purchases require confirmation.")
+    local name=add(button(body,"StoreOrb",14,122,340,38,"Open Buy",rail))
+    name.TextColor3=mint
+    local price=add(label(body,"StorePrice",14,166,340,26,"",14,ink))
+    local qty=add(box(body,"StoreAmount",14,201,164,38,card,nil,"TextBox"))
+    qty.Text="1" qty.PlaceholderText="Quantity" qty.TextSize=16 qty.TextColor3=ink qty.Font=bold
+    local max=add(button(body,"StoreMax",186,201,168,38,"Max",rail))
+    local total=add(label(body,"StoreTotal",14,249,340,25,"",15,ink,bold))
+    local buy=add(button(body,"StoreBuy",14,283,340,42,"Review order",rail))
+    local note=add(label(body,"StoreNote",14,332,340,49,"",13,muted))
+    note.TextWrapped=true
+    local chosen,review,working,shop
+    local function number(sig)
+      local n=0
+      if not sig or sig=="" then return end
+      for part in sig:gmatch("[^,]+") do
+        local x=tonumber(part:match("^(%d+):67$"))
+        if not x then return end
+        local d=x==335 and 0 or x==348 and 1 or (x-331)/13
+        if d<0 or d>9 or d%1~=0 then return end
+        n=n*10+d
+      end
+      return n
+    end
+    function control.storeOrder(balance,unit,raw,stock)
+      if not balance or not unit or unit<=0 or not stock or stock<0 or stock>199 then return 0 end
+      local limit=math.min(199-stock,math.floor(balance/unit))
+      local n=raw:match("^%d+$") and tonumber(raw)
+      if n and n>=1 and n<=limit then return limit,n*unit end
+      return limit
+    end
+    function control.storeConfirm(panel,id,count,cost)
+      if not visible(panel) or not control.orbAllowed(id) then return end
+      local text=panel:FindFirstChild("Texto")
+      if not visible(text) then return end
+      local sig=letters(text)
+      if not sig:match(",309:94$") then return end
+      local tokens={}
+      for token in sig:sub(1,-8):gmatch("[^,]+") do
+        local ch=number(token) or battleName(token)
+        if not ch then return end
+        table.insert(tokens,tostring(ch))
+      end
+      local expected="buy"..Data.Items[id].name:lower():gsub(" ","").."x"..count.."for"..cost.."coins"
+      if table.concat(tokens)~=expected then return end
+      for _,b in ipairs(panel:GetChildren()) do
+        if b:IsA("GuiButton") and ready(b) and letters(b)=="14:67,257:67,309:67" then return b end
+      end
+    end
+    local function read()
+      local c=getCanvas()
+      local m=c and c:FindFirstChild("Menu")
+      local s=m and m:FindFirstChild("Loja")
+      if not visible(s) then return end
+      local dt=s:FindFirstChild("Detalhe")
+      local list=s:FindFirstChild("Lista",true)
+      if not visible(dt) or not visible(list) then return end
+      local ok=dt:FindFirstChild("Botao",true)
+      if not ready(ok) or letters(ok)~="14:67,257:67,309:67" then return end
+      local r={shop=s,dt=dt,list=list,button=ok,ids={},rows={}}
+      for _,v in ipairs(dt:GetDescendants()) do
+        if visible(v) then
+          if v.Name=="Miolo" then
+            local sig=letters(v)
+            local group=v.Parent.Parent.Name
+            local stock=sig:match("^65:0,316:0,386:0,285:0,440:0,520:0,(.+)$")
+            if stock then r.stock=decodeHP(stock..",550:0,215:0,277:0,277:0")
+            elseif group=="Valor" then r.coins=number(sig)
+            elseif group=="inset" then r.n=number(sig:match("^88:94,(.+)$"))
+            elseif group=="Frame" and number(sig) then
+              if not r.totalY or v.AbsolutePosition.Y>r.totalY then r.total=number(sig) r.totalY=v.AbsolutePosition.Y end
+            end
+          elseif v.Name:match("^item_") then r.selected=v.Name:sub(6) end
+        end
+      end
+      for _,b in ipairs(list:GetChildren()) do
+        local id=b.Name:match("^Item_(.+)$")
+        if id and visible(b) and control.orbAllowed(id) and b:FindFirstChild("item_"..id,true) then
+          for _,v in ipairs(b:GetDescendants()) do
+            if v.Name=="Miolo" and number(letters(v)) then
+              r.rows[id]={b=b,unit=number(letters(v))}
+              table.insert(r.ids,id) break
+            end
+          end
+        end
+      end
+      table.sort(r.ids)
+      if r.coins and #r.ids>0 then return r end
+    end
+    local vendors={
+      orbe={"shop_glicinias","shop_ondas","shop_sabaody","shop_gyojin","musu_kiyashi"},
+      orbe_ninja={"shop_glicinias","musu_kiyashi"},orbe_glicinia={"shop_glicinias"},
+      orbe_haki={"shop_glicinias","shop_ondas","shop_sabaody","musu_kiyashi"},
+      orbe_marinha={"shop_sabaody"},orbe_paciencia={"shop_sabaody","musu_kiyashi"},
+      orbe_relampago={"musu_kiyashi","shop_gyojin"}
+    }
+    local titles={shop_glicinias="Wisteria",shop_ondas="Wave Village",shop_sabaody="Sabaody",shop_gyojin="Fish-Man Island",musu_kiyashi="Kiyashi Mall"}
+    function control.leaveShop(token)
+      if not alive or token~=epoch or GuiService.MenuIsOpen or control.purchaseHold then return end
+        if read() then
+          if not UIS:GetFocusedTextBox() and not visible(getCanvas().Dialog:FindFirstChild("Confirmar")) then
+            VIM:SendKeyEvent(true,Enum.KeyCode.X,false,game) task.wait(.07) VIM:SendKeyEvent(false,Enum.KeyCode.X,false,game) task.wait(.5)
+            for i=1,20 do
+              if not alive or epoch~=token or UIS:GetFocusedTextBox() or control.purchaseHold then break end
+              local d=getCanvas().Dialog
+              local dia=d:FindFirstChild("Dialogo")
+              local box=dia and dia:FindFirstChild("Caixa")
+              if visible(d:FindFirstChild("Confirmar")) or visible(d:FindFirstChild("Escolha")) or not visible(box) then break end
+              if visible(box:FindFirstChild("Seta",true)) then
+                VIM:SendKeyEvent(true,Enum.KeyCode.Z,false,game) task.wait(.06) VIM:SendKeyEvent(false,Enum.KeyCode.Z,false,game)
+              end
+              task.wait(.18)
+            end
+          end
+        end
+    end
+    local exit=add(button(body,"LeaveShop",238,49,116,27,"Close shop",rail))
+    exit.TextSize=12
+    exit.MouseButton1Click:Connect(function()
+      if working or enabled or not read() then return end
+      working=true review=nil
+      control.leaveShop(epoch)
+      working=false control.paintStore()
+    end)
+    local function visit(id)
+      if not control.orbAllowed(id) or not vendors[id] or working then return end
+      if control.rift or control.farm or control.hunt or control.travel or control.capture or questOn or control.sorting or matchup.history.active then
+        show("Stop the current activity before shopping") return
+      end
+      local ok,list=pcall(control.zoneList)
+      local nearest
+      if ok then
+        for _,row in ipairs(list) do
+          if row.n and table.find(vendors[id],row.id) and (not nearest or row.n<nearest.n) then nearest=row end
+        end
+      end
+      if not nearest then show("No mapped route to an orb vendor") return end
+      local token=epoch
+      working=true
+      task.spawn(function()
+        control.leaveShop(token)
+        working=false
+        if not alive or token~=epoch or id~=chosen or control.travel or chestBlocked() then show("Close game menus before travel") return end
+        control.startTravel({id=nearest.id,n=nearest.n,title=titles[nearest.id],vendor=id})
+        if control.travel then control.travel.vendor=id end
+      end)
+    end
+    function control.paintStore()
+      if working then return end
+      if prefs.page~="Store" then review=nil return end
+      local r=read()
+      if not chosen and r then chosen=r.rows[r.selected] and r.selected or r.ids[1] end
+      if not r or not r.rows[chosen] then
+        shop=nil review=nil max.Text="Max" total.Text=""
+        name.Text=chosen and (Data.Items[chosen].name.."   v") or "Choose orb   v"
+        local route=chosen and vendors[chosen]
+        local trip=control.travel and control.travel.vendor
+        price.Text=trip and ("Travel to "..control.travel.title) or route and ("Vendor  /  "..titles[route[1]]) or ""
+        buy.Text=trip and "Cancel trip" or route and "Walk to vendor" or "Choose orb"
+        note.Text=trip and "Walking to the counter. No automatic purchases." or not chosen and "Select an orb to see available vendors." or not route and "No verified coin vendor. Available if stocked by an open shop." or "Open the vendor to check current price and stock."
+        return
+      end
+      if shop~=r.shop then shop=r.shop review=nil note.Text="" end
+      local unit=r.rows[chosen].unit
+      local limit,cost=control.storeOrder(r.coins,unit,qty.Text,r.selected==chosen and r.stock)
+      name.Text=Data.Items[chosen].name.."   v"
+      price.Text=unit.." each   /   "..r.coins.." coins   /   "..(r.selected==chosen and r.stock or "?").."/199"
+      if r.selected~=chosen or not r.stock then
+        review=nil max.Text="Max" buy.Text="Load stock" total.Text="Select an orb to read stock"
+        return r
+      end
+      max.Text="Max  "..limit
+      total.Text=cost and ("Total   "..cost.." coins") or (r.stock==199 and "Bag full  /  199 of 199" or "Choose a valid quantity")
+      if review and (review.stock~=r.stock or review.cost~=cost or review.coins~=r.coins or review.id~=chosen or os.clock()>review.untilTime) then review=nil end
+      buy.Text=review and ("Confirm buy   "..qty.Text.." x "..Data.Items[chosen].name) or "Review order"
+      return r,limit,cost
+    end
+    local function selectOrb(id,fill)
+      local r=read()
+      if working or enabled or not r or visible(getCanvas().Dialog:FindFirstChild("Confirmar")) or not r.rows[id] or control.sorting then note.Text="Pause and open Buy first." return end
+      local token=epoch
+      chosen=id review=nil working=true
+      task.spawn(function()
+        task.wait(.3)
+        local was=frame.Visible frame.Visible=false
+        local ok=pcall(function()
+          if r.selected~=id then
+            local b=r.rows[id].b
+            local y=b.AbsolutePosition.Y-r.list.AbsolutePosition.Y
+            r.list.CanvasPosition=Vector2.new(0,math.max(0,r.list.CanvasPosition.Y+y-5))
+            task.wait(.24)
+            local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+            local pos=xy+GuiService:GetGuiInset()
+            VIM:SendMouseMoveEvent(pos.X,pos.Y,game) task.wait(.06)
+            local a=read()
+            assert(alive and epoch==token and not enabled and not control.purchaseHold and a and a.shop==r.shop and a.rows[id].b==b and a.selected~=id)
+            assert(ready(b) and control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear")
+            VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
+            task.wait(.06) VIM:SendMouseButtonEvent(pos.X,pos.Y,0,false,game,0) task.wait(.35)
+          end
+          local a=read()
+          assert(a and a.selected==id and a.stock)
+          if fill then qty.Text=tostring((control.storeOrder(a.coins,a.rows[id].unit,"",a.stock))) end
+        end)
+        working=false
+        if alive then frame.Visible=was note.Text=ok and "" or "Could not verify stock. Check shop." control.paintStore() end
+      end)
+    end
+    name.MouseButton1Click:Connect(function()
+      if working or (control.travel and control.travel.vendor) then return end
+      review=nil
+      local choices={}
+      local r=read()
+      for id,item in pairs(Data.Items) do
+        if control.orbAllowed(id) then
+          local here=r and r.rows[id]
+          local where=here and (here.unit.." coins here") or vendors[id] and (titles[vendors[id][1]]) or "Vendor unknown"
+          table.insert(choices,{item.name.."  /  "..where,id,id==chosen})
+        end
+      end
+      table.sort(choices,function(a,b) return a[1]<b[1] end)
+      dropdown(name,choices,function(id)
+        chosen=id review=nil qty.Text="1"
+        local current=read()
+        if current and current.rows[id] then selectOrb(id,false) else visit(id) end
+        control.paintStore()
+      end)
+    end)
+    max.MouseButton1Click:Connect(function()
+      local r,limit=control.paintStore()
+      if not r then return end
+      if not limit then selectOrb(chosen,true) return end
+      qty.Text=tostring(limit) review=nil control.paintStore()
+    end)
+    buy.MouseButton1Click:Connect(function()
+      if working then return end
+      if control.travel and control.travel.vendor then enable(false) return end
+      local r,limit,cost=control.paintStore()
+      if not r then visit(chosen) return end
+      if r and not limit then selectOrb(chosen,false) return end
+      if not r or not cost or working then return end
+      if enabled or control.sorting then note.Text="Pause automation first." return end
+      if visible(getCanvas().Dialog:FindFirstChild("Confirmar")) then note.Text="Finish the open confirmation first." return end
+      if not review then
+        review={stock=r.stock,coins=r.coins,id=chosen,cost=cost,untilTime=os.clock()+15}
+        note.Text="Check the total. Confirm within 15 seconds to spend coins."
+        control.paintStore() return
+      end
+      local id,amount,unit,token=chosen,tonumber(qty.Text),r.rows[chosen].unit,epoch
+      review=nil working=true
+      local spent,stock,batch=0,r.stock,math.min(99,amount)
+      local function check()
+        assert(alive and epoch==token and not enabled and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen)
+        local a=read()
+        assert(a and a.shop==r.shop and a.coins==r.coins-spent and a.stock==stock and a.selected==id and a.rows[id] and a.rows[id].unit==unit and control.orbAllowed(id))
+        return a
+      end
+      local function tap(b,final)
+        assert(ready(b) and (final=="confirm" or b:IsDescendantOf(r.shop)))
+        local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+        local pos=xy+GuiService:GetGuiInset()
+        VIM:SendMouseMoveEvent(pos.X,pos.Y,game)
+        task.wait(.05)
+        local a=check()
+        assert(ready(b) and (b.AbsolutePosition+b.AbsoluteSize*.5-xy).Magnitude<1)
+        assert(control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear")
+        if final then
+          assert(a.selected==id and a.n==batch and a.total==batch*unit)
+          local confirm=getCanvas().Dialog:FindFirstChild("Confirmar")
+          if final=="confirm" then
+            assert(visible(confirm) and control.storeConfirm(confirm:FindFirstChild("Painel"),id,batch,batch*unit)==b)
+          else assert(not visible(confirm) and b==a.button) end
+        else
+          assert(b==a.rows[id].b or (a.selected==id and (b.Name=="Mais" or b.Name=="Dez" or b.Name=="Menos")))
+        end
+        VIM:SendMouseButtonEvent(pos.X,pos.Y,0,true,game,0)
+        task.wait(.06) VIM:SendMouseButtonEvent(pos.X,pos.Y,0,false,game,0) task.wait(.16)
+      end
+      task.spawn(function()
+        task.wait(.3)
+        local was=frame.Visible frame.Visible=false
+        local ok,result=pcall(function()
+          for i=1,350 do
+            local a=check()
+            assert(a.n and a.total==unit*a.n and stock+batch<=199)
+            local diff=batch-a.n
+            if diff==0 then
+              tap(a.button,true)
+              local verified,confirmed=false,false
+              for j=1,28 do
+                task.wait(.18)
+                local confirm=getCanvas().Dialog:FindFirstChild("Confirmar")
+                if visible(confirm) and not confirmed then
+                  local b=control.storeConfirm(confirm:FindFirstChild("Painel"),id,batch,batch*unit)
+                  if not b then return "Review shop prompt. Order does not match." end
+                  confirmed=true tap(b,"confirm")
+                end
+                local after=read()
+                if after and after.selected==id and after.coins==r.coins-spent-unit*batch and after.stock==stock+batch then
+                  r.shop=after.shop verified=true break
+                end
+              end
+              if not verified then return "Order sent once. Check confirmation and stock. No retry." end
+              spent=spent+batch*unit stock=stock+batch
+              if spent==cost then control.leaveShop(token) return "Purchase verified." end
+              batch=math.min(99,amount-(stock-r.stock))
+            else
+              tap(a.dt:FindFirstChild(diff<0 and "Menos" or diff>=10 and "Dez" or "Mais",true))
+              assert(check().n~=a.n)
+            end
+          end
+          error("Quantity did not settle")
+        end)
+        working=false
+        if alive then
+          frame.Visible=was control.paintStore()
+          note.Text=ok and result or "Store stopped. Check the shop and balance before retrying."
+          log(name.Text.." x"..amount.." / "..note.Text)
+        end
+      end)
+    end)
   end
   do
     local vendors={
@@ -186,6 +534,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.0","Dex and Box tools","Sync Caught pages to hunt by area or IV target. Stats has Box tools. Store offers quantity and Max at an open shop."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
@@ -444,8 +793,16 @@ do
   local auto=put("Catch",button(body,"CatchMode",14,130,148,44,"",rail))
   put("Catch",control.rareButton,174,130,180,44)
   local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
-  local grid=put("Catch",box(body,"OrbList",14,216,340,85,nil,nil,"ScrollingFrame"))
-  grid.ScrollBarThickness=3 grid.ScrollBarImageColor3=accent
+  local grid=put("Catch",button(body,"OrbList",14,216,340,42,"Choose orb  v",rail))
+  grid.MouseButton1Click:Connect(function()
+    local rows={}
+    for _,id in ipairs(prefs.orbs) do
+      if control.orbAllowed(id) then table.insert(rows,{Data.Items[id].name,id,id==prefs.orb}) end
+    end
+    dropdown(grid,rows,function(id)
+      if control.orbAllowed(id) then prefs.orb=id control.paintCatch() log("Capture orb: "..Data.Items[id].name) end
+    end)
+  end)
   local note=put("Catch",label(body,"CatchNote",16,307,336,36,"Open Bag > Orbs to refresh. Supreme Orbs are always excluded.",12,muted))
   note.TextWrapped=true
   local unique=put("Catch",button(body,"Unique",14,346,340,34,"",rail))
@@ -460,11 +817,11 @@ do
     info.Position=UDim2.fromOffset(16,56)
     info.Size=UDim2.fromOffset(336,242)
     info.Visible=unique.Visible and u.active
-    info.Text="One of each species\n\nFirst throw: Lightning Orb\nWater: Marine Orb\nFallback: Haki, Patience, Marine\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
-    unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." owned species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
+    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
+    unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
-    elseif u.active then note.Text="Up to 3 throws at full HP. No attacks on new species. Never releases a hero." end
+    elseif u.active then note.Text="Patience repeats until caught or out of stock. Keeps every catch." end
   end
   unique.MouseButton1Click:Connect(function()
     if control.capture then show("Finish this encounter first") return end
@@ -474,7 +831,6 @@ do
     control.paintCatch()
     log("Collect missing: "..(u.active and "On" or "Off"))
   end)
-  local orbButtons={}
   function control.paintCatch()
     note.Text=(not prefs.autoCatch and not prefs.stopRare) and "Both off. Normal attacks can KO Alphas, Shinies and Shiny Alphas." or "Open Bag > Orbs to refresh. Supreme Orbs are always excluded."
     note.TextColor3=(not prefs.autoCatch and not prefs.stopRare) and rgb(255,178,115) or muted
@@ -484,37 +840,13 @@ do
     auto.TextColor3=prefs.autoCatch and dark or ink
     if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
     control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
-    heading.Text="Selected orb    "..(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose an orb")
-    local n=0
-    for _,btn in pairs(orbButtons) do btn.Visible=false end
-    for _,id in ipairs(prefs.orbs) do
-      if control.orbAllowed(id) then
-        local btn=orbButtons[id]
-        if not btn then
-          btn=button(grid,"Pick_"..id,0,0,162,36,"",rail)
-          if control.helpBound then control.bindHelp(btn) end
-          orbButtons[id]=btn
-          btn.MouseButton1Click:Connect(function()
-            if not control.orbAllowed(id) then return end
-            prefs.orb=id
-            log("Capture orb: "..Data.Items[id].name)
-            control.paintCatch()
-          end)
-        end
-        btn.Position=UDim2.fromOffset((n%2)*170,math.floor(n/2)*43)
-        btn.Visible=true
-        btn.Text=Data.Items[id].name
-        btn.BackgroundColor3=id==prefs.orb and rgb(27,63,62) or card
-        btn.TextColor3=id==prefs.orb and mint or ink
-        n=n+1
-      end
-    end
-    grid.CanvasSize=UDim2.fromOffset(0,math.max(0,math.ceil(n/2)*43-6))
+    heading.Text="Rare capture orb"
+    grid.Text=(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose orb").."   v"
   end
   auto.MouseButton1Click:Connect(function()
     control.rareMode(not prefs.autoCatch,false)
   end)
-  do
+  ;(function()
     local summary=put("Dex",label(body,"DexSummary",14,52,340,26,"",16,ink,bold))
     local tip=put("Dex",label(body,"DexTip",14,80,340,44,"",13,muted))
     tip.TextWrapped=true
@@ -527,9 +859,28 @@ do
     local prev=put("Dex",button(body,"DexPrev",14,308,64,30,"Prev",rail))
     local page=put("Dex",label(body,"DexPage",90,308,180,30,"",13,muted))
     local nextPage=put("Dex",button(body,"DexNext",290,308,64,30,"Next",rail))
-    local hunt=put("Dex",button(body,"Hunt",14,346,340,36,"",rail))
+    local areaButton=put("Dex",button(body,"AreaSelect",14,346,141,36,"Choose area",rail))
+    local hunt=put("Dex",button(body,"Hunt",162,346,192,36,"",rail))
+    local batch=put("Dex",button(body,"Batch",222,51,132,29,"Missing only",rail))
+    batch.TextSize=12
+    batch.MouseButton1Click:Connect(function()
+      if control.hunt then return end
+      local rows={{"Missing only","missing",not control.targetPick and not control.batchLimit}}
+      local ids={}
+      for id in pairs(control.areaPick.weights) do table.insert(ids,id) end
+      table.sort(ids)
+      for _,id in ipairs(ids) do table.insert(rows,{"IV hunt  /  "..Data.Species[id].name,id,control.targetPick==id}) end
+      for _,n in ipairs({1,5,10,15,20,22,25,30}) do table.insert(rows,{"Catch any  /  "..n,n,control.batchLimit==n}) end
+      dropdown(batch,rows,function(v)
+        if control.hunt then return end
+        control.targetPick=type(v)=="string" and v~="missing" and v or nil
+        control.batchLimit=type(v)=="number" and v or nil
+        control.refreshDex(false)
+      end)
+    end)
     local start=1
     local list,best={},nil
+    local areas={}
     function control.refreshDex(rebuild)
       if prefs.page~="Dex" then return end
       local u=control.collection
@@ -537,23 +888,55 @@ do
         local ok,z,l=pcall(control.huntData)
         best=ok and z or nil list=ok and l or {}
         control.dexError=not ok
+        areas={}
+        for _,row in ipairs(control.huntCache and control.huntCache.zones or {}) do table.insert(areas,row) end
+        table.sort(areas,function(a,b)
+          if a.n~=b.n then return (a.n or math.huge)<(b.n or math.huge) end
+          return a.title..a.area<b.title..b.area
+        end)
       end
-      if start>#list then start=1 end
-      summary.Text=u.ready and (u.count.." owned   /   "..#list.." missing") or "Sync your caught species"
-      tip.Text=not u.ready and "Open Menu > Dex > Entries > Caught. View each page. Seen alone does not count." or
-        control.dexError and "Map data unavailable. Reopen Dex to retry." or control.hunt and ("Hunting in "..control.hunt.title.."  /  area "..control.hunt.area) or
-        best and ("Best grass: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable grass targets. Other sources may exist."
+      batch.Visible=control.areaPick~=nil
+      batch.TextScaled=true
+      batch.Text=control.targetPick and ("IV: "..control.targetPick) or control.batch and ("Caught "..#control.batch.catches.."/"..control.batch.limit) or control.batchLimit and ("All x"..control.batchLimit) or "Missing only"
+      batch.Text=batch.Text.."  v"
+      summary.TextSize=batch.Visible and 13 or 16
+      summary.Size=UDim2.fromOffset(batch.Visible and 205 or 340,26)
+      local size=#list
+      if start>size then start=1 end
+      summary.Text=u.ready and (u.count.." caught   /   "..size.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
+      local pick=control.hunt or control.areaPick
+      tip.Text=
+        not u.ready and "Open Menu > Dex > Entries > Caught. View each page." or
+        control.dexError and "Map data unavailable. Reopen Dex to retry." or pick and
+        ((control.hunt and "Hunting " or "Selected ")..pick.title.." / "..pick.area.." / "..math.floor(pick.chance*100+.5).."% missing") or
+        best and ("Best grass: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable grass targets."
+      if control.targetPick then tip.Text="Keep all. Check at Center after each catch until 6/6." end
+      if control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
       for i,pair in ipairs(slots) do
+        pair[1].Visible=true pair[2].Visible=true
         local item=u.ready and list[start+i-1]
         local spot=item and item.spot
         pair[1].Text=item and item.name or ""
         pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..string.format("%.1f%%",spot.rate*100)) or "  /  No route")) or item and (item.sighting and (item.sighting.." / No lane") or "No mapped grass") or ""
         if Enum.TextTruncate then pair[1].TextTruncate=Enum.TextTruncate.AtEnd pair[2].TextTruncate=Enum.TextTruncate.AtEnd end
       end
-      page.Text=u.ready and #list>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(#list/6)) or "Grass locations"
-      hunt.Text=control.hunt and "Stop collection trip" or "Auto hunt missing species"
+      page.Text=size>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(size/6)) or "Grass locations"
+      areaButton.Text=control.areaPick and "Change area  v" or "Choose area  v"
+      hunt.Text=control.hunt and "Stop hunt" or control.areaPick and "Hunt this area" or "Auto hunt missing"
       hunt.TextColor3=control.hunt and ink or mint
     end
+    areaButton.MouseButton1Click:Connect(function()
+      if control.hunt then show("Stop the hunt first") return end
+      local rows={{"Auto select",false,not control.areaPick}}
+      for _,z in ipairs(areas) do
+        if z.n then table.insert(rows,{z.title.." / "..z.area.."   ("..z.n.." hops)",z,control.areaPick==z}) end
+      end
+      dropdown(areaButton,rows,function(z)
+        if control.hunt then return end
+        control.areaPick=z or nil control.targetPick=nil control.batchLimit=nil
+        start=1 control.refreshDex(true)
+      end)
+    end)
     prev.MouseButton1Click:Connect(function() start=math.max(1,start-6) control.refreshDex(false) end)
     nextPage.MouseButton1Click:Connect(function() if start+6<=#list then start=start+6 end control.refreshDex(false) end)
     hunt.MouseButton1Click:Connect(function()
@@ -563,7 +946,7 @@ do
         control.stopHunt() enable(false)
       else control.beginHunt(false) end
     end)
-  end
+  end)()
   do
     put("Stats",label(body,"RatesHeading",14,52,340,26,"Raid session",17,ink,bold))
     local rates=put("Stats",label(body,"Rates",14,82,340,54,"",13,mint))
@@ -572,8 +955,14 @@ do
     scroll.ScrollBarThickness=4
     local drops=label(scroll,"Loot",10,6,310,138,"",14,ink)
     drops.TextYAlignment=Enum.TextYAlignment.Top
-    local watch=put("Stats",button(body,"Watchdog",14,298,340,38,"",rail))
-    local save=put("Stats",label(body,"SettingsState",14,342,340,38,"",13,muted))
+    local watch=put("Stats",button(body,"Watchdog",14,298,170,38,"",rail))
+    watch.TextSize=13
+    local sort=put("Stats",button(body,"Organize",190,298,164,38,"Box Organize",rail))
+    sort.TextColor3=mint
+    sort.MouseButton1Click:Connect(function() control.requestOrganize() end)
+    local scan=put("Stats",button(body,"ScanIV",190,342,164,38,"Check Box IVs",rail))
+    scan.MouseButton1Click:Connect(function() control.requestOrganize(true) end)
+    local save=put("Stats",label(body,"SettingsState",14,342,170,38,"",13,muted))
     save.TextWrapped=true
     function control.refreshStats()
       local counts,loot=control.rateText(os.clock())
@@ -583,7 +972,7 @@ do
       drops.Size=UDim2.fromOffset(310,h) scroll.CanvasSize=UDim2.fromOffset(0,h+12)
       watch.Text="AFK watchdog: "..(prefs.watchdog==false and "Off" or "On")
       watch.TextColor3=prefs.watchdog==false and ink or mint
-      save.Text=(settings.error or "Settings saved locally").."  /  Starts paused. Rates exclude pauses and travel."
+      save.Text=(settings.error or "Settings saved locally")
     end
     watch.MouseButton1Click:Connect(function()
       prefs.watchdog=prefs.watchdog==false control.stall=nil control.refreshStats()

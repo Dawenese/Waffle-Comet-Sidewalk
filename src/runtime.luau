@@ -4,9 +4,15 @@ local focusConn=RunService.RenderStepped and RunService.RenderStepped:Connect(fu
 end)
 local loopConn=RunService.Heartbeat:Connect(function()
   if not alive then return end
+  if Players.LocalPlayer~=LP or LP.UserId~=control.collection.owner then
+    if enabled then enable(false) end
+    show("Player changed. Reload to sync the new Dex.")
+    return
+  end
   if enabled and not control.pointerBusy() and (control.travel or control.farm or questOn or control.rift or control.purchaseHold) and control.purchaseStep() then return end
   if os.clock()>=(control.maintenanceAt or 0) then
     control.maintenanceAt=os.clock()+1
+    if prefs.page=="Store" then control.paintStore() end
     if prefs.page=="Stats" then control.refreshStats() end
     if enabled then
       local ok,err=pcall(control.watchdog,getCanvas(),os.clock())
@@ -33,6 +39,14 @@ local loopConn=RunService.Heartbeat:Connect(function()
   end
   if not enabled then return end
   local canvas=getCanvas()
+  if (control.travel or control.farm or questOn or control.rift or chestOn) and not busy and not questBusy and not control.moving
+    and os.clock()>=(control.mountAt or 0) and LP.Character and LP.Character.FindFirstChild and Enum.KeyCode.B
+    and not LP.Character:FindFirstChild("AA_Montaria") and not chestBlocked() and not matchup.history.active and not control.capture then
+    control.mountAt=os.clock()+2
+    local up=control.key(Enum.KeyCode.B)
+    task.delay(.08,up)
+    return
+  end
   if not busy and not control.pointerBusy() then
     local ok,active=pcall(control.pillarStep,canvas and canvas:FindFirstChild("Menu"))
     if not ok then
@@ -65,6 +79,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not alive or not enabled or watchToken~=epoch then return end
   if not watchOK then log("History error: "..tostring(watchError)) end
   if not control.guard() then return end
+  if control.storeCatch(canvas) then return end
   if control.dismissInvite() then return end
   if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)

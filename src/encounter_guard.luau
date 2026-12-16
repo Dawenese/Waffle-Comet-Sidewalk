@@ -193,7 +193,7 @@ function control.guard()
   local scene=battle and battle:FindFirstChild("Batalha")
   if not visible(scene) then
     local cap=control.capture
-    if cap and cap.unique and cap.awaiting then
+    if cap and cap.unique and cap.awaiting and not (control.farm and matchup.history.result=="loss") then
       local u=control.collection
       u.ready=false u.uncertain=true u.total=nil
       control.paintCatch()
@@ -277,6 +277,8 @@ function control.guard()
     return false
   end
   if not known then
+    local menu=c:FindFirstChild("Menu")
+    if visible(menu and menu:FindFirstChild("Equipe")) and matchup.fainted(scene:FindFirstChild("HUD")) then return true end
     if control.recoverTrainer(c,scene) then return true end
     if control.rescue and (not control.capture or control.rescue.catch==control.capture) then
       local menu=c:FindFirstChild("Menu")

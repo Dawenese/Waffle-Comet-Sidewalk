@@ -3,9 +3,18 @@ local function step()
   local d=c and c:FindFirstChild("Dialog")
   local menu=c and c:FindFirstChild("Menu")
   if not visible(d) and not (d and control.capture and menu and visible(menu:FindFirstChild("Mochila")))
-    and not (control.rescue and menu and visible(menu:FindFirstChild("Equipe"))) then pending=nil show("Waiting for dialog") return end
+    and not (menu and visible(menu:FindFirstChild("Equipe")) and (control.rescue or control.capture or control.farm)) then pending=nil show("Waiting for dialog") return end
   if visible(menu and menu:FindFirstChild("Equipe")) then
     matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.submitted=nil matchup.entry=nil
+    if control.capture and not control.rescue then
+      local battle=c:FindFirstChild("Battle")
+      local scene=battle and battle:FindFirstChild("Batalha")
+      local hud=scene and scene:FindFirstChild("HUD")
+      if scene==control.capture.scene and matchup.fainted(hud) then
+        local cap=control.capture
+        cap.awaiting=nil cap.thrown=nil cap.plan=nil cap.lastHP=nil cap.peak=nil
+      end
+    end
     if control.rescue then control.rescue.opened=true end
     if control.ev then control.evStop("Broly needs attention / check team") return end
     pending=nil show("Checking team")
@@ -117,6 +126,12 @@ local function step()
   if not top or (top~=b and not top:IsDescendantOf(b)) then
     show("Button covered. Move the panel or press Insert.") return
   end
+  if covered and control.capture and not control.pointerBusy() and frame.Visible then
+    frame.Visible=false
+    task.delay(.45,function() if alive and frame.Parent then frame.Visible=true end end)
+    control.interval=.06
+    return
+  end
   local inset=GuiService:GetGuiInset()
   local x,y=math.floor(center.X+inset.X),math.floor(center.Y+inset.Y)
   if kind=="catchTeam" then
@@ -149,13 +164,18 @@ local function step()
     local cap=control.capture
     local hp=cap and cap.wild and control.catchHP(cap.scene)
     local orb=cap and cap.orb or prefs.orb
-    if not hp or hp<=0 or (hp>control.catchLimit and not cap.unique) or (cap.throws or 0)>=3 or not control.orbAllowed(orb) then
+    if not hp or hp<=0 or (hp>control.catchLimit and not cap.unique) or (cap.throws or 0)>=control.throwLimit(cap) or not control.orbAllowed(orb) then
       control.captureStop("Recheck HP and orb") return
     end
     if kind=="throw" then
       local bag=menu:FindFirstChild("Mochila")
       if not visible(bag) or cap.thrown or control.throwButton(bag,orb)~=b then
         control.captureStop("Orb verification failed") return
+      end
+      if cap.unique then
+        cap.used=cap.used or {}
+        if cap.used[orb] and orb~="orbe_paciencia" then control.captureStop("Orb already tried") return end
+        cap.used[orb]=true
       end
       cap.awaiting=true cap.thrown=os.clock() cap.throws=(cap.throws or 0)+1
     end

@@ -111,6 +111,7 @@ function control.mouse(x,y,checkedText,kind,b,covered)
   return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
 end
 local function enable(v)
+  if control.sorting and v then epoch=epoch+1 return end
   epoch=epoch+1
   control.stall=nil control.raidClock(os.clock(),v and control.rift~=nil)
   enabled=v
