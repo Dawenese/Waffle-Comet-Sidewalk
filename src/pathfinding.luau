@@ -47,6 +47,9 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
         for _,o in ipairs(md[group] or {}) do
             local story=mission and mission~=control.patrol and md.name=="hosu" and group=="triggers"
               and (o.id=="hosu_vis1" or o.id=="hosu_vis2" or o.id=="hosu_vis4" or o.id=="hosu_praca" or o.id=="hosu_beco")
+            if mission and mission~=control.patrol and md.name=="akari" and group=="triggers" and o.id=="bloqueio_oeste" and gx<=2 then story=true end
+            if mission and mission~=control.patrol and md.name=="route01" and group=="triggers"
+              and (o.id=="r01_aprendiz" or o.id=="r01_morador") and gz<25 then story=true end
             -- Completed story strips remain in the static map. Try ordinary walking
             -- across known strips only when the unobstructed road search fails.
             if mission and mission==control.travelWalk and allowTrainers and group=="triggers" and (

@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.11
+-- Animemon Auto Battle v8.2.12
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.11"
+  local version="8.2.12"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -4426,6 +4426,20 @@ function control.spentPlan(t,slots)
     elseif o.cursed or o.factor==0 or o.effective==0 or o.excluded=="immune" then blocked=true
     elseif not o.m or o.m.cat~="sta" or o.m.fakeOut then return end
   end
+  if spent and not blocked and control.farm and control.lane then
+    local damage=false
+    for _,o in ipairs(slots) do
+      if o.m and (o.m.cat~="sta" or o.m.fakeOut) then
+        if o.pp~=0 then return end
+        damage=true
+      end
+    end
+    if damage then
+      local lane=control.lane
+      lane.dry=lane.dry or {}
+      lane.dry[t.key]=true lane.checkPP=true
+    end
+  end
   if spent or blocked then
     return {spent=true,blocked=blocked,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
   end
@@ -5153,6 +5167,9 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
         for _,o in ipairs(md[group] or {}) do
             local story=mission and mission~=control.patrol and md.name=="hosu" and group=="triggers"
               and (o.id=="hosu_vis1" or o.id=="hosu_vis2" or o.id=="hosu_vis4" or o.id=="hosu_praca" or o.id=="hosu_beco")
+            if mission and mission~=control.patrol and md.name=="akari" and group=="triggers" and o.id=="bloqueio_oeste" and gx<=2 then story=true end
+            if mission and mission~=control.patrol and md.name=="route01" and group=="triggers"
+              and (o.id=="r01_aprendiz" or o.id=="r01_morador") and gz<25 then story=true end
             -- Completed story strips remain in the static map. Try ordinary walking
             -- across known strips only when the unobstructed road search fails.
             if mission and mission==control.travelWalk and allowTrainers and group=="triggers" and (
@@ -5891,6 +5908,7 @@ local function pickReserve(c,team)
       local level,_,cap=matchup.stats(card)
       local id=matchup.identity(who,level,cap)
       if who and hp and hp>0 and not out and not active[id or who]
+        and not (rescue and rescue.spent and control.farm and control.lane and control.lane.dry and control.lane.dry[id])
         and (not rescue or (id and cap and cap>0 and (rescue.spent or hp/cap>=.5) and not active[who])) then
         local remembered=matchup.lookup(who,level,cap)
         local value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap)
@@ -6137,6 +6155,19 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if marker then mx,mz=grid(marker.Position) end
   local current=table.concat({zone,dest,objective,mx or "-",mz or "-"},"/")
   if current~=stage or (recheck>0 and os.clock()>=recheck) then
+    if current~=stage and matchup.history and matchup.history.event then
+      local function describe(sig)
+        return (sig:gsub("%d+",function(n)
+          local k=tonumber(n)
+          return glyphMap[k] or digits[k] or (k==499 and "." or "?")
+        end):gsub(",",""))
+      end
+      local previousZone,prior=(stage or ""):match("^([^/]+)/[^/]*/([^/]+)/")
+      if prior and prior~="" and objective~="" and prior~=objective then
+        matchup.history:event("quest_objective_changed",{from=describe(prior),to=describe(objective),previousZone=previousZone,zone=zone,x=sx,y=sz})
+      end
+      matchup.history:event("quest_stage",{zone=zone,goal=dest,objective=objective,description=describe(objective),x=sx,y=sz,markerX=mx,markerY=mz,previous=stage})
+    end
     stage,recheck,lastGoal,repeats=current,0,nil,0
     visits,approaches={},{}
   end
@@ -6159,7 +6190,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     elseif dest=="mt.tsukimi" and zone=="route05" then goalTitle="mt.tsukimib2f" end
     for id,m in pairs(maps) do
       if origins[id] and type(m)=="table" then
-        if id~=zone and plain(m.title)==goalTitle then
+        if id~=zone and plain(m.title or id)==goalTitle then
           hops[id]=0 queue[#queue+1]=id
         end
         if id~=zone then
@@ -6182,8 +6213,22 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       end
     end
   end
+  if zone=="route01" and dest=="wisteriavillage" then hops.glicinias=0 end
   -- After a return to town, the U.S.J. trip requires the school bus.
   local transfer
+  if objective=="119,417,293,421,464,324,346,332,448,285,332,433,316,300,332,285,433,119,332,324,402,499,57,285,316,285,568,339,428,285,386,499" then
+    if zone=="quarto" then hops.casa=0
+    elseif zone=="casa" then hops.akari=0
+    elseif zone=="akari" then hops.lab=0
+    elseif zone=="lab" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="prof" then
+          transfer="Prof. Hana" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+        end
+      end
+    end
+  end
   if not marker and dest=="" and objective=="49,300,433,433,324,433,409,300,17,300,316,433,332,285,428,119,428,285,378,285,508" then
     if zone=="musutafu" then hops.ua=0
     elseif zone=="usj_fora" then hops.usj_praca=0
@@ -6224,6 +6269,12 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       if exit.dir=="down" and exit.to and maps[exit.to] then hops[exit.to]=0 end
     end
   end
+  -- Both gatehouses share a title. The Konoha objective travels north.
+  local northLink
+  if objective=="17,332,324,339,339,433,409,300,175,417,339,433,300,332,417,285,41,324,332,300,339,433,433,324,79,324,316,324,409,285,499" then
+    northLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
+    if northLink then hops={[northLink]=0} end
+  end
   for _,list in ipairs({md.exits or {},md.warps or {}}) do
     for _,link in ipairs(list) do
       local target=maps[link.to]
@@ -6249,7 +6300,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
                 x,z=x-dir[1],z-dir[2]
               end
             end
-            if marked or hops[link.to] then
+            if (marked and not northLink) or hops[link.to] then
               local priority=(hops[link.to] or 0)*10000
               local ax,az=link.x-dir[1],link.y-dir[2]
               local k=az*md.w+ax+1
@@ -6262,6 +6313,14 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
             end
           end
         end
+      end
+    end
+  end
+  if zone=="center_glicinias" and objective:find("151,285,421,300,433,409,300,417,316,293,300,316,339,300,433,324,103",1,true)==1 then
+    for _,npc in ipairs(md.npcs or {}) do
+      if npc.id=="enfermeira_glic" then
+        transfer="Nurse Aoi" mx,mz=npc.x,npc.y best=nil
+        for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="left" and 0 or 100) end
       end
     end
   end
@@ -6353,7 +6412,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
               and dx*dir[1]+dz*dir[2]>.96 and maps[link.to] and origins[link.to] then
               visits[id]=(visits[id] or 0)+1
               if not allowed() or chestBlocked() or not unchanged() then return "Checking objective" end
-              if cross(zone,link.to,dir[4]) then return "Entered "..maps[link.to].title end
+              if cross(zone,link.to,dir[4]) then return "Entered "..(maps[link.to].title or link.to) end
               return "Waiting for map transition"
             end
           end
@@ -6398,7 +6457,11 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if repeats>=3 and not (best.here and not approaches.here) then return retryLater("Objective unchanged") end
   repeats=repeats+1
   approaches[best.side]=(approaches[best.side] or 0)+1
-  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..maps[best.link.to].title) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
+  if matchup.history and matchup.history.event then
+    matchup.history:event("quest_route",{zone=zone,goal=dest,objective=objective,fromX=sx,fromY=sz,
+      x=best.x,y=best.z,approachX=best.ax,approachY=best.az,door=best.link and best.link.to,action=transfer or (best.link and "cross" or "marker")})
+  end
+  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..(maps[best.link.to].title or best.link.to)) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
   local ok,msg=true,nil
   if not best.here then
     local approach=tile(zone,best.ax,best.az)
@@ -6421,12 +6484,12 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   if not canAct() then return "Checking objective" end
   if best.link then
-    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..maps[best.link.to].title end
+    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..(maps[best.link.to].title or best.link.to) end
     return "Waiting for map transition"
   end
   local function sameTarget()
     local m=questMarker()
-    if transfer then return not m end
+    if transfer then return transfer=='Nurse Aoi' or not m end
     if not m then return false end
     local x,z=grid(m.Position)
     return x==mx and z==mz
@@ -6454,7 +6517,9 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       if v.Name=="Miolo" and visible(v) then
         local s=word(v)
         if (transfer~="Shigaraki" or s=="talk") and (s=="talk" or s=="read" or s=="interact" or s=="open" or (progress and (s=="collect" or s=="rescue" or s=="inspect" or s=="challenge"))) then
-          key(Enum.KeyCode.E,.09,canAct)
+          if key(Enum.KeyCode.E,.09,canAct) then
+            matchup.history:event("quest_interact",{zone=zone,prompt=s,x=mx,y=mz,objective=objective})
+          end
           return "Interacting with quest target"
         end
       end
@@ -6481,9 +6546,80 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   return "Checking quest progress"
 end
+function control.storyTutorial(c)
+  if not questOn or not c or not PlayerGui.FindFirstChild then return false end
+  local screen=PlayerGui:FindFirstChild("AA_Tutorial")
+  local label=screen and screen:FindFirstChild("TextLabel")
+  if not label or not screen.Enabled or not label.Visible or not workspace:FindFirstChild("Mapa3D_route01") then return false end
+  local prompt=label.Text
+  if prompt~="Open the BAG!" and prompt~="Open the Orbe pocket!" and prompt~="Now throw it!" then return false end
+  if busy or UIS:GetFocusedTextBox() or GuiService.MenuIsOpen or os.clock()<(control.lessonAt or 0) then return true end
+  control.lessonAt=os.clock()+1
+  local menu=c:FindFirstChild("Menu")
+  local bag=menu and menu:FindFirstChild("Mochila")
+  local p=visible(bag) and bag:FindFirstChild("Painel")
+  local b
+  if prompt=="Open the BAG!" then
+    local d=c:FindFirstChild("Dialog")
+    for _,v in ipairs(buttons(d and d:FindFirstChild("Acoes"))) do
+      if letters(v)=="14:67,1:67,79:67" then b=v break end
+    end
+  elseif prompt=="Open the Orbe pocket!" then
+    b=p and p:FindFirstChild("Bolso_ball")
+  else
+    local inset=p and p:FindFirstChild("inset")
+    local list=inset and inset:FindFirstChild("Lista")
+    local item=list and list:FindFirstChild("Item_orbe_suprema")
+    if not visible(item) or control.thrownLesson==screen then return true end
+    for _,v in ipairs(list:GetChildren()) do
+      if v~=item and v.Name:match("^Item_") and visible(v) then return true end
+    end
+    control.thrownLesson=screen
+    task.delay(.08,control.key(Enum.KeyCode.Z))
+    matchup.history:event("quest_action",{action="yuki_tutorial_throw",zone="route01"})
+    return true
+  end
+  if b and ready(b) and not control.pointerBusy() then
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5+GuiService:GetGuiInset()
+    task.delay(.08,control.press("mouse",function(down) VIM:SendMouseButtonEvent(xy.X,xy.Y,0,down,game,0) end))
+    matchup.history:event("quest_action",{action=prompt,zone="route01"})
+  end
+  return true
+end
 local function handleQuest()
   if questBusy then return true end
   if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
+  local c=getCanvas()
+  local menu=c and c:FindFirstChild("Menu")
+  local starter=menu and menu:FindFirstChild("EscolhaInicial")
+  if visible(starter) and workspace:FindFirstChild("Mapa3D_lab") then
+    if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return true end
+    local d=c:FindFirstChild("Dialog")
+    local modal=d and d:FindFirstChild("Confirmar")
+    if visible(modal) then
+      local text=letters(modal)
+      if text:find("192:67,1:67,218:67,244:67,166:67,53:67,218:67,140:67,49:94,140:94,140:94,237:94,297:94",1,true)==1 then
+        for _,b in ipairs(buttons(modal.Painel)) do
+          if ready(b) and letters(b)=="309:67,53:67,231:67" then
+            questAt=os.clock()+1
+            if control.buttonAction(b) then matchup.history:event("quest_action",{action="confirm_luffy",zone="lab"}) end
+            return true
+          end
+        end
+      end
+      return false
+    end
+    local card=starter:FindFirstChild("Cartao_luffy")
+    local confirm=starter:FindFirstChild("Confirmar")
+    questAt=os.clock()+1
+    if card and ready(confirm) and letters(confirm)=="27:67,92:67,179:67,179:67,231:67,53:67,140:67,257:67,66:67,66:67,309:67" then
+      if control.buttonAction(confirm) then
+        questReport("Choosing Luffy")
+        matchup.history:event("quest_action",{action="choose_luffy",zone="lab"})
+      end
+    elseif card and ready(card:FindFirstChild("Toque")) then control.buttonAction(card.Toque) end
+    return true
+  end
   if chestBlocked() then return false end
   questBusy=true
   local version,token,char=questSerial,epoch,LP.Character
@@ -6505,7 +6641,10 @@ local function handleQuest()
       return
     end
     errors=0
-    if msg~=questNote then questReport(msg) end
+    if msg~=questNote then
+      if matchup.history and matchup.history.event then matchup.history:event("quest_result",{message=msg,stage=stage}) end
+      questReport(msg)
+    end
   end)
   return true
 end
@@ -7241,6 +7380,17 @@ do
         control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
       end
     end
+    if id==t.goal and t.healLane then
+      local healed=nurseTrip(allowed,report)
+      if not allowed() then return "Interrupted" end
+      if not healed then return "Nurse unconfirmed" end
+      local lane=t.healLane
+      lane.dry=nil lane.checkPP=nil lane.ppFails=nil lane.healPP=nil
+      t.healLane=nil t.returnLane=lane t.goal=lane.zone t.skip={} t.fail=0 t.steps=0 t.edge=nil
+      control.returning=true
+      log("PP restored / returning to "..lane.zone)
+      return "Interrupted"
+    end
     if id==t.goal and t.returnLane then
       local lane=t.returnLane
       local mid=math.floor((lane.left+lane.right)/2)
@@ -7588,7 +7738,7 @@ do
             control.stopTravel("Hunt route blocked / "..t.title)
             control.beginHunt(true,skipped)
           elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
-          elseif t.returnLane then enable(false) show("Farm return blocked / "..tostring(msg))
+          elseif t.returnLane or t.healLane then enable(false) show("Farm return blocked / "..tostring(msg))
           else control.stopTravel("Travel stopped / "..tostring(msg)) end
         else show("Rechecking route") t.at=os.clock()+1 end
       end
@@ -7598,7 +7748,7 @@ do
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
 function control.setFarm(on,forDex)
-  if control.travel and control.travel.returnLane then control.stopTravel() end
+  if control.travel and (control.travel.returnLane or control.travel.healLane) then control.stopTravel() end
   if control.hunt then control.stopHunt() end
   if on and not forDex and control.collection and control.collection.active then
     control.collection.active=false control.beforeHunt=nil
@@ -9010,6 +9160,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.12","Farm PP and story routes","Move spent attackers back and return from the Center. Follow the north forest gate to Konoha."},
       {"8.2.11","New sidebar and farm areas","Explore now lists wild areas by level. Pick a destination and press F6 to travel and farm, or keep Current grass."},
       {"8.2.10","Background travel and Box IVs","Walk with Roblox unfocused. Route 03 crossing, portrait matching, Summary checks and IV ranking improved."},
       {"8.2.9","Area targets and controls","Dex shows map and target. Center travel, Box fixes, PP savings and preview types and EVs for #202-227."},
@@ -9671,6 +9822,7 @@ function matchup.farmResult(h)
     elseif h.result=="win" then control.dryBattles=(control.dryBattles or 0)+1 end
   end
   if h.result=="loss" then
+    area.dry=nil area.checkPP=nil area.ppFails=nil
     control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
   end
@@ -9705,8 +9857,23 @@ function matchup.lead(history,order)
   end
   if best and best~=current and high>score*1.22 then return best,high,score end
 end
+function control.ppOrder(order,party,dry)
+  local first,last,healthy
+  for i,k in ipairs(order) do
+    local r=party[k]
+    if not r or not r.hp then return end
+    if r.hp>0 then
+      if dry[k] then first=first or i else healthy=true end
+    end
+    if not dry[k] then last=i end
+  end
+  if not healthy then return nil,nil,"heal" end
+  if first and last and first<last then return last,first,"swap" end
+  return nil,nil,"done"
+end
 function control.reviewLead(token,lane)
-  if not prefs.autoLead then return end
+  local pp=lane.checkPP and lane.dry
+  if not prefs.autoLead and not pp then return end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
   local touch=c and c:FindFirstChild("Touch")
@@ -9748,17 +9915,28 @@ function control.reviewLead(token,lane)
     if not list or not detail then return end
     local cards=buttons(list)
     local order=matchup.scanGear(e)
-    if not order or #order~=#cards or #order<2 then return end
+    if not order or #order~=#cards or #order<1 then return end
     for i,b in ipairs(cards) do
       if b.Name~="Card_"..i or not matchup.party[order[i]] then return end
     end
     return order,cards,detail:FindFirstChild("Escolhido")
   end
   local function apply()
-    if not prefs.autoLead then return end
+    if not prefs.autoLead and not pp then return end
     local order,cards=scan()
     if not order then return end
-    local slot,high,score=matchup.lead(lane.history,order)
+    local slot,high,score,dest,action
+    if pp then
+      slot,dest,action=control.ppOrder(order,matchup.party,pp)
+      if action=="heal" or action=="done" then
+        lane.checkPP=nil lane.ppFails=nil lane.healPP=action=="heal"
+        return
+      end
+    else
+      dest=1
+      slot,high,score=matchup.lead(lane.history,order)
+      if slot and lane.dry and lane.dry[order[slot]] then return end
+    end
     matchup.history:event("farm_review",{zone=lane.zone,encounters=#(lane.history or {}),lead=order[1],
       candidate=slot and order[slot],score=high,previous=score})
     if not slot or slot==1 then return end
@@ -9775,20 +9953,25 @@ function control.reviewLead(token,lane)
     end
     for _,b in ipairs(buttons(chosen)) do if battleName(letters(b))=="swap" then swap=b end end
     if not lv then for key,r in pairs(matchup.party) do if key~=target and r and r.who==row.who and r.hp==hp and r.cap==cap then return end end end
-    if not prefs.autoLead or not matched or not tap(swap) then return end
+    if not (pp or prefs.autoLead) or not matched or not tap(swap) then return end
     local now,targets=scan()
-    if not now or now[slot]~=target or now[1]~=order[1] then return end
+    if not now or now[slot]~=target or now[dest]~=order[dest] then return end
     local prompt=false
     for _,v in ipairs(menu.Equipe:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) and letters(v):find("^231:67,75:94,461:67,211:94,") then prompt=true end
     end
-    if not prefs.autoLead or not prompt or not tap(targets[1]) then return end
+    if not (pp or prefs.autoLead) or not prompt or not tap(targets[dest]) then return end
     local after=scan()
-    local verified=after and after[1]==target and after[slot]==order[1]
+    local verified=after and after[dest]==target and after[slot]==order[dest]
+    if pp then
+      matchup.history:event('farm_pp_swap',{hero=order[dest],from=dest,to=slot,verified=verified==true})
+      if verified then lane.ppFails=0 return true end
+      return
+    end
     matchup.history:event("farm_lead",{hero=target,prior=order[1],verified=verified==true,score=high,previous=score,zone=lane.zone})
     log(verified and ("Farm lead: "..row.who.." Lv"..row.level) or "Farm lead change unconfirmed")
   end
-  local ok=pcall(apply)
+  local ok=pcall(function() for i=1,7 do if not apply() then break end end end)
   if not ok then log("Team review unavailable") end
   -- A slow Team transition can swallow the first close click.
   for attempt=1,4 do
@@ -9995,9 +10178,23 @@ function control.runFarm()
       end
       return
     end
-    if not e and prefs.autoLead and lane and lane.review and not control.returning then
+    if not e and lane and lane.healPP and not control.returning then
+      control.moving=false
+      local ok,rows=pcall(control.zoneList,true)
+      local center=ok and control.nearestCenter(rows)
+      if not center then enable(false) show("PP empty / no reachable Center") return end
+      control.travel={goal=center.id,title="PP recovery",healLane=lane,at=0,fail=0,steps=0,skip={}}
+      log("Attack PP empty / nurse then return to "..lane.zone)
+      return
+    end
+    if not e and lane and (lane.checkPP or (prefs.autoLead and lane.review)) and not control.returning then
+      if lane.checkPP then lane.ppFails=(lane.ppFails or 0)+1 end
       lane.review=false
       local fine=pcall(control.reviewLead,token,lane)
+      if lane.checkPP and (lane.ppFails or 0)>=3 and allowed() then
+        lane.checkPP=nil lane.healPP=true
+        log("PP swap unconfirmed / recovering at Center")
+      end
       if not fine and allowed() then log("Farm lead review skipped") end
       control.moving=false
       return
@@ -10911,6 +11108,29 @@ local loopConn=RunService.Heartbeat:Connect(function()
     show("Player changed. Reload to sync the new Dex.")
     return
   end
+  -- Daily rewards are independent of travel and battle, including while paused.
+  if os.clock()>=(control.dailyAt or 0) then
+    control.dailyAt=os.clock()+.5
+    local c=getCanvas()
+    local menu=c and c:FindFirstChild("Menu")
+    local bonus=menu and menu:FindFirstChild("BonusDiario")
+    local panel=bonus and bonus:FindFirstChild("Painel")
+    local claim=panel and panel:FindFirstChild("Botao")
+    if visible(bonus) and visible(panel) and ready(claim) then
+      local sig=letters(claim)
+      local day=sig:match("^27:67,140:67,1:67,105:67,153:67,40:67,1:67,309:67,(%d+):67$")
+      if day and control.buttonAction(claim) then
+        control.dailyAt=os.clock()+2
+        control.dailyPending=day
+        log("Daily bonus / claim requested")
+        matchup.history:event("daily_claim",{glyph=day})
+        return
+      end
+    elseif control.dailyPending and not visible(bonus) then
+      matchup.history:event("daily_closed",{glyph=control.dailyPending})
+      control.dailyPending=nil
+    end
+  end
   if (enabled or control.purchaseHold or control.dexScanning) and control.purchaseStep() then return end
   if control.dexScanning then return end
   if os.clock()>=(control.maintenanceAt or 0) then
@@ -10944,6 +11164,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   end
   if not enabled then return end
   local canvas=getCanvas()
+  if control.storyTutorial(canvas) then return end
   if (control.travel or control.farm or questOn or control.rift or chestOn) and not busy and not questBusy and not control.moving
     and os.clock()>=(control.mountAt or 0) and LP.Character and LP.Character.FindFirstChild and Enum.KeyCode.B
     and not LP.Character:FindFirstChild("AA_Montaria") and not chestBlocked() and not matchup.history.active and not control.capture then

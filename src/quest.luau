@@ -139,6 +139,19 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if marker then mx,mz=grid(marker.Position) end
   local current=table.concat({zone,dest,objective,mx or "-",mz or "-"},"/")
   if current~=stage or (recheck>0 and os.clock()>=recheck) then
+    if current~=stage and matchup.history and matchup.history.event then
+      local function describe(sig)
+        return (sig:gsub("%d+",function(n)
+          local k=tonumber(n)
+          return glyphMap[k] or digits[k] or (k==499 and "." or "?")
+        end):gsub(",",""))
+      end
+      local previousZone,prior=(stage or ""):match("^([^/]+)/[^/]*/([^/]+)/")
+      if prior and prior~="" and objective~="" and prior~=objective then
+        matchup.history:event("quest_objective_changed",{from=describe(prior),to=describe(objective),previousZone=previousZone,zone=zone,x=sx,y=sz})
+      end
+      matchup.history:event("quest_stage",{zone=zone,goal=dest,objective=objective,description=describe(objective),x=sx,y=sz,markerX=mx,markerY=mz,previous=stage})
+    end
     stage,recheck,lastGoal,repeats=current,0,nil,0
     visits,approaches={},{}
   end
@@ -161,7 +174,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     elseif dest=="mt.tsukimi" and zone=="route05" then goalTitle="mt.tsukimib2f" end
     for id,m in pairs(maps) do
       if origins[id] and type(m)=="table" then
-        if id~=zone and plain(m.title)==goalTitle then
+        if id~=zone and plain(m.title or id)==goalTitle then
           hops[id]=0 queue[#queue+1]=id
         end
         if id~=zone then
@@ -184,8 +197,22 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       end
     end
   end
+  if zone=="route01" and dest=="wisteriavillage" then hops.glicinias=0 end
   -- After a return to town, the U.S.J. trip requires the school bus.
   local transfer
+  if objective=="119,417,293,421,464,324,346,332,448,285,332,433,316,300,332,285,433,119,332,324,402,499,57,285,316,285,568,339,428,285,386,499" then
+    if zone=="quarto" then hops.casa=0
+    elseif zone=="casa" then hops.akari=0
+    elseif zone=="akari" then hops.lab=0
+    elseif zone=="lab" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="prof" then
+          transfer="Prof. Hana" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+        end
+      end
+    end
+  end
   if not marker and dest=="" and objective=="49,300,433,433,324,433,409,300,17,300,316,433,332,285,428,119,428,285,378,285,508" then
     if zone=="musutafu" then hops.ua=0
     elseif zone=="usj_fora" then hops.usj_praca=0
@@ -226,6 +253,12 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       if exit.dir=="down" and exit.to and maps[exit.to] then hops[exit.to]=0 end
     end
   end
+  -- Both gatehouses share a title. The Konoha objective travels north.
+  local northLink
+  if objective=="17,332,324,339,339,433,409,300,175,417,339,433,300,332,417,285,41,324,332,300,339,433,433,324,79,324,316,324,409,285,499" then
+    northLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
+    if northLink then hops={[northLink]=0} end
+  end
   for _,list in ipairs({md.exits or {},md.warps or {}}) do
     for _,link in ipairs(list) do
       local target=maps[link.to]
@@ -251,7 +284,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
                 x,z=x-dir[1],z-dir[2]
               end
             end
-            if marked or hops[link.to] then
+            if (marked and not northLink) or hops[link.to] then
               local priority=(hops[link.to] or 0)*10000
               local ax,az=link.x-dir[1],link.y-dir[2]
               local k=az*md.w+ax+1
@@ -264,6 +297,14 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
             end
           end
         end
+      end
+    end
+  end
+  if zone=="center_glicinias" and objective:find("151,285,421,300,433,409,300,417,316,293,300,316,339,300,433,324,103",1,true)==1 then
+    for _,npc in ipairs(md.npcs or {}) do
+      if npc.id=="enfermeira_glic" then
+        transfer="Nurse Aoi" mx,mz=npc.x,npc.y best=nil
+        for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="left" and 0 or 100) end
       end
     end
   end
@@ -355,7 +396,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
               and dx*dir[1]+dz*dir[2]>.96 and maps[link.to] and origins[link.to] then
               visits[id]=(visits[id] or 0)+1
               if not allowed() or chestBlocked() or not unchanged() then return "Checking objective" end
-              if cross(zone,link.to,dir[4]) then return "Entered "..maps[link.to].title end
+              if cross(zone,link.to,dir[4]) then return "Entered "..(maps[link.to].title or link.to) end
               return "Waiting for map transition"
             end
           end
@@ -400,7 +441,11 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if repeats>=3 and not (best.here and not approaches.here) then return retryLater("Objective unchanged") end
   repeats=repeats+1
   approaches[best.side]=(approaches[best.side] or 0)+1
-  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..maps[best.link.to].title) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
+  if matchup.history and matchup.history.event then
+    matchup.history:event("quest_route",{zone=zone,goal=dest,objective=objective,fromX=sx,fromY=sz,
+      x=best.x,y=best.z,approachX=best.ax,approachY=best.az,door=best.link and best.link.to,action=transfer or (best.link and "cross" or "marker")})
+  end
+  report(best.officer and "Following Hosu north road" or best.link and ("Going to "..(maps[best.link.to].title or best.link.to)) or (transfer=="Shigaraki" and "Approaching Shigaraki" or "Approaching quest marker"))
   local ok,msg=true,nil
   if not best.here then
     local approach=tile(zone,best.ax,best.az)
@@ -423,12 +468,12 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   if not canAct() then return "Checking objective" end
   if best.link then
-    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..maps[best.link.to].title end
+    if cross(zone,best.link.to,best.key,best.span) then return "Entered "..(maps[best.link.to].title or best.link.to) end
     return "Waiting for map transition"
   end
   local function sameTarget()
     local m=questMarker()
-    if transfer then return not m end
+    if transfer then return transfer=='Nurse Aoi' or not m end
     if not m then return false end
     local x,z=grid(m.Position)
     return x==mx and z==mz
@@ -456,7 +501,9 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       if v.Name=="Miolo" and visible(v) then
         local s=word(v)
         if (transfer~="Shigaraki" or s=="talk") and (s=="talk" or s=="read" or s=="interact" or s=="open" or (progress and (s=="collect" or s=="rescue" or s=="inspect" or s=="challenge"))) then
-          key(Enum.KeyCode.E,.09,canAct)
+          if key(Enum.KeyCode.E,.09,canAct) then
+            matchup.history:event("quest_interact",{zone=zone,prompt=s,x=mx,y=mz,objective=objective})
+          end
           return "Interacting with quest target"
         end
       end
@@ -483,9 +530,80 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   return "Checking quest progress"
 end
+function control.storyTutorial(c)
+  if not questOn or not c or not PlayerGui.FindFirstChild then return false end
+  local screen=PlayerGui:FindFirstChild("AA_Tutorial")
+  local label=screen and screen:FindFirstChild("TextLabel")
+  if not label or not screen.Enabled or not label.Visible or not workspace:FindFirstChild("Mapa3D_route01") then return false end
+  local prompt=label.Text
+  if prompt~="Open the BAG!" and prompt~="Open the Orbe pocket!" and prompt~="Now throw it!" then return false end
+  if busy or UIS:GetFocusedTextBox() or GuiService.MenuIsOpen or os.clock()<(control.lessonAt or 0) then return true end
+  control.lessonAt=os.clock()+1
+  local menu=c:FindFirstChild("Menu")
+  local bag=menu and menu:FindFirstChild("Mochila")
+  local p=visible(bag) and bag:FindFirstChild("Painel")
+  local b
+  if prompt=="Open the BAG!" then
+    local d=c:FindFirstChild("Dialog")
+    for _,v in ipairs(buttons(d and d:FindFirstChild("Acoes"))) do
+      if letters(v)=="14:67,1:67,79:67" then b=v break end
+    end
+  elseif prompt=="Open the Orbe pocket!" then
+    b=p and p:FindFirstChild("Bolso_ball")
+  else
+    local inset=p and p:FindFirstChild("inset")
+    local list=inset and inset:FindFirstChild("Lista")
+    local item=list and list:FindFirstChild("Item_orbe_suprema")
+    if not visible(item) or control.thrownLesson==screen then return true end
+    for _,v in ipairs(list:GetChildren()) do
+      if v~=item and v.Name:match("^Item_") and visible(v) then return true end
+    end
+    control.thrownLesson=screen
+    task.delay(.08,control.key(Enum.KeyCode.Z))
+    matchup.history:event("quest_action",{action="yuki_tutorial_throw",zone="route01"})
+    return true
+  end
+  if b and ready(b) and not control.pointerBusy() then
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5+GuiService:GetGuiInset()
+    task.delay(.08,control.press("mouse",function(down) VIM:SendMouseButtonEvent(xy.X,xy.Y,0,down,game,0) end))
+    matchup.history:event("quest_action",{action=prompt,zone="route01"})
+  end
+  return true
+end
 local function handleQuest()
   if questBusy then return true end
   if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
+  local c=getCanvas()
+  local menu=c and c:FindFirstChild("Menu")
+  local starter=menu and menu:FindFirstChild("EscolhaInicial")
+  if visible(starter) and workspace:FindFirstChild("Mapa3D_lab") then
+    if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return true end
+    local d=c:FindFirstChild("Dialog")
+    local modal=d and d:FindFirstChild("Confirmar")
+    if visible(modal) then
+      local text=letters(modal)
+      if text:find("192:67,1:67,218:67,244:67,166:67,53:67,218:67,140:67,49:94,140:94,140:94,237:94,297:94",1,true)==1 then
+        for _,b in ipairs(buttons(modal.Painel)) do
+          if ready(b) and letters(b)=="309:67,53:67,231:67" then
+            questAt=os.clock()+1
+            if control.buttonAction(b) then matchup.history:event("quest_action",{action="confirm_luffy",zone="lab"}) end
+            return true
+          end
+        end
+      end
+      return false
+    end
+    local card=starter:FindFirstChild("Cartao_luffy")
+    local confirm=starter:FindFirstChild("Confirmar")
+    questAt=os.clock()+1
+    if card and ready(confirm) and letters(confirm)=="27:67,92:67,179:67,179:67,231:67,53:67,140:67,257:67,66:67,66:67,309:67" then
+      if control.buttonAction(confirm) then
+        questReport("Choosing Luffy")
+        matchup.history:event("quest_action",{action="choose_luffy",zone="lab"})
+      end
+    elseif card and ready(card:FindFirstChild("Toque")) then control.buttonAction(card.Toque) end
+    return true
+  end
   if chestBlocked() then return false end
   questBusy=true
   local version,token,char=questSerial,epoch,LP.Character
@@ -507,7 +625,10 @@ local function handleQuest()
       return
     end
     errors=0
-    if msg~=questNote then questReport(msg) end
+    if msg~=questNote then
+      if matchup.history and matchup.history.event then matchup.history:event("quest_result",{message=msg,stage=stage}) end
+      questReport(msg)
+    end
   end)
   return true
 end

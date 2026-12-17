@@ -529,6 +529,20 @@ function control.spentPlan(t,slots)
     elseif o.cursed or o.factor==0 or o.effective==0 or o.excluded=="immune" then blocked=true
     elseif not o.m or o.m.cat~="sta" or o.m.fakeOut then return end
   end
+  if spent and not blocked and control.farm and control.lane then
+    local damage=false
+    for _,o in ipairs(slots) do
+      if o.m and (o.m.cat~="sta" or o.m.fakeOut) then
+        if o.pp~=0 then return end
+        damage=true
+      end
+    end
+    if damage then
+      local lane=control.lane
+      lane.dry=lane.dry or {}
+      lane.dry[t.key]=true lane.checkPP=true
+    end
+  end
   if spent or blocked then
     return {spent=true,blocked=blocked,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
   end

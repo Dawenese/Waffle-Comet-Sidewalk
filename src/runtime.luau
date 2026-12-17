@@ -9,6 +9,29 @@ local loopConn=RunService.Heartbeat:Connect(function()
     show("Player changed. Reload to sync the new Dex.")
     return
   end
+  -- Daily rewards are independent of travel and battle, including while paused.
+  if os.clock()>=(control.dailyAt or 0) then
+    control.dailyAt=os.clock()+.5
+    local c=getCanvas()
+    local menu=c and c:FindFirstChild("Menu")
+    local bonus=menu and menu:FindFirstChild("BonusDiario")
+    local panel=bonus and bonus:FindFirstChild("Painel")
+    local claim=panel and panel:FindFirstChild("Botao")
+    if visible(bonus) and visible(panel) and ready(claim) then
+      local sig=letters(claim)
+      local day=sig:match("^27:67,140:67,1:67,105:67,153:67,40:67,1:67,309:67,(%d+):67$")
+      if day and control.buttonAction(claim) then
+        control.dailyAt=os.clock()+2
+        control.dailyPending=day
+        log("Daily bonus / claim requested")
+        matchup.history:event("daily_claim",{glyph=day})
+        return
+      end
+    elseif control.dailyPending and not visible(bonus) then
+      matchup.history:event("daily_closed",{glyph=control.dailyPending})
+      control.dailyPending=nil
+    end
+  end
   if (enabled or control.purchaseHold or control.dexScanning) and control.purchaseStep() then return end
   if control.dexScanning then return end
   if os.clock()>=(control.maintenanceAt or 0) then
@@ -42,6 +65,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   end
   if not enabled then return end
   local canvas=getCanvas()
+  if control.storyTutorial(canvas) then return end
   if (control.travel or control.farm or questOn or control.rift or chestOn) and not busy and not questBusy and not control.moving
     and os.clock()>=(control.mountAt or 0) and LP.Character and LP.Character.FindFirstChild and Enum.KeyCode.B
     and not LP.Character:FindFirstChild("AA_Montaria") and not chestBlocked() and not matchup.history.active and not control.capture then

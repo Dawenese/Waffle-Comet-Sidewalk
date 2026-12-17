@@ -597,6 +597,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.12","Farm PP and story routes","Move spent attackers back and return from the Center. Follow the north forest gate to Konoha."},
       {"8.2.11","New sidebar and farm areas","Explore now lists wild areas by level. Pick a destination and press F6 to travel and farm, or keep Current grass."},
       {"8.2.10","Background travel and Box IVs","Walk with Roblox unfocused. Route 03 crossing, portrait matching, Summary checks and IV ranking improved."},
       {"8.2.9","Area targets and controls","Dex shows map and target. Center travel, Box fixes, PP savings and preview types and EVs for #202-227."},

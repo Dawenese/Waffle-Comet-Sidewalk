@@ -416,6 +416,7 @@ local function pickReserve(c,team)
       local level,_,cap=matchup.stats(card)
       local id=matchup.identity(who,level,cap)
       if who and hp and hp>0 and not out and not active[id or who]
+        and not (rescue and rescue.spent and control.farm and control.lane and control.lane.dry and control.lane.dry[id])
         and (not rescue or (id and cap and cap>0 and (rescue.spent or hp/cap>=.5) and not active[who])) then
         local remembered=matchup.lookup(who,level,cap)
         local value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap)

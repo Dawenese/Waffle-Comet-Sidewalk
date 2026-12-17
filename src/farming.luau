@@ -113,6 +113,7 @@ function matchup.farmResult(h)
     elseif h.result=="win" then control.dryBattles=(control.dryBattles or 0)+1 end
   end
   if h.result=="loss" then
+    area.dry=nil area.checkPP=nil area.ppFails=nil
     control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
   end
@@ -147,8 +148,23 @@ function matchup.lead(history,order)
   end
   if best and best~=current and high>score*1.22 then return best,high,score end
 end
+function control.ppOrder(order,party,dry)
+  local first,last,healthy
+  for i,k in ipairs(order) do
+    local r=party[k]
+    if not r or not r.hp then return end
+    if r.hp>0 then
+      if dry[k] then first=first or i else healthy=true end
+    end
+    if not dry[k] then last=i end
+  end
+  if not healthy then return nil,nil,"heal" end
+  if first and last and first<last then return last,first,"swap" end
+  return nil,nil,"done"
+end
 function control.reviewLead(token,lane)
-  if not prefs.autoLead then return end
+  local pp=lane.checkPP and lane.dry
+  if not prefs.autoLead and not pp then return end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
   local touch=c and c:FindFirstChild("Touch")
@@ -190,17 +206,28 @@ function control.reviewLead(token,lane)
     if not list or not detail then return end
     local cards=buttons(list)
     local order=matchup.scanGear(e)
-    if not order or #order~=#cards or #order<2 then return end
+    if not order or #order~=#cards or #order<1 then return end
     for i,b in ipairs(cards) do
       if b.Name~="Card_"..i or not matchup.party[order[i]] then return end
     end
     return order,cards,detail:FindFirstChild("Escolhido")
   end
   local function apply()
-    if not prefs.autoLead then return end
+    if not prefs.autoLead and not pp then return end
     local order,cards=scan()
     if not order then return end
-    local slot,high,score=matchup.lead(lane.history,order)
+    local slot,high,score,dest,action
+    if pp then
+      slot,dest,action=control.ppOrder(order,matchup.party,pp)
+      if action=="heal" or action=="done" then
+        lane.checkPP=nil lane.ppFails=nil lane.healPP=action=="heal"
+        return
+      end
+    else
+      dest=1
+      slot,high,score=matchup.lead(lane.history,order)
+      if slot and lane.dry and lane.dry[order[slot]] then return end
+    end
     matchup.history:event("farm_review",{zone=lane.zone,encounters=#(lane.history or {}),lead=order[1],
       candidate=slot and order[slot],score=high,previous=score})
     if not slot or slot==1 then return end
@@ -217,20 +244,25 @@ function control.reviewLead(token,lane)
     end
     for _,b in ipairs(buttons(chosen)) do if battleName(letters(b))=="swap" then swap=b end end
     if not lv then for key,r in pairs(matchup.party) do if key~=target and r and r.who==row.who and r.hp==hp and r.cap==cap then return end end end
-    if not prefs.autoLead or not matched or not tap(swap) then return end
+    if not (pp or prefs.autoLead) or not matched or not tap(swap) then return end
     local now,targets=scan()
-    if not now or now[slot]~=target or now[1]~=order[1] then return end
+    if not now or now[slot]~=target or now[dest]~=order[dest] then return end
     local prompt=false
     for _,v in ipairs(menu.Equipe:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) and letters(v):find("^231:67,75:94,461:67,211:94,") then prompt=true end
     end
-    if not prefs.autoLead or not prompt or not tap(targets[1]) then return end
+    if not (pp or prefs.autoLead) or not prompt or not tap(targets[dest]) then return end
     local after=scan()
-    local verified=after and after[1]==target and after[slot]==order[1]
+    local verified=after and after[dest]==target and after[slot]==order[dest]
+    if pp then
+      matchup.history:event('farm_pp_swap',{hero=order[dest],from=dest,to=slot,verified=verified==true})
+      if verified then lane.ppFails=0 return true end
+      return
+    end
     matchup.history:event("farm_lead",{hero=target,prior=order[1],verified=verified==true,score=high,previous=score,zone=lane.zone})
     log(verified and ("Farm lead: "..row.who.." Lv"..row.level) or "Farm lead change unconfirmed")
   end
-  local ok=pcall(apply)
+  local ok=pcall(function() for i=1,7 do if not apply() then break end end end)
   if not ok then log("Team review unavailable") end
   -- A slow Team transition can swallow the first close click.
   for attempt=1,4 do
@@ -437,9 +469,23 @@ function control.runFarm()
       end
       return
     end
-    if not e and prefs.autoLead and lane and lane.review and not control.returning then
+    if not e and lane and lane.healPP and not control.returning then
+      control.moving=false
+      local ok,rows=pcall(control.zoneList,true)
+      local center=ok and control.nearestCenter(rows)
+      if not center then enable(false) show("PP empty / no reachable Center") return end
+      control.travel={goal=center.id,title="PP recovery",healLane=lane,at=0,fail=0,steps=0,skip={}}
+      log("Attack PP empty / nurse then return to "..lane.zone)
+      return
+    end
+    if not e and lane and (lane.checkPP or (prefs.autoLead and lane.review)) and not control.returning then
+      if lane.checkPP then lane.ppFails=(lane.ppFails or 0)+1 end
       lane.review=false
       local fine=pcall(control.reviewLead,token,lane)
+      if lane.checkPP and (lane.ppFails or 0)>=3 and allowed() then
+        lane.checkPP=nil lane.healPP=true
+        log("PP swap unconfirmed / recovering at Center")
+      end
       if not fine and allowed() then log("Farm lead review skipped") end
       control.moving=false
       return

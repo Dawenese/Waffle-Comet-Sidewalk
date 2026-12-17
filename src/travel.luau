@@ -373,6 +373,17 @@ do
         control.travelDetail.Text=(a.centers and "Centers " or "Outdoors ")..a.count.."  /  "..t.title
       end
     end
+    if id==t.goal and t.healLane then
+      local healed=nurseTrip(allowed,report)
+      if not allowed() then return "Interrupted" end
+      if not healed then return "Nurse unconfirmed" end
+      local lane=t.healLane
+      lane.dry=nil lane.checkPP=nil lane.ppFails=nil lane.healPP=nil
+      t.healLane=nil t.returnLane=lane t.goal=lane.zone t.skip={} t.fail=0 t.steps=0 t.edge=nil
+      control.returning=true
+      log("PP restored / returning to "..lane.zone)
+      return "Interrupted"
+    end
     if id==t.goal and t.returnLane then
       local lane=t.returnLane
       local mid=math.floor((lane.left+lane.right)/2)
@@ -720,7 +731,7 @@ do
             control.stopTravel("Hunt route blocked / "..t.title)
             control.beginHunt(true,skipped)
           elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
-          elseif t.returnLane then enable(false) show("Farm return blocked / "..tostring(msg))
+          elseif t.returnLane or t.healLane then enable(false) show("Farm return blocked / "..tostring(msg))
           else control.stopTravel("Travel stopped / "..tostring(msg)) end
         else show("Rechecking route") t.at=os.clock()+1 end
       end
@@ -730,7 +741,7 @@ do
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
 function control.setFarm(on,forDex)
-  if control.travel and control.travel.returnLane then control.stopTravel() end
+  if control.travel and (control.travel.returnLane or control.travel.healLane) then control.stopTravel() end
   if control.hunt then control.stopHunt() end
   if on and not forDex and control.collection and control.collection.active then
     control.collection.active=false control.beforeHunt=nil
