@@ -345,7 +345,8 @@ end
 function control.huntRank(index,owned,dist,skip)
   local best,list=nil,{}
   for _,z in ipairs(index.zones) do
-    z.n=dist[z.id]
+    local excluded=z.id=="hosu" or (skip and skip[z.id.."/"..z.area])
+    z.n=not excluded and dist[z.id] or nil
     local missing=0
     z.bonus=false
     for id,n in pairs(z.weights) do
@@ -356,7 +357,7 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
-    if z.id~="hosu" and z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
+    if z.score>0 and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
   for id,item in pairs(index.byId) do
@@ -364,7 +365,8 @@ function control.huntRank(index,owned,dist,skip)
       local spot
       for _,z in ipairs(item.locations) do
         local rate=z.weights[id]/z.total
-        if not spot or (z.n and not spot.n) or ((z.n~=nil)==(spot.n~=nil) and rate>spot.rate) then
+        if not spot or (z.n and not spot.n) or ((z.n~=nil)==(spot.n~=nil)
+          and (rate>spot.rate or (rate==spot.rate and z.n and z.n<spot.n))) then
           spot={title=z.title,n=z.n,rate=rate,area=z.area,method=z.extra and z.extra[id]}
         end
       end

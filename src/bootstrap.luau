@@ -1,5 +1,5 @@
--- Animemon Auto Battle v8.2.6
--- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
+-- Animemon Auto Battle v8.2.7
+-- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
   local acc=tonumber(m.acc) or 100

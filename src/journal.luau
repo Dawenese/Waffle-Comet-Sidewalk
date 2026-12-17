@@ -337,11 +337,21 @@ do
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
     local files=listfiles(self.path)
+    if type(files)~="table" then log("Cannot list saved battles") return end
     table.sort(files)
     for _,file in ipairs(files) do
       if file:match("%d%d%d%d%-%d%d%-%d%d%.jsonl$") and not file:find("Imports",1,true) then
-        for line in readfile(file):gmatch("[^\r\n]+") do
-          local ok,v=pcall(self.json.JSONDecode,self.json,line)
+        local readable,contents=pcall(readfile,file)
+        if not readable or type(contents)~="string" then
+          log("Skipped unreadable battle log")
+          contents=""
+        end
+        for line in contents:gmatch("[^\r\n]+") do
+          -- Map snapshots are bulky and unused in local battle replay.
+          local ok,v=false,nil
+          if not line:find('"event":"zone_map"',1,true) then
+            ok,v=pcall(self.json.JSONDecode,self.json,line)
+          end
           if ok and type(v)=="table" then
             if v.zoneSchema==1 then
               if v.event=="zone_catalog_end" and v.crossings and v.build==control.build and v.placeVersion==game.PlaceVersion and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.zoneDay=os.date("!%Y-%m-%d") end
@@ -1251,7 +1261,16 @@ do
           or t.noisy and (t.noise or "mixed damage") or t.enemy~=1 and "partial HP finish"
           or not t.memoryKey and "no estimate" or not t.usedConfirmed and "unconfirmed move" or "unmatched KO"
       end
-      self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200),learning=reason})
+      local detail={turn=self.turns,glyphText=text:sub(1,200),learning=reason}
+      local cap=control.capture
+      if (event=="captured" or event=="capture_failed") and cap and cap.lastThrow then
+        local r=cap.lastThrow
+        cap.lastThrow=nil
+        detail.orb=r.orb detail.species=r.species detail.rare=r.rare
+        detail.attempt=r.attempt detail.enemyHP=r.enemyHP detail.enemyLevel=r.enemyLevel
+        detail.elapsedMs=math.floor((os.clock()-r.at)*1000+.5)
+      end
+      self:event(event or "dialogue",detail)
     end
   end
   function control.recordLog(msg)

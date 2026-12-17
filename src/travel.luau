@@ -205,7 +205,26 @@ do
     center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
     center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
   }
+  function control.huntGridBlocks(maps,start,blocked)
+    -- Only exclude through-travel when the current grid actually separates
+    -- the southern entry from the northern exit. Keep manual travel available.
+    local gate=maps.dangai
+    if start~="dangai" and gate and gate.w==12 and gate.h==60 and type(gate.solid)=="string"
+      and #gate.solid==720 and not (blocked and blocked["dangai/rukongai"]) then
+      for y=2,56 do
+        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" then
+          local copy={}
+          for k,v in pairs(blocked or {}) do copy[k]=v end
+          copy["dangai/rukongai"]=true
+          blocked=copy
+          break
+        end
+      end
+    end
+    return blocked
+  end
   function control.huntRoutes(maps,origins,start,blocked)
+    blocked=control.huntGridBlocks(maps,start,blocked)
     local dist=control.routes(maps,origins,start,blocked)
     local via,near={},nil
     for id,n in pairs(dist) do
@@ -388,7 +407,8 @@ do
       end
       return "arrived"
     end
-    local dist,first=control.routes(maps,origins,id,t.skip)
+    local skip=t.hunt and control.huntGridBlocks(maps,id,t.skip) or t.skip
+    local dist,first=control.routes(maps,origins,id,skip)
     local dest=first[t.goal]
     if not dest then return "No open route" end
     local md=maps[id]

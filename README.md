@@ -6,7 +6,7 @@ Run this line again to load the latest published version. It executes code from 
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/main/Animemon.lua", true))()
 ~~~
 
-The panel starts paused. F8 starts or pauses, Insert shows the panel, F6 toggles farming, and F7 toggles questing. A newer version appears in the header after a periodic check. Reload between encounters. Battle history and move memory stay in your local workspace.
+The panel starts paused. F8 starts or pauses, Home shows the panel, F6 toggles farming, and F7 toggles questing. A newer version appears in the header after a periodic check. Reload between encounters. Battle history and move memory stay in your local workspace.
 
 ## Rollback
 
@@ -15,6 +15,12 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 ~~~lua
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
+
+## Version 8.2.7
+
+- HOME replaces Insert for showing and hiding the panel. F8 still starts and pauses automation.
+- Dex Hunter avoids the blocked Dangai crossing while the map shows a solid barrier.
+- Catch results include the orb, attempt number and target HP when matched to a throw. History loading skips map snapshots and continues past unreadable daily files.
 
 ## Version 8.2.6
 

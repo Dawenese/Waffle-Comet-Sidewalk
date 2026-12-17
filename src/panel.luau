@@ -55,7 +55,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.6"
+  local version="8.2.7"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -95,7 +95,7 @@ status.TextWrapped=true
 local toggle=button(strip,"Run",278,17,100,40,"Start",mint)
 local body=box(frame,"Details",16,145,368,433)
 box(body,"FooterRule",4,391,360,1,rail)
-label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest     INS  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
+label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest    HOME  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
 local row=box(body,"Learning",14,0,340,52,card,10)
 label(row,"Heading",14,5,192,21,"Move learning",14,ink,bold)
 label(row,"Hint",14,25,202,19,"Choose new abilities",12,muted)
@@ -215,7 +215,7 @@ do
   desc.TextWrapped=true desc.TextYAlignment=Enum.TextYAlignment.Top
   local tips={
     Compact="Minimize to the status bar. Expand again to see IVs and controls.",
-    Hide="Hide this panel without stopping. Press Insert to bring it back.",
+    Hide="Hide this panel without stopping. Press Home to bring it back.",
     Run="Start or pause automation. F8 also stops movement and cancels travel.",
     Zoom="Change the panel size. The largest setting fits your screen.",
     Mode="Auto evaluates new moves and replaces a move when useful. Manual leaves it to you.",

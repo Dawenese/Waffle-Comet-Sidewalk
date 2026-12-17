@@ -1,5 +1,5 @@
--- Animemon Auto Battle v8.2.6
--- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
+-- Animemon Auto Battle v8.2.7
+-- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
   local acc=tonumber(m.acc) or 100
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.6"
+  local version="8.2.7"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -197,7 +197,7 @@ status.TextWrapped=true
 local toggle=button(strip,"Run",278,17,100,40,"Start",mint)
 local body=box(frame,"Details",16,145,368,433)
 box(body,"FooterRule",4,391,360,1,rail)
-label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest     INS  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
+label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest    HOME  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
 local row=box(body,"Learning",14,0,340,52,card,10)
 label(row,"Heading",14,5,192,21,"Move learning",14,ink,bold)
 label(row,"Hint",14,25,202,19,"Choose new abilities",12,muted)
@@ -317,7 +317,7 @@ do
   desc.TextWrapped=true desc.TextYAlignment=Enum.TextYAlignment.Top
   local tips={
     Compact="Minimize to the status bar. Expand again to see IVs and controls.",
-    Hide="Hide this panel without stopping. Press Insert to bring it back.",
+    Hide="Hide this panel without stopping. Press Home to bring it back.",
     Run="Start or pause automation. F8 also stops movement and cancels travel.",
     Zoom="Change the panel size. The largest setting fits your screen.",
     Mode="Auto evaluates new moves and replaces a move when useful. Manual leaves it to you.",
@@ -2074,11 +2074,21 @@ do
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
     local files=listfiles(self.path)
+    if type(files)~="table" then log("Cannot list saved battles") return end
     table.sort(files)
     for _,file in ipairs(files) do
       if file:match("%d%d%d%d%-%d%d%-%d%d%.jsonl$") and not file:find("Imports",1,true) then
-        for line in readfile(file):gmatch("[^\r\n]+") do
-          local ok,v=pcall(self.json.JSONDecode,self.json,line)
+        local readable,contents=pcall(readfile,file)
+        if not readable or type(contents)~="string" then
+          log("Skipped unreadable battle log")
+          contents=""
+        end
+        for line in contents:gmatch("[^\r\n]+") do
+          -- Map snapshots are bulky and unused in local battle replay.
+          local ok,v=false,nil
+          if not line:find('"event":"zone_map"',1,true) then
+            ok,v=pcall(self.json.JSONDecode,self.json,line)
+          end
           if ok and type(v)=="table" then
             if v.zoneSchema==1 then
               if v.event=="zone_catalog_end" and v.crossings and v.build==control.build and v.placeVersion==game.PlaceVersion and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.zoneDay=os.date("!%Y-%m-%d") end
@@ -2988,7 +2998,16 @@ do
           or t.noisy and (t.noise or "mixed damage") or t.enemy~=1 and "partial HP finish"
           or not t.memoryKey and "no estimate" or not t.usedConfirmed and "unconfirmed move" or "unmatched KO"
       end
-      self:event(event or "dialogue",{turn=self.turns,glyphText=text:sub(1,200),learning=reason})
+      local detail={turn=self.turns,glyphText=text:sub(1,200),learning=reason}
+      local cap=control.capture
+      if (event=="captured" or event=="capture_failed") and cap and cap.lastThrow then
+        local r=cap.lastThrow
+        cap.lastThrow=nil
+        detail.orb=r.orb detail.species=r.species detail.rare=r.rare
+        detail.attempt=r.attempt detail.enemyHP=r.enemyHP detail.enemyLevel=r.enemyLevel
+        detail.elapsedMs=math.floor((os.clock()-r.at)*1000+.5)
+      end
+      self:event(event or "dialogue",detail)
     end
   end
   function control.recordLog(msg)
@@ -6796,7 +6815,26 @@ do
     center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
     center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
   }
+  function control.huntGridBlocks(maps,start,blocked)
+    -- Only exclude through-travel when the current grid actually separates
+    -- the southern entry from the northern exit. Keep manual travel available.
+    local gate=maps.dangai
+    if start~="dangai" and gate and gate.w==12 and gate.h==60 and type(gate.solid)=="string"
+      and #gate.solid==720 and not (blocked and blocked["dangai/rukongai"]) then
+      for y=2,56 do
+        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" then
+          local copy={}
+          for k,v in pairs(blocked or {}) do copy[k]=v end
+          copy["dangai/rukongai"]=true
+          blocked=copy
+          break
+        end
+      end
+    end
+    return blocked
+  end
   function control.huntRoutes(maps,origins,start,blocked)
+    blocked=control.huntGridBlocks(maps,start,blocked)
     local dist=control.routes(maps,origins,start,blocked)
     local via,near={},nil
     for id,n in pairs(dist) do
@@ -6979,7 +7017,8 @@ do
       end
       return "arrived"
     end
-    local dist,first=control.routes(maps,origins,id,t.skip)
+    local skip=t.hunt and control.huntGridBlocks(maps,id,t.skip) or t.skip
+    local dist,first=control.routes(maps,origins,id,skip)
     local dest=first[t.goal]
     if not dest then return "No open route" end
     local md=maps[id]
@@ -7588,7 +7627,8 @@ end
 function control.huntRank(index,owned,dist,skip)
   local best,list=nil,{}
   for _,z in ipairs(index.zones) do
-    z.n=dist[z.id]
+    local excluded=z.id=="hosu" or (skip and skip[z.id.."/"..z.area])
+    z.n=not excluded and dist[z.id] or nil
     local missing=0
     z.bonus=false
     for id,n in pairs(z.weights) do
@@ -7599,7 +7639,7 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
-    if z.id~="hosu" and z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
+    if z.score>0 and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
   for id,item in pairs(index.byId) do
@@ -7607,7 +7647,8 @@ function control.huntRank(index,owned,dist,skip)
       local spot
       for _,z in ipairs(item.locations) do
         local rate=z.weights[id]/z.total
-        if not spot or (z.n and not spot.n) or ((z.n~=nil)==(spot.n~=nil) and rate>spot.rate) then
+        if not spot or (z.n and not spot.n) or ((z.n~=nil)==(spot.n~=nil)
+          and (rate>spot.rate or (rate==spot.rate and z.n and z.n<spot.n))) then
           spot={title=z.title,n=z.n,rate=rate,area=z.area,method=z.extra and z.extra[id]}
         end
       end
@@ -8365,6 +8406,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.7","Dex routing and logs","Dex checks blocked crossings. Catch results include orb, HP and attempt number. History skips map snapshots on startup."},
       {"8.2.6","Dex and travel","Dex adds five wiki leads. Garganta travel selects Urahara's camp on the camp route."},
       {"8.2.5","Orb fallback","Auto Catch rechecks the bag and reuses suitable orbs when Patience runs out. Supreme remains excluded."},
       {"8.2.4","Quest gates","Dex skips repeated locked exits and retries cave paths past cleared story events."},
@@ -9805,7 +9847,7 @@ local function step()
     end
   end
   if not top or (top~=b and not top:IsDescendantOf(b)) then
-    show("Button covered. Move the panel or press Insert.") return
+    show("Button covered. Move the panel or press Home.") return
   end
   if covered and control.capture and not control.pointerBusy() and frame.Visible then
     frame.Visible=false
@@ -9886,7 +9928,14 @@ local function step()
   show(msg)
   -- raidWatch already recorded the visible line before this tick's tap.
   if kind=="text" and not raidText then control.declined=nil matchup.history:dialogue(b) end
-  if kind=="throw" then matchup.history:event("throw_attempt",{orb=control.capture.orb or prefs.orb,species=control.capture.unique,rare=control.capture.rare,enemyHP=control.catchHP(control.capture.scene)}) end
+  if kind=="throw" then
+    local cap=control.capture
+    cap.lastThrow={orb=cap.orb or prefs.orb,species=cap.unique,rare=cap.rare,enemyHP=control.catchHP(cap.scene),
+      attempt=cap.throws,enemyLevel=cap.level,at=os.clock()}
+    local r=cap.lastThrow
+    matchup.history:event("throw_attempt",{orb=r.orb,species=r.species,rare=r.rare,enemyHP=r.enemyHP,
+      attempt=r.attempt,enemyLevel=r.enemyLevel,cave=cap.cave,water=cap.water,underwater=cap.underwater})
+  end
   if comparison and pending.count==1 then
     matchup.history:move(turn,comparison,msg)
     if turn.key then matchup.remember(turn.key,turn.slots) turn.slots=nil end
@@ -10288,7 +10337,7 @@ local inputConn=UIS.InputBegan:Connect(function(input,processed)
   if processed or UIS:GetFocusedTextBox() then return end
   if input.KeyCode==Enum.KeyCode.F6 then control.setFarm(not control.farm) end
   if input.KeyCode==Enum.KeyCode.F7 then setQuest(not questOn) end
-  if input.KeyCode==Enum.KeyCode.Insert then gui.Enabled=not gui.Enabled end
+  if input.KeyCode==Enum.KeyCode.Home then gui.Enabled=not gui.Enabled end
   if input.KeyCode==Enum.KeyCode.F8 then enable(not enabled) end
 end)
 local h={}

@@ -124,7 +124,7 @@ local function step()
     end
   end
   if not top or (top~=b and not top:IsDescendantOf(b)) then
-    show("Button covered. Move the panel or press Insert.") return
+    show("Button covered. Move the panel or press Home.") return
   end
   if covered and control.capture and not control.pointerBusy() and frame.Visible then
     frame.Visible=false
@@ -205,7 +205,14 @@ local function step()
   show(msg)
   -- raidWatch already recorded the visible line before this tick's tap.
   if kind=="text" and not raidText then control.declined=nil matchup.history:dialogue(b) end
-  if kind=="throw" then matchup.history:event("throw_attempt",{orb=control.capture.orb or prefs.orb,species=control.capture.unique,rare=control.capture.rare,enemyHP=control.catchHP(control.capture.scene)}) end
+  if kind=="throw" then
+    local cap=control.capture
+    cap.lastThrow={orb=cap.orb or prefs.orb,species=cap.unique,rare=cap.rare,enemyHP=control.catchHP(cap.scene),
+      attempt=cap.throws,enemyLevel=cap.level,at=os.clock()}
+    local r=cap.lastThrow
+    matchup.history:event("throw_attempt",{orb=r.orb,species=r.species,rare=r.rare,enemyHP=r.enemyHP,
+      attempt=r.attempt,enemyLevel=r.enemyLevel,cave=cap.cave,water=cap.water,underwater=cap.underwater})
+  end
   if comparison and pending.count==1 then
     matchup.history:move(turn,comparison,msg)
     if turn.key then matchup.remember(turn.key,turn.slots) turn.slots=nil end

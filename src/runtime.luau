@@ -118,7 +118,7 @@ local inputConn=UIS.InputBegan:Connect(function(input,processed)
   if processed or UIS:GetFocusedTextBox() then return end
   if input.KeyCode==Enum.KeyCode.F6 then control.setFarm(not control.farm) end
   if input.KeyCode==Enum.KeyCode.F7 then setQuest(not questOn) end
-  if input.KeyCode==Enum.KeyCode.Insert then gui.Enabled=not gui.Enabled end
+  if input.KeyCode==Enum.KeyCode.Home then gui.Enabled=not gui.Enabled end
   if input.KeyCode==Enum.KeyCode.F8 then enable(not enabled) end
 end)
 local h={}
