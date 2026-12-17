@@ -20,7 +20,45 @@ function control.boxPlan(slots)
   return moves
 end
 function control.boxIconID(image)
-  if type(image)~="string" or not Data.Species.swamp_demon then return end
+  if type(image)~="string" or not Data.Species then return end
+  if not control.boxAtlas then
+    local icons={}
+    for id,s in pairs(Data.Species) do
+      local sources={[plain(id)]=true}
+      for form in pairs(s.forms or {}) do sources[plain(tostring(form):match("^[^_]+") or "")]=true end
+      for key in pairs(sources) do
+        if key~="" then
+          if icons[key] and icons[key]~=id then icons[key]=false
+          elseif icons[key]==nil then icons[key]=id end
+        end
+      end
+    end
+    local index={}
+    pcall(function()
+      for _,mod in ipairs(game.ReplicatedStorage.AventuraAnime.Sprites:GetChildren()) do
+        local id=icons[plain(mod.Name)]
+        if id and mod:IsA("ModuleScript") then
+          local ok,a=pcall(require,mod)
+          if ok and type(a)=="table" then
+            for stage,entry in pairs(a.stages or {}) do
+              if stage==a.base or (Data.Species[id].forms or {})[stage] then
+                for _,side in pairs(entry.sides or {}) do
+                  local rect=side.icon
+                  if rect then
+                    local sig=tostring(side.image or a.image)..":"..rect[1]..", "..rect[2]
+                    if index[sig]==nil then index[sig]=id elseif index[sig]~=id then index[sig]=false end
+                  end
+                end
+              end
+            end
+          end
+        end
+      end
+    end)
+    control.boxAtlas=index
+  end
+  if control.boxAtlas[image] then return control.boxAtlas[image] end
+  if not Data.Species.swamp_demon then return end
   if image:match("^rbxassetid://85241110043737:10,%s*3$") then return "swamp_demon" end
 end
 function control.pcTools(valid)
@@ -34,6 +72,10 @@ function control.pcTools(valid)
   local function tap(b,delay)
     check()
     assert(b and ready(b) and (b:IsDescendantOf(pc) or b:IsDescendantOf(m.Resumo)),"PC control unavailable")
+    local summary=b.Name=="Resumo" and b:IsDescendantOf(get("Detalhe"))
+    if not summary and control.buttonAction(b) then task.wait(delay or .32) check() return end
+    assert(summary or control.focused(),"PC button needs Roblox focus")
+    local input=summary and game:GetService("VirtualInputManager") or VIM
     local xy=b.AbsolutePosition+b.AbsoluteSize*.5
     assert(control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))=="clear","PC control covered")
     xy=xy+GuiService:GetGuiInset()
@@ -41,8 +83,8 @@ function control.pcTools(valid)
     task.wait(.06) check()
     assert(ready(b),"PC changed")
     assert(not control.pointerBusy(),"Pointer busy")
-    VIM:SendMouseButtonEvent(xy.X,xy.Y,0,true,game,0)
-    task.wait(.07) VIM:SendMouseButtonEvent(xy.X,xy.Y,0,false,game,0) task.wait(delay or .32) check()
+    input:SendMouseButtonEvent(xy.X,xy.Y,0,true,game,0)
+    task.wait(.07) input:SendMouseButtonEvent(xy.X,xy.Y,0,false,game,0) task.wait(delay or .32) check()
   end
   local function back()
     check() VIM:SendKeyEvent(true,Enum.KeyCode.X,false,game) task.wait(.07) VIM:SendKeyEvent(false,Enum.KeyCode.X,false,game) task.wait(.35) check()
@@ -98,14 +140,17 @@ function control.pcTools(valid)
   end
   return get,tap,back,page,go,holding,slot,identify
 end
-function control.pcStats(id,get,tap,back)
+function control.pcStats(id,get,tap,back,icon)
   local function find(root,name,parent)
     for _,v in ipairs(root:GetDescendants()) do
       if v:IsA("GuiButton") and v.Parent.Name==parent and visible(v) and battleName(letters(v))==name then return v end
     end
   end
   tap(get("Detalhe"):FindFirstChild("Resumo",true),.5)
-  local board=getCanvas().Menu.Resumo.Prancha
+  local summary=getCanvas().Menu:WaitForChild("Resumo",2)
+  assert(summary and visible(summary),"Summary did not open")
+  local board=summary:WaitForChild("Prancha",2)
+  assert(board,"Summary panel missing")
   local data=board.Conteudo
   tap(find(data,"stats","Conteudo"))
   if not find(data,"basic","Aba") then tap(find(data,"advanced","Aba")) end
@@ -117,6 +162,7 @@ function control.pcStats(id,get,tap,back)
       if control.collectID(s)==id then matched=true end
     elseif v:IsA("ImageLabel") and visible(v) and v.ImageRectOffset and v:FindFirstAncestor("Cartao") then
       if control.boxIconID(v.Image..":"..tostring(v.ImageRectOffset))==id then matched=true end
+      if icon and control.boxIconID(icon)==id and v.Image==icon:match("^(rbxassetid://%d+):") then matched=true end
     end
   end
   assert(matched,"Check Summary identity")
@@ -172,11 +218,16 @@ function control.organizePC(valid,inspect,resume)
           items[i]={index=i,group=id,image=image}
         end
         if id and (inspect==true or inspect==id) then
-          local r=control.pcStats(id,get,tap,back)
+          show("Box "..n.." / Slot "..((i-1)%30+1).." / "..id)
+          if holding() then back() end
+          assert(not holding(),"Cancel the selection before Summary")
+          local r=control.pcStats(id,get,tap,back,image)
           r.slot=i
+          r.totalIV=0
+          for _,value in pairs(r.iv) do r.totalIV=r.totalIV+value end
           matchup.history:event("box_iv",r)
           log("Box "..n.." / "..id.." / "..r.maxIVs.." perfect IVs")
-          if not best or r.maxIVs>best.maxIVs then best=r end
+          if not best or r.maxIVs>best.maxIVs or (r.maxIVs==best.maxIVs and r.totalIV>best.totalIV) then best=r end
         end
         if holding() then back() end
         assert(not holding())
@@ -191,7 +242,7 @@ function control.organizePC(valid,inspect,resume)
       back()
       assert(not visible(getCanvas().Menu:FindFirstChild("BoxPC")),"Close PC first")
     end
-    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(skipped>0 and (" / "..skipped.." unidentified") or "")..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
+    return best.foe.." / "..best.maxIVs.."/6 perfect / "..best.totalIV.."/186 / B"..math.ceil(best.slot/30).." #"..((best.slot-1)%30+1)..(skipped>0 and (" / "..skipped.." unidentified") or "")..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
   end
   local moves=control.boxPlan(items)
   for n,m in ipairs(moves) do
@@ -224,7 +275,7 @@ function control.requestOrganize(inspect,resume)
     control.sorting=nil
     if not alive then return end
     frame.Visible=was
-    local msg=ok and (inspect and n or ("Boxes organized / "..n.." moves")) or ("PC stopped / "..tostring(n):sub(-70))
+    local msg=ok and (inspect and n or ("Boxes organized / "..n.." moves")) or ("PC / "..(tostring(n):match(":%d+: (.+)$") or tostring(n)):sub(1,48))
     show(msg) log(msg)
     if ok and again and resume and epoch==token and control.targetPick==inspect and resume==control.areaPick then
       control.beginHunt(false)

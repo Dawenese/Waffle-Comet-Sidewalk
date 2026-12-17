@@ -16,7 +16,12 @@ do
   local keys,buttons={},{}
   VIM={
     SendKeyEvent=function(_,down,key,...)
-      if down and not control.focused() or not down and not keys[key] then return end
+      if down and not control.focused() then
+        if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
+        local name=key.Name
+        if not ({W=true,A=true,S=true,D=true,E=true,B=true,F=true,X=true})[name] then return end
+      end
+      if not down and not keys[key] then return end
       keys[key]=down or nil
       raw:SendKeyEvent(down,key,...)
     end,

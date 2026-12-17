@@ -50,7 +50,8 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
             -- Completed story strips remain in the static map. Try ordinary walking
             -- across known strips only when the unobstructed road search fails.
             if mission and mission==control.travelWalk and allowTrainers and group=="triggers" and (
-              (md.name=="route11" and (o.id=="r11_zenitsu_medo" or o.id=="r11_sope"))
+              (md.name=="route03" and o.id=="nt_oro_r03")
+              or (md.name=="route11" and (o.id=="r11_zenitsu_medo" or o.id=="r11_sope"))
               or (md.name=="konoha" and o.id=="konoha_leste")
               or (md.name=="glicinias" and (o.id=="glic_portao" or o.id=="ondas_portao"))
               or (md.name=="tsukimi_b2f" and o.id=="kabuto_gate")) then story=true end
@@ -123,11 +124,11 @@ local function onMap(name)
     return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
 end
 local function key(k,time,check)
-    if not control.focused() or not allowed() or not check() then return false end
+    if not allowed() or not check() then return false end
     local release=control.key(k)
     local ok,err=pcall(function()
         local untilTime=os.clock()+time
-        repeat task.wait() until os.clock()>=untilTime or not control.focused() or not allowed() or not check()
+        repeat task.wait() until os.clock()>=untilTime or not allowed() or not check()
     end)
     release()
     if not ok then error(err) end

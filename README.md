@@ -16,6 +16,11 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.10
+
+- Walking and supported battle buttons work in the background. The PC scan uses an in-game virtual click for Summary and releases the Move selection before reading IVs.
+- Route 03 can cross the story trigger on the way to Wisteria Village. Box scans check portraits, show slot progress and rank by perfect IV count, then total IVs.
+
 ## Version 8.2.9
 
 - Dex shows your current area, hunt target and local missing species. Starting ordinary Farm clears stale hunt state. Zone Travel can route through Centers for 5,000 coins.

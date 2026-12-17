@@ -9,15 +9,6 @@ local loopConn=RunService.Heartbeat:Connect(function()
     show("Player changed. Reload to sync the new Dex.")
     return
   end
-  if enabled and not control.focused() then
-    local c=getCanvas()
-    local battle=c and c:FindFirstChild("Battle")
-    if not (battle and (visible(battle:FindFirstChild("Batalha")) or control.raid(battle))) then
-      control.stall=nil
-      show("Background / waiting for Roblox focus")
-      return
-    end
-  end
   if (enabled or control.purchaseHold or control.dexScanning) and control.purchaseStep() then return end
   if control.dexScanning then return end
   if os.clock()>=(control.maintenanceAt or 0) then
