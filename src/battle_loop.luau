@@ -228,6 +228,14 @@ local function step()
   end
   if kind=="checkSwitch" then
     if not turn or (not turn.spent and not prefs.emergency) or not control.guard() or control.capture or not b:FindFirstChild("ui_back",true) then return end
+    if turn.spent then
+      local seen=control.noDamage
+      local opponent=turn.foe.origin or turn.foe
+      if not seen or seen.hud~=turn.hud or seen.foe~=opponent then
+        seen={hud=turn.hud,foe=opponent,ids={}} control.noDamage=seen
+      end
+      seen.ids[turn.id]=true
+    end
     control.switchCheck=turn
   end
   if kind=="rescue" then

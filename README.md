@@ -16,6 +16,13 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.3
+
+- Dex Hunter can use Center portals to Wisteria and Karakura for disconnected routes or to save more than six hops. **Each confirmed transfer spends 5,000 in-game coins.** Automatic hunts skip Hosu streets, check for stalled movement after 12 seconds, and switch areas after 60 seconds of walking without encounters. Some story paths still require progression.
+- Enable **Auto Catch** before starting a hunt to include owned wild Alphas, Shinies and Shiny Alphas during travel and farming. They get orbs only, even at full HP. Patience can repeat until caught or depleted. Supreme Orbs are excluded.
+- Battle switches when no damaging attack can connect. In wild battles it can save the last three PP when an equally accurate alternative has repeated one-shot results or a large estimated damage margin. Enemy Intel shows base EV rewards for identified forms. Equipment bonuses are excluded.
+- The panel temporarily clears covered team selections. Dex Hunter checks the lane again after Box delivery.
+
 ## Version 8.2.2
 
 - **Dex > Auto hunt missing** scans your Caught pages when needed and goes back for skipped entries. Counts group evolutions by species line and exclude unnumbered legacy entries. Some species have no verified wild route.

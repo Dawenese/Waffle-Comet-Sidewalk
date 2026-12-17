@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.2
+-- Animemon Auto Battle v8.2.3
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.2"
+  local version="8.2.3"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -342,7 +342,7 @@ do
     Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to four eligible orbs per missing wild species. F8 pauses.",
     Watchdog="After a minute without progress, recheck twice. Pause after three minutes. Never answers prompts or starts a paused job.",
     Unique="Collect missing wild species. Lightning first, then Marine for Water or Haki. Never releases heroes or uses Supreme Orbs.",
-    CatchMode="Try to catch rare enemies with the selected orb. Attacks can still knock them out.",
+    CatchMode="Use orbs only on wild Alphas, Shinies and Shiny Alphas, including duplicates. Never use Supreme.",
     RareStop="Pause on Alpha, Shiny or both. Auto Catch must be off for manual takeover.",
     CycleEnemy="Switch the opponent shown in Intel during multi-enemy battles.",
     Clear="Clear the on-screen activity list. Saved battle logs stay on disk.",
@@ -1233,10 +1233,10 @@ function matchup.indexDex()
       local function add(k,f)
         local name=translate(f.name or s.name)
         local p={name=s.name.."@"..tostring(k),formId=k,origin=s,types=f.types or s.types,
-          base=f.base or s.base,passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
+          base=f.base or s.base,ev=f.ev or (f==s and s.ev or nil),passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
         labels[p]=name profiles[f]=p
         if f~=s then alias(name,p) alias(f.name,p) alias(k,p) alias(baseName..name,p) alias(s.name..(f.name or ""),p) end
-        catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,base=p.base,abilities=p.abilities,passive=p.passive}
+        catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,ev=p.ev,base=p.base,abilities=p.abilities,passive=p.passive}
       end
       add("base",s)
       for k,f in pairs(s.forms or {}) do add(k,f) end
@@ -1265,10 +1265,21 @@ function matchup.chart(s,kind)
   local ok,n=pcall(Data.effectiveness,kind,s.types)
   if ok and type(n)=="number" then return n end
 end
+-- EVs are base rewards for defeating this specific form, never defensive stats.
+function matchup.evText(ev)
+  if type(ev)~="table" then return end
+  local parts={}
+  for _,r in ipairs({{"hp","HP"},{"atk","Atk"},{"def","Def"},{"spa","Sp.Atk"},{"spd","Sp.Def"},{"spe","Speed"}}) do
+    local n=tonumber(ev[r[1]])
+    if n and n>0 then table.insert(parts,"+"..n.." "..r[2]) end
+  end
+  if #parts>0 then return table.concat(parts,"  ") end
+end
 function matchup.describe(s)
   if not s then return end
   return {name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
     species=s.origin and s.origin.name or s.name,dexNo=s.dexNo,types=s.types,base=s.base,
+    ev=(s.formId or not next(s.forms or {})) and s.ev or nil,
     abilities=s.abilities,passive=s.passive,uncertain=not s.formId and next(s.forms or {})~=nil}
 end
 -- Only compare portraits inside the named species' own atlas.
@@ -3109,6 +3120,34 @@ function matchup.prefer(a,b)
   return a.hit>b.hit
 end
 -- A repeatable KO can be safer than a stronger move with a miss chance.
+function matchup.saveCoverage(best,options,t)
+  local h=matchup.history
+  if not best or not matchup.direct(best) or best.pp>3 or not h.enabled or h.mode~="wild"
+    or control.capture or t.capture or t.duo or t.defense or t.noisy or t.enemy~=1
+    or not t.key or not t.foe or not t.foe.name or not t.enemyLevel or t.enemyLevel<=0
+    or not t.hp or t.hp<=.35 or (t.loss and t.loss*1.4>=t.hp) then return end
+  local winner
+  for _,o in ipairs(options) do
+    if o~=best and matchup.direct(o) and o.pp>=6 and o.effective>=1 and not o.previewOnly
+      and o.m.cat~="sta" and (o.dodge or 0)==0 and matchup.priority(o)>=matchup.priority(best)
+      and matchup.hitAccuracy(o.m)>=matchup.hitAccuracy(best.m) and t.missed~=o.id
+      and not (t.previous==o.id and t.dealt and t.dealt<1) then
+      local row=h.finishes[h:key(t,o)]
+      local proven=row and row.n>=3 and row.wins==row.n
+      local huge=t.level and t.foe.base and t.foe.base.hp and t.level>=t.enemyLevel*2
+        and math.min(o.rank,o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/t.enemyLevel
+          >=3*((2*t.foe.base.hp+30)*t.enemyLevel/100+t.enemyLevel+10)
+      if proven or (huge and (not row or row.wins==row.n)) then
+        local v={o=o,pp=o.pp,hit=o.rank,acc=matchup.hitAccuracy(o.m),proof=proven and row.n or 0}
+        if not winner or (v.proof>0 and winner.proof==0) or
+          ((v.proof>0)==(winner.proof>0) and matchup.prefer(v,winner)) then winner=v end
+      end
+    end
+  end
+  if winner then
+    return winner.o,"save last "..best.pp.." PP | "..(winner.proof>0 and winner.proof.." observed KOs" or "large KO margin")
+  end
+end
 function matchup.accurateKO(best,options,t)
   local h=matchup.history
   if not h.enabled or control.capture or t.capture or t.duo or t.defense or t.noisy
@@ -3729,7 +3768,8 @@ function control.collectionOrb(cap,rows)
   if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
   if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
   if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
-  return available("orbe_haki") or (n>0 and available("orbe_paciencia") or nil)
+  if cap.priority and prefs.orb and prefs.orb~="orbe_relampago" and prefs.orb~="orbe_paciencia" and available(prefs.orb) then return prefs.orb end
+  return available("orbe_haki") or ((n>0 or cap.priority) and available("orbe_paciencia") or nil)
 end
 function control.throwLimit(cap)
   return cap.unique and math.huge or 3
@@ -3753,6 +3793,16 @@ function control.storeCatch(c)
   if not v then
     if not visible(d:FindFirstChild("Escolha")) or not control.storageOption(d.Escolha) then return end
     v={id="wild catch",at=os.clock()} control.justCaught=v
+  end
+  if v.sent and not control.capture then
+    local dialogue=d:FindFirstChild("Dialogo")
+    if not visible(dialogue and dialogue:FindFirstChild("Caixa")) then
+      control.justCaught=nil
+      if control.farm and control.hunt and not control.returning then
+        control.lane=nil control.stalls=0 control.retryAt=os.clock()+.45
+      end
+      return
+    end
   end
   if os.clock()-v.at>22 then
     control.justCaught=nil control.captureStop("Box delivery unverified. Check team.") return true
@@ -3796,25 +3846,28 @@ function control.storeCatch(c)
       return true
     end
   end
-  if not control.capture and not visible(box) and v.sent then control.justCaught=nil return end
   if not control.capture then return true end
 end
 function control.collectWild(scene,foe,rare)
   if matchup.history and matchup.history.scene==scene and matchup.history.mode=="trainer" then return end
   local u=control.collection
   local id=control.collectID(foe)
-  if not u.ready or not id then return "Check Dex or wild identity" end
-  if control.travel and control.travel.inspect then
-    if rare then return "Rare on Center trip. Review manually." end
-    return
-  end
-  if control.hunt and (not control.farm or control.returning or
-      control.batch and control.batch.target and control.batch.target~=id) then
-    if rare then return "Rare outside hunt target. Review manually." end
-    return
+  local priority=rare and prefs.autoCatch and not control.rift
+  if not id or (not u.ready and not priority) then return "Check Dex or wild identity" end
+  if not priority then
+    if control.travel and control.travel.inspect then
+      if rare then return "Rare on Center trip. Review manually." end
+      return
+    end
+    if control.hunt and (not control.farm or control.returning or
+        control.batch and control.batch.target and control.batch.target~=id) then
+      if rare then return "Rare outside hunt target. Review manually." end
+      return
+    end
   end
   local batch=control.batch and control.farm and control.hunt and control.hunt.weights[id]
-  if u.owned[id] and not batch then
+    and (not control.batch.target or control.batch.target==id) and not control.returning
+  if u.owned[id] and not batch and not priority then
     if rare then return "Already owned "..rare..". Review manually." end
     return
   end
@@ -3823,6 +3876,7 @@ function control.collectWild(scene,foe,rare)
   control.capture={scene=scene,rare=rare or "New species",unique=id,wild=true,water=water}
   local hud=scene and scene.FindFirstChild and scene:FindFirstChild("HUD")
   local cap=control.capture
+  cap.priority=not not priority
   cap.batch=not not batch
   cap.level=hud and matchup.stats(hud:FindFirstChild("foeBox"))
   if workspace and workspace.GetChildren then
@@ -3835,12 +3889,12 @@ function control.collectWild(scene,foe,rare)
       end
     end
   end
-  if control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+  if not priority and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
     control.capture=nil
     return "Outside hunt zone. Check location"
   end
   pending=nil
-  log((batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
+  log((priority and rare.." catch: " or batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
 end
 function control.catchHP(scene)
   local hud=scene and scene:FindFirstChild("HUD")
@@ -3854,8 +3908,11 @@ function control.catchHP(scene)
   local cap=control.capture
   if cap and cap.unique then
     local _,foe,actual,team=matchup.read()
-    if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique
-      or not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
+    if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique then return end
+    if cap.priority then
+      if not prefs.autoCatch or not (shiny or alpha) or control.wildScene~=scene or control.rift
+        or (matchup.history.scene==scene and matchup.history.mode=="trainer") then return end
+    elseif not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
   elseif not shiny and not alpha then return end
   return matchup.health(box)
 end
@@ -4050,7 +4107,7 @@ function control.catchAction(d,cap)
   if (cap.throws or 0)>=control.throwLimit(cap) then return control.captureStop("Throw limit reached. Review catch.") end
   for _,b in ipairs(buttons(a)) do
     if ready(b) and b:FindFirstChild("menu_bag",true) then
-      return b,cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"
+      return b,cap.priority and cap.rare..". Open bag" or cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"
     end
   end
   return nil,"Waiting for capture controls"
@@ -4087,13 +4144,14 @@ end
 function control.spentPlan(t,slots)
   if control.capture or control.ev or t.duo or not t.hud or t.hud.Name=="RaidHUD" or not t.key
     or not t.enemyLevel or not t.enemy or not t.foe or #slots~=4 then return end
-  local spent=false
+  local spent,blocked=false,false
   for _,o in ipairs(slots) do
     if o.pp==0 then spent=true
+    elseif o.cursed or o.factor==0 or o.effective==0 or o.excluded=="immune" then blocked=true
     elseif not o.m or o.m.cat~="sta" or o.m.fakeOut then return end
   end
-  if spent then
-    return {spent=true,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
+  if spent or blocked then
+    return {spent=true,blocked=blocked,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
   end
 end
 function control.rescuePlan()
@@ -4364,7 +4422,7 @@ local function choose(d)
       if check then
         for _,b in ipairs(buttons(g)) do
           if ready(b) and b:FindFirstChild("ui_back",true) then
-            return b,check.spent and "No attack PP. Check reserves" or "All attacks resisted. Check reserves","checkSwitch",nil,nil,check
+            return b,check.blocked and "No damaging move available. Check reserves" or check.spent and "No attack PP. Check reserves" or "All attacks resisted. Check reserves","checkSwitch",nil,nil,check
           end
         end
       end
@@ -4381,6 +4439,13 @@ local function choose(d)
         pick=sure
         pick.reason=(pick.reason or "").." | "..why
       elseif not control.ev then pick=matchup.tactics(pick,options,turn) end
+      if not control.ev and not team then
+        local spare,why=matchup.saveCoverage(pick,options,turn)
+        if spare then
+          spare.reason=(spare.reason or "").." | "..why
+          pick=spare
+        end
+      end
     end
     if pick then
       turn.id,turn.pp,turn.damage=pick.id,pick.pp,pick.rank>0 and pick.m~=nil
@@ -4404,7 +4469,7 @@ local function choose(d)
     if rescue then
       for _,b in ipairs(buttons(a)) do
         if ready(b) and b:FindFirstChild("menu_team",true) then
-          return b,rescue.spent and "Out of attack PP. Switch" or rescue.resisted and "Check stronger coverage" or "Emergency: check healthy reserves","rescue",nil,nil,rescue
+          return b,rescue.blocked and "Switch for damage" or rescue.spent and "Out of attack PP. Switch" or rescue.resisted and "Check stronger coverage" or "Emergency: check healthy reserves","rescue",nil,nil,rescue
         end
       end
       if rescue.spent then return nil,"Waiting for Team button" end
@@ -4786,6 +4851,17 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
       end
     end
     local ban={}
+    -- A butterfly interaction can remove the two marked bushes. Only attempt
+    -- ordinary walking through the marked opening. A bump still bans the tile.
+    local gardenGate
+    if mission and mission==control.travelWalk and control.travel and control.travel.hunt
+      and md.name=="jardim_4div" and allowTrainers and allowGrass then
+      for _,v in ipairs(md.signs or {}) do
+        if v.id=="jd_moitas" and v.hideIf=="jd_borboleta" and v.x==26 and v.y==7 then
+          gardenGate=index(v.x,v.y)
+        end
+      end
+    end
     if mission and mission==control.travelWalk and md.name=="route10" and md.zones then
       for i=1,#md.zones do if md.zones:sub(i,i)=="B" and not allowTrainers then ban[i]=true end end
     end
@@ -4827,6 +4903,11 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               and (group=="triggers" or group=="npcs") then story=true end
             if mission and mission==control.travelWalk and md.name=="karakura" and group=="triggers"
               and (o.id=="k_a1" or o.id=="k10_ren" or o.id=="k10_gojo") then story=true end
+            -- Last resort for Dex travel only. Old actors can disappear after quests.
+            -- Never cross solid tiles, disabled exits, or a tile that stopped this walk.
+            if mission and mission==control.travelWalk and control.travel and control.travel.hunt
+              and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
+              and o.id and o.id~="link_portal" then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -4839,7 +4920,7 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               and (not grass or n==goal or grass:sub(n,n)=="0")
               and (math.abs(n-k)==w or math.floor((n-1)/w)==math.floor((k-1)/w))
               -- Hosu's north road opens after the story even though the catalog still shows a barrier.
-              and (md.solid:sub(n,n)=="0" or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))
+              and (md.solid:sub(n,n)=="0" or n==gardenGate or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))
                 or (mission and mission==control.travelWalk and md.name=="glicinias" and sz<=1 and (n==index(9,2) or n==index(10,2)))) then
                 q[#q+1]=n
                 from[n]=k
@@ -5453,7 +5534,7 @@ local function pickReserve(c,team)
     if not rescue or os.clock()-rescue.at<.85 then return end
     if rescue.spent then
       control.rescue=nil enable(false) gui.Enabled=true
-      show("No available attacker / check Team") log("Out of attack PP. Check Team.")
+      show("No available attacker / check Team") log("No usable damage. Check Team.")
       return
     end
     if rescue.trainer then control.declined=rescue.choice end
@@ -5474,6 +5555,10 @@ local function pickReserve(c,team)
   if not send and not rescue then return end
   local active={}
   if rescue then active[rescue.id]=true end
+  local seen=control.noDamage
+  if rescue and rescue.spent and seen and seen.hud==hud and rescue.foe and seen.foe==(rescue.foe.origin or rescue.foe) then
+    for id in pairs(seen.ids) do active[id]=true end
+  end
   for _,v in ipairs(hud:GetChildren()) do
     if v.Name:match("^playerBox") then
       local lv,hp,cap=matchup.stats(v)
@@ -5590,7 +5675,15 @@ local function pickReserve(c,team)
   if teamPick~=target then teamPick=target teamCount=0 end
   if teamCount>=3 then if rescue then back() else show("Team choice unchanged") end return end
   local token=epoch
-  local p=target.AbsolutePosition+target.AbsoluteSize*.5+GuiService:GetGuiInset()
+  local xy=target.AbsolutePosition+target.AbsoluteSize*.5
+  if PlayerGui.GetGuiObjectsAtPosition and not control.pointerBusy() then
+    local hit=control.raidHit(target,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="panel" and frame.Visible then
+      frame.Visible=false
+      task.delay(.45,function() if alive and frame.Parent then frame.Visible=true end end)
+    elseif hit=="blocked" then show("Team button covered") return end
+  end
+  local p=xy+GuiService:GetGuiInset()
   if not control.movePointer(p.X,p.Y,target) then return false end
   task.wait(.1)
   if not alive or not enabled or epoch~=token or not ready(target) then return end
@@ -6370,7 +6463,7 @@ function control.guard()
     control.scene=nil control.readyAt=nil control.capture=nil control.wildScene=nil
     return true
   end
-  if scene~=control.scene then control.scene=scene control.readyAt=nil end
+  if scene~=control.scene then control.noDamage=nil control.scene=scene control.readyAt=nil end
   local ok,rare,known=pcall(control.scan,scene)
   if ok then
     if control.capture and control.capture.scene~=scene then
@@ -6412,11 +6505,10 @@ function control.guard()
         control.capture=nil pending=nil
         if control.rescue and control.rescue.catch then control.rescue=nil end
       end
-    elseif collecting and h.scene==scene then
-      if h.mode=="trainer" then control.wildScene=nil
-      elseif h.wild then control.wildScene=scene end
-    end
-    if collecting and control.wildScene==scene then
+    elseif h.scene==scene and h.wild then control.wildScene=scene end
+    local priority=rare and prefs.autoCatch and not control.rift
+    if priority and control.wildScene==scene and control.capture and control.capture.checking then control.capture=nil end
+    if (collecting or priority) and control.wildScene==scene then
       if known and not control.capture then
         local _,foe,hud,team=matchup.read()
         if foe and not team and hud==scene:FindFirstChild("HUD") then
@@ -6432,13 +6524,13 @@ function control.guard()
       rare=nil
     elseif collecting then
       if rare and h.mode~="trainer" then rare=nil end
-    elseif rare and not control.ev and prefs.autoCatch and not control.capture then
-      control.capture={scene=scene,rare=rare}
+    elseif priority and not control.capture then
+      control.capture={scene=scene,rare=rare,checking=true}
       pending=nil
       log(rare.." found. Checking for a wild encounter.")
     end
     if control.capture then control.capture.wild=control.wildScene==scene end
-    if not control.ev and (prefs.autoCatch or not prefs.stopRare) then rare=nil end
+    if priority or (not control.ev and (prefs.autoCatch or not prefs.stopRare)) then rare=nil end
   end
   if not ok or rare then
     enable(false)
@@ -6677,11 +6769,38 @@ do
   function control.busQuestion(dest,msg)
     return (dest=="ua" and msg=="backtoua") or (dest=="usj_fora" and msg=="totheusj")
   end
-  function control.wisteriaFare(panel)
+  local portalNames={
+    center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
+    center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
+  }
+  function control.huntRoutes(maps,origins,start,blocked)
+    local dist=control.routes(maps,origins,start,blocked)
+    local via,near={},nil
+    for id,n in pairs(dist) do
+      if id:match("^center_") and (not near or n<dist[near] or (n==dist[near] and id<near)) then near=id end
+    end
+    if near then
+      for destination in pairs(portalNames) do
+        if near~=destination and maps[destination] and origins[destination] and not (blocked and blocked["portal/"..destination]) then
+          for id,n in pairs(control.routes(maps,origins,destination,blocked)) do
+            local hops=dist[near]+1+n
+            if not dist[id] or hops+(via[id] and 0 or 6)<dist[id] then
+              via[id]={from=near,to=destination}
+              dist[id]=hops
+            end
+          end
+        end
+      end
+    end
+    return dist,via
+  end
+  function control.wisteriaFare(panel,destination)
+    local expected=portalNames[destination or "center_glicinias"]
+    if not expected then return end
     local named,pay=false,nil
     for _,v in ipairs(panel:GetDescendants()) do
       if visible(v) then
-        if v.Name=="Miolo" and letters(v)=="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67" then named=true end
+        if v.Name=="Miolo" and letters(v)==expected then named=true end
         if v:IsA("GuiButton") and ready(v) and letters(v)=="192:67,1:67,309:67,396:67,297:94,335:67,335:67,335:67" then pay=v end
       end
     end
@@ -6714,17 +6833,18 @@ do
       task.wait(.07) up() task.wait(.48)
       return true
     end
+    local destination=t.portal or "center_glicinias"
     local function transfer()
-      if visible(d:FindFirstChild("Confirmar")) or not tap(d.FastTravel:FindFirstChild("center_glicinias",true)) then return "Check Wisteria portal" end
+      if visible(d:FindFirstChild("Confirmar")) or not tap(d.FastTravel:FindFirstChild(destination,true)) then return "Check Center portal" end
       local panel=d:FindFirstChild("Confirmar")
-      if not visible(panel) then return "Check Wisteria destination" end
-      local pay=control.wisteriaFare(panel)
-      if not pay or t.paid then return "Check Wisteria fare" end
+      if not visible(panel) then return "Check Center destination" end
+      local pay=control.wisteriaFare(panel,destination)
+      if not pay or t.paid then return "Check Center fare" end
       t.paid=true
       if not tap(pay) then return "Transfer interrupted" end
       for i=1,70 do
         if not allowed() then return "Interrupted" end
-        if onMap("center_glicinias") then return "transferred" end
+        if onMap(destination) then return "transferred" end
         task.wait(.15)
       end
       return "Check transfer arrival"
@@ -6800,7 +6920,8 @@ do
       end
       return "No reachable Box PC"
     end
-    if id==t.goal and t.hunt then
+    if id==t.goal and t.hunt and not t.transfer then
+      t.edge=nil
       local pos=root.Position-origins[id]
       report("Approaching grass in "..t.title)
       return control.huntWalk(t,maps[id],math.floor(pos.X/4),math.floor(pos.Z/4),plan,walk,tile,allowed)
@@ -6949,11 +7070,13 @@ do
           t.at=os.clock()+1
         end
       elseif msg=="transferred" and t.transfer then
-        t.goal=t.transfer t.transfer=nil t.title="Itachi" t.fail=0 t.skip={} t.edge=nil t.at=os.clock()+1
-        control.travelDetail.Text="To Itachi via Route 11"
-        log("Arrived in Wisteria / continuing to Itachi")
+        t.goal=t.transfer t.transfer=nil t.title=t.hunt and t.hunt.title or "Itachi"
+        t.fail=0 t.edge=nil t.at=os.clock()+1
+        control.travelDetail.Text="To "..t.title
+        log("Center transfer confirmed / continuing to "..t.title)
       elseif t.transfer and msg and (t.paid or msg:find("^Check ")) then
         control.stopTravel(msg) log(msg)
+        if t.hunt then enable(false) show(msg) end
       elseif msg=="arrived" then
         local target=t.hunt
         t.hunt=nil
@@ -6974,27 +7097,29 @@ do
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
       elseif msg=="entered" then
-        t.steps=t.steps+1 t.fail=0
-        if t.steps>80 then control.stopTravel("Travel stopped / route loop") end
+        t.steps=t.steps+1 t.fail=0 t.edge=nil
+        if t.steps>80 then
+          local hunt=t.hunt
+          control.stopTravel("Travel stopped / route loop")
+          if hunt then
+            local skip=t.huntSkip or {}
+            skip[hunt.id.."/"..hunt.area]=true
+            control.beginHunt(true,skip)
+          end
+        end
       elseif msg~="Interrupted" then
         t.fail=t.fail+1
-        if t.fail==2 and t.edge then t.skip[t.edge]=true end
+        if t.fail==2 and t.edge then
+          t.skip[t.edge]=true
+          if t.hunt then control.huntBlocks[t.edge]=true end
+        end
         if t.fail>=4 or msg=="No open route" or msg=="No safe grass route" then
           if t.hunt then
             local skipped=t.huntSkip or {}
             skipped[t.hunt.id.."/"..t.hunt.area]=true
-            local _,places=pcall(control.zoneList)
-            if t.edge and type(places)=="table" then
-              local source=t.edge:match("^([^/]+)/")
-              local ok,maps=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.MapData) end)
-              if ok and source then
-                local origins=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN
-                local _,first=control.routes(maps,origins,source)
-                for _,z in ipairs(control.huntCache and control.huntCache.zones or {}) do
-                  if first[z.id] and source.."/"..first[z.id]==t.edge then skipped[z.id.."/"..z.area]=true end
-                end
-              end
-            end
+            -- Recompute from the actual position. Other areas behind this edge
+            -- may still be reachable through a different entrance or Center.
+            if t.edge then control.huntBlocks[t.edge]=true end
             control.stopTravel("Hunt route blocked / "..t.title)
             control.beginHunt(true,skipped)
           elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
@@ -7014,6 +7139,7 @@ function control.setFarm(on)
   if on and control.travel then control.stopTravel() end
   if on and control.rift then control.setRift(false) end
   control.stalls,control.retryAt=0,0
+  control.emptyWalk=0
   control.farm=on
   control.lane=nil control.returning=nil
   control.farmButton.Text=on and "Auto Farm: On  [F6]" or "Auto Farm: Off  [F6]"
@@ -7241,7 +7367,8 @@ function control.requestOrganize(inspect,resume)
   end)
 end
 -- Exclude NPCs, signs, trainer sightlines, story triggers, doors and exits.
--- Cave maps roll encounters on walkable floor, including designated street tables.
+-- Cave metadata can include story-only street encounters. Hosu yielded no wild
+-- battles during 37 minutes of patrol. Keep manual selection available.
 function control.wildTile(md,i)
   if (md.grass or ""):sub(i,i)=="1" then return true end
   if not md.cave or (md.grass or ""):find("1",1,true) or md.solid:sub(i,i)~="0" then return false end
@@ -7379,7 +7506,7 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
-    if z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
+    if z.id~="hosu" and z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
   for id,item in pairs(index.byId) do
@@ -7397,21 +7524,29 @@ function control.huntRank(index,owned,dist,skip)
   table.sort(list,function(a,b) return a.name<b.name or (a.name==b.name and a.id<b.id) end)
   return best,list
 end
+control.huntBlocks={}
 function control.huntData(skip)
   local a=game.ReplicatedStorage.AventuraAnime
   local maps=require(a.MapData)
   control.huntCache=control.huntCache or control.huntIndex(maps,Data.Species)
-  local dist={}
-  for _,row in ipairs(control.zoneList()) do dist[row.id]=row.n end
+  local dist,via={},{}
+  for _,row in ipairs(control.zoneList()) do
+    if row.n==0 then
+      dist,via=control.huntRoutes(maps,require(a.Client.Overworld3D).ORIGIN,row.id,control.huntBlocks)
+      break
+    end
+  end
+  for _,z in ipairs(control.huntCache.zones) do z.via=via[z.id] end
   return control.huntRank(control.huntCache,control.collection.owned,dist,skip)
 end
 function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
   local area=t.hunt.area
   local choices={}
+  t.attemptedTiles=t.attemptedTiles or {}
   for i=1,md.w*md.h do
     if control.wildTile(md,i) then
       local a=(md.zones or ""):sub(i,i)
-      if a==area or (area=="0" and a=="") then
+      if not t.attemptedTiles[i] and (a==area or (area=="0" and a=="")) then
         local u,v=(i-1)%md.w,math.floor((i-1)/md.w)
         choices[#choices+1]={x=u,z=v,d=math.abs(u-x)+math.abs(v-z)}
       end
@@ -7423,6 +7558,9 @@ function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
     if not allowed() or chestBlocked() then return "Interrupted" end
     if control.findLane(md,p.x,p.z,area) and plan(md,x,z,p.x,p.z,{}) then
       local ok,why=walk(t.goal,tile(t.goal,p.x,p.z))
+      if not ok and why~="Interrupted" and allowed() and not chestBlocked() then
+        t.attemptedTiles[p.z*md.w+p.x+1]=true
+      end
       return ok and "arrived" or why or "Path blocked"
     end
   end
@@ -7560,6 +7698,7 @@ function control.beginHunt(auto,skipped)
   if control.sorting or control.capture or matchup.history.active or control.rift or control.ev or control.moving or questBusy or chestBusy or control.purchaseHold or chestBlocked() then
     show("Wait for idle or stop the active mode") return
   end
+  if not auto then control.huntBlocks={} control.laneRetries={} end
   local ok,spot=pcall(control.huntData,skipped)
   if ok and control.areaPick then
     spot=control.areaPick
@@ -7575,7 +7714,12 @@ function control.beginHunt(auto,skipped)
   control.startTravel({id=spot.id,title=spot.title,n=spot.n,hunt=true})
   control.beforeHunt=u.active
   u.active=true control.paintCatch()
-  control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=skipped
+  control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=control.huntSkip
+  for edge in pairs(control.huntBlocks) do control.travel.skip[edge]=true end
+  if spot.via then
+    control.travel.goal=spot.via.from control.travel.transfer=spot.id control.travel.portal=spot.via.to
+    log("Hunt via "..spot.via.from.." to "..spot.via.to.." / 5,000 coins")
+  end
   if control.areaPick and (control.batchLimit or control.targetPick) then
     control.batch={limit=control.batchLimit or 1,target=control.targetPick,catches={}}
     control.batchLimit=nil
@@ -8083,6 +8227,8 @@ do
       local passive=Data.Abilities and Data.Abilities[v.passive]
       if passive and passive.name then table.insert(skills,matchup.translate(passive.name)) end
       sub.Text="Lv "..(v.level or "?").."   /   "..(v.uncertain and "Base: " or "")..table.concat(types," + ").."   /   "..v.source
+      local yield=matchup.evText(v.ev)
+      if yield and not v.uncertain then sub.Text=sub.Text.."\nBase EVs   "..yield end
       weak.Text="Weak to    "..(#v.weak>0 and table.concat(v.weak,", ") or "None confirmed")
       resist.Text="Resists / immune    "..(#v.resist>0 and table.concat(v.resist,", ") or "None confirmed")
       trait.Text="Possible ability    "..(#skills>0 and table.concat(skills," / ") or "Unknown")..
@@ -8126,7 +8272,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
-      {"8.2.2","Dex Hunter","Scans Caught pages, retries missed entries and hunts cave floors. Fights trainers and tries other areas when blocked."},
+      {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
@@ -8381,7 +8527,7 @@ do
       control.startRaidTrip()
     end)
   end
-  line("Catch",56,"Shiny & Alpha encounters","Auto Catch may knock out a target. It throws up to 3 orbs at 38% HP or below.")
+  line("Catch",56,"Shiny & Alpha encounters","Auto Catch uses orbs only, even for owned rares and encounters during travel.")
   local auto=put("Catch",button(body,"CatchMode",14,130,148,44,"",rail))
   put("Catch",control.rareButton,174,130,180,44)
   local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
@@ -8409,7 +8555,7 @@ do
     info.Position=UDim2.fromOffset(16,56)
     info.Size=UDim2.fromOffset(336,242)
     info.Visible=unique.Visible and u.active
-    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
+    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\n"..(prefs.autoCatch and "Auto Catch includes owned Alphas, Shinies and Shiny Alphas, even during travel." or "Owned rares pause for review. Enable Auto Catch before hunting to catch them.")
     unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
@@ -8432,7 +8578,7 @@ do
     auto.TextColor3=prefs.autoCatch and dark or ink
     if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
     control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
-    heading.Text="Rare capture orb"
+    heading.Text="Preferred orb after situational throws"
     grid.Text=(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose orb").."   v"
   end
   auto.MouseButton1Click:Connect(function()
@@ -8715,6 +8861,7 @@ function matchup.farmResult(h)
     if e.wins>=(e.batch or 1) then e.check=true end
   elseif e then e.check=true end
   if not control.farm or not control.lane then return end
+  if h.wild and h.mode=="wild" then control.emptyWalk=0 end
   if h.result~="loss" and (not h.wild or h.mode~="wild") then return end
   local area=control.lane
   if control.hunt and not control.areaPick and h.wild and h.mode=="wild" then
@@ -8966,6 +9113,22 @@ function control.resumeLane(lane)
   log("Farm return / "..lane.zone)
   return true
 end
+-- Count completed patrol time only. Pauses, travel, menus and combat never
+-- advance this timer. A moving avatar alone is not proof of wild encounters.
+function control.checkEmptyLane()
+  local z=control.hunt
+  if not z or not control.farm or control.returning or (control.emptyWalk or 0)<60 then return false end
+  control.emptyWalk=0
+  local reason="No wild battles in 60s / "..z.title.." "..z.area
+  log(reason)
+  if control.areaPick or control.batch then
+    enable(false) show("No encounters. Choose another lane.") return true
+  end
+  local skip=control.huntSkip or {}
+  skip[z.id.."/"..z.area]=true
+  control.beginHunt(true,skip)
+  return true
+end
 function control.runFarm()
   if control.farm and control.returning and control.lane and not control.moving and not control.travel and
     not matchup.history.active and not control.capture and not chestBlocked() and os.clock()>=(control.retryAt or 0) then
@@ -8973,6 +9136,7 @@ function control.runFarm()
   end
   if control.hunt and control.farm and not control.moving and not control.capture and not questBusy and not chestBusy and not matchup.history.active and not chestBlocked() then
     if control.justCaught then return false end
+    if control.checkEmptyLane() then return true end
     if not control.returning and not control.areaPick and (control.dryBattles or 0)>=32 then
       local z=control.hunt
       local skip=control.huntSkip or {}
@@ -9036,9 +9200,13 @@ function control.runFarm()
       control.moving=false
       return
     end
+    local walkedAt=not control.returning and control.hunt and os.clock()
     local ok,msg=pcall(nurseTrip,allowed,show,control.patrol)
     control.moving=false
     if not allowed() then return end
+    if walkedAt and ok and not msg and control.lane and not matchup.history.active then
+      control.emptyWalk=(control.emptyWalk or 0)+math.min(1.5,os.clock()-walkedAt)
+    end
     if ok and msg=="Interrupted" then control.retryAt=os.clock()+.85 return end
     if ok and (msg=="Path obstructed" or msg=="No clear route" or msg=="Walk timed out") then
       -- The character can freeze before the battle HUD mounts. Defer only walking.
@@ -9048,6 +9216,15 @@ function control.runFarm()
       if lane and control.stalls%2==0 then
         lane.goal=lane.goal==lane.left and lane.right or lane.left
       end
+      if control.stalls>=5 and control.hunt and not control.areaPick and not control.batch then
+        if chestBlocked() or matchup.history.active or control.capture then return end
+        local z=control.hunt
+        local skip=control.huntSkip or {}
+        skip[z.id.."/"..z.area]=true
+        log("Lane blocked / rerouting from "..z.title)
+        control.beginHunt(true,skip)
+        return
+      end
       if control.returning and control.stalls>=5 then
         enable(false) show("Farm paused: return path blocked") return
       end
@@ -9055,6 +9232,19 @@ function control.runFarm()
       return
     end
     control.stalls=0
+    if ok and control.hunt and not control.areaPick and not control.batch and
+       (msg=="Farm paused: left grass strip" or msg=="Farm paused: stand on a safe grass strip" or msg=="Farm paused: map changed") then
+      if chestBlocked() or matchup.history.active or control.capture then return end
+      local skip=control.huntSkip or {}
+      local z=control.hunt
+      local name=z.id.."/"..z.area
+      control.laneRetries=control.laneRetries or {}
+      control.laneRetries[name]=(control.laneRetries[name] or 0)+1
+      if control.laneRetries[name]>2 then skip[name]=true end
+      log("Replanning hunt / "..msg)
+      control.beginHunt(true,skip)
+      return
+    end
     if not ok or msg then
       enable(false)
       local reason=ok and msg or "Farm route error"
@@ -9623,6 +9813,14 @@ local function step()
   end
   if kind=="checkSwitch" then
     if not turn or (not turn.spent and not prefs.emergency) or not control.guard() or control.capture or not b:FindFirstChild("ui_back",true) then return end
+    if turn.spent then
+      local seen=control.noDamage
+      local opponent=turn.foe.origin or turn.foe
+      if not seen or seen.hud~=turn.hud or seen.foe~=opponent then
+        seen={hud=turn.hud,foe=opponent,ids={}} control.noDamage=seen
+      end
+      seen.ids[turn.id]=true
+    end
     control.switchCheck=turn
   end
   if kind=="rescue" then
@@ -9791,11 +9989,33 @@ function control.pillarStep(menu)
   return true
 end
 -- Observe actual progress rather than retries or attempted clicks.
-function control.checkStall(w,key,now)
+function control.checkStall(w,key,now,interval)
   if w.key~=key then w.key=key w.at=now w.tries=0 return end
-  if now-w.at<60 then return end
+  if now-w.at<(interval or 60) then return end
   w.at=now w.tries=w.tries+1
   return w.tries
+end
+function control.recoverHunt(n)
+  local z=control.hunt
+  if not enabled or not z or not control.farm or control.travel or control.returning or control.capture
+    or matchup.history.active or control.purchaseHold or control.moving or busy or chestBusy or questBusy
+    or chestBlocked() or GuiService.MenuIsOpen or (control.justCaught and not control.justCaught.sent) then return false end
+  control.justCaught=nil
+  pending=nil nextTick=0
+  control.stalls=0 control.retryAt=0
+  if n==1 then
+    control.lane=nil
+    log("Dex idle / rebuilding lane in "..z.title)
+    return true
+  end
+  if not control.areaPick and not control.batch then
+    local skip=control.huntSkip or {}
+    skip[z.id.."/"..z.area]=true
+    log("Dex idle / leaving "..z.title.." "..z.area)
+    control.beginHunt(true,skip)
+    return true
+  end
+  return false
 end
 function control.watchdog(c,now)
   if not enabled or prefs.watchdog==false or not c or control.purchaseHold or control.pointerBusy()
@@ -9819,9 +10039,16 @@ function control.watchdog(c,now)
   end
   local w=control.stall or {}
   control.stall=w
-  local n=control.checkStall(w,key,now)
+  local idleHunt=mode=="grass" and control.hunt and not h.active and not control.returning
+    and not control.justCaught and not chestBlocked() and not GuiService.MenuIsOpen
+  if idleHunt then key=key.."/patrol" end
+  local n=control.checkStall(w,key,now,idleHunt and 12 or 60)
   if not n then return end
+  if idleHunt and control.recoverHunt(n) then return end
   local reason=mode.." / "..tostring(status.Text)
+  if mode=="grass" and control.hunt then
+    reason=reason..(" / battle=%s blocked=%s moving=%s box=%s"):format(tostring(h.active),tostring(chestBlocked()),tostring(control.moving),tostring(control.justCaught~=nil))
+  end
   if n>=3 then
     enable(false) gui.Enabled=true
     show("Stalled: "..reason) log("Watchdog paused / "..reason)

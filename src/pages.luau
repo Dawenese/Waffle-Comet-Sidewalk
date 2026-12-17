@@ -491,6 +491,8 @@ do
       local passive=Data.Abilities and Data.Abilities[v.passive]
       if passive and passive.name then table.insert(skills,matchup.translate(passive.name)) end
       sub.Text="Lv "..(v.level or "?").."   /   "..(v.uncertain and "Base: " or "")..table.concat(types," + ").."   /   "..v.source
+      local yield=matchup.evText(v.ev)
+      if yield and not v.uncertain then sub.Text=sub.Text.."\nBase EVs   "..yield end
       weak.Text="Weak to    "..(#v.weak>0 and table.concat(v.weak,", ") or "None confirmed")
       resist.Text="Resists / immune    "..(#v.resist>0 and table.concat(v.resist,", ") or "None confirmed")
       trait.Text="Possible ability    "..(#skills>0 and table.concat(skills," / ") or "Unknown")..
@@ -534,7 +536,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
-      {"8.2.2","Dex Hunter","Scans Caught pages, retries missed entries and hunts cave floors. Fights trainers and tries other areas when blocked."},
+      {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},
       {"8.0.21","Battle matchups","Learn type matchups from repeated battle feedback. Close calls favor type advantage at equal or better accuracy. Quincy Cross now boosts super-effective scores."},
@@ -789,7 +791,7 @@ do
       control.startRaidTrip()
     end)
   end
-  line("Catch",56,"Shiny & Alpha encounters","Auto Catch may knock out a target. It throws up to 3 orbs at 38% HP or below.")
+  line("Catch",56,"Shiny & Alpha encounters","Auto Catch uses orbs only, even for owned rares and encounters during travel.")
   local auto=put("Catch",button(body,"CatchMode",14,130,148,44,"",rail))
   put("Catch",control.rareButton,174,130,180,44)
   local heading=put("Catch",label(body,"Selected",16,186,336,22,"",14,ink,bold))
@@ -817,7 +819,7 @@ do
     info.Position=UDim2.fromOffset(16,56)
     info.Size=UDim2.fromOffset(336,242)
     info.Visible=unique.Visible and u.active
-    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\nOwned species battle normally. Owned Shinies and Alphas pause for review. Evolutions count as the same species."
+    info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\n"..(prefs.autoCatch and "Auto Catch includes owned Alphas, Shinies and Shiny Alphas, even during travel." or "Owned rares pause for review. Enable Auto Catch before hunting to catch them.")
     unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
@@ -840,7 +842,7 @@ do
     auto.TextColor3=prefs.autoCatch and dark or ink
     if not prefs.autoCatch then control.rareButton.Text="Pause on rare: "..(prefs.stopRare and "On" or "Off") end
     control.rareButton.TextColor3=not prefs.autoCatch and prefs.stopRare and mint or muted
-    heading.Text="Rare capture orb"
+    heading.Text="Preferred orb after situational throws"
     grid.Text=(control.orbAllowed(prefs.orb) and Data.Items[prefs.orb].name or "Choose orb").."   v"
   end
   auto.MouseButton1Click:Connect(function()

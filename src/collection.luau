@@ -214,7 +214,8 @@ function control.requestOrganize(inspect,resume)
   end)
 end
 -- Exclude NPCs, signs, trainer sightlines, story triggers, doors and exits.
--- Cave maps roll encounters on walkable floor, including designated street tables.
+-- Cave metadata can include story-only street encounters. Hosu yielded no wild
+-- battles during 37 minutes of patrol. Keep manual selection available.
 function control.wildTile(md,i)
   if (md.grass or ""):sub(i,i)=="1" then return true end
   if not md.cave or (md.grass or ""):find("1",1,true) or md.solid:sub(i,i)~="0" then return false end
@@ -352,7 +353,7 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
-    if z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
+    if z.id~="hosu" and z.score>0 and not (skip and skip[z.id.."/"..z.area]) and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
   for id,item in pairs(index.byId) do
@@ -370,21 +371,29 @@ function control.huntRank(index,owned,dist,skip)
   table.sort(list,function(a,b) return a.name<b.name or (a.name==b.name and a.id<b.id) end)
   return best,list
 end
+control.huntBlocks={}
 function control.huntData(skip)
   local a=game.ReplicatedStorage.AventuraAnime
   local maps=require(a.MapData)
   control.huntCache=control.huntCache or control.huntIndex(maps,Data.Species)
-  local dist={}
-  for _,row in ipairs(control.zoneList()) do dist[row.id]=row.n end
+  local dist,via={},{}
+  for _,row in ipairs(control.zoneList()) do
+    if row.n==0 then
+      dist,via=control.huntRoutes(maps,require(a.Client.Overworld3D).ORIGIN,row.id,control.huntBlocks)
+      break
+    end
+  end
+  for _,z in ipairs(control.huntCache.zones) do z.via=via[z.id] end
   return control.huntRank(control.huntCache,control.collection.owned,dist,skip)
 end
 function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
   local area=t.hunt.area
   local choices={}
+  t.attemptedTiles=t.attemptedTiles or {}
   for i=1,md.w*md.h do
     if control.wildTile(md,i) then
       local a=(md.zones or ""):sub(i,i)
-      if a==area or (area=="0" and a=="") then
+      if not t.attemptedTiles[i] and (a==area or (area=="0" and a=="")) then
         local u,v=(i-1)%md.w,math.floor((i-1)/md.w)
         choices[#choices+1]={x=u,z=v,d=math.abs(u-x)+math.abs(v-z)}
       end
@@ -396,6 +405,9 @@ function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
     if not allowed() or chestBlocked() then return "Interrupted" end
     if control.findLane(md,p.x,p.z,area) and plan(md,x,z,p.x,p.z,{}) then
       local ok,why=walk(t.goal,tile(t.goal,p.x,p.z))
+      if not ok and why~="Interrupted" and allowed() and not chestBlocked() then
+        t.attemptedTiles[p.z*md.w+p.x+1]=true
+      end
       return ok and "arrived" or why or "Path blocked"
     end
   end
@@ -533,6 +545,7 @@ function control.beginHunt(auto,skipped)
   if control.sorting or control.capture or matchup.history.active or control.rift or control.ev or control.moving or questBusy or chestBusy or control.purchaseHold or chestBlocked() then
     show("Wait for idle or stop the active mode") return
   end
+  if not auto then control.huntBlocks={} control.laneRetries={} end
   local ok,spot=pcall(control.huntData,skipped)
   if ok and control.areaPick then
     spot=control.areaPick
@@ -548,7 +561,12 @@ function control.beginHunt(auto,skipped)
   control.startTravel({id=spot.id,title=spot.title,n=spot.n,hunt=true})
   control.beforeHunt=u.active
   u.active=true control.paintCatch()
-  control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=skipped
+  control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=control.huntSkip
+  for edge in pairs(control.huntBlocks) do control.travel.skip[edge]=true end
+  if spot.via then
+    control.travel.goal=spot.via.from control.travel.transfer=spot.id control.travel.portal=spot.via.to
+    log("Hunt via "..spot.via.from.." to "..spot.via.to.." / 5,000 coins")
+  end
   if control.areaPick and (control.batchLimit or control.targetPick) then
     control.batch={limit=control.batchLimit or 1,target=control.targetPick,catches={}}
     control.batchLimit=nil

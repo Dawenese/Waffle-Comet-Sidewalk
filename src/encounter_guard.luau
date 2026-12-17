@@ -204,7 +204,7 @@ function control.guard()
     control.scene=nil control.readyAt=nil control.capture=nil control.wildScene=nil
     return true
   end
-  if scene~=control.scene then control.scene=scene control.readyAt=nil end
+  if scene~=control.scene then control.noDamage=nil control.scene=scene control.readyAt=nil end
   local ok,rare,known=pcall(control.scan,scene)
   if ok then
     if control.capture and control.capture.scene~=scene then
@@ -246,11 +246,10 @@ function control.guard()
         control.capture=nil pending=nil
         if control.rescue and control.rescue.catch then control.rescue=nil end
       end
-    elseif collecting and h.scene==scene then
-      if h.mode=="trainer" then control.wildScene=nil
-      elseif h.wild then control.wildScene=scene end
-    end
-    if collecting and control.wildScene==scene then
+    elseif h.scene==scene and h.wild then control.wildScene=scene end
+    local priority=rare and prefs.autoCatch and not control.rift
+    if priority and control.wildScene==scene and control.capture and control.capture.checking then control.capture=nil end
+    if (collecting or priority) and control.wildScene==scene then
       if known and not control.capture then
         local _,foe,hud,team=matchup.read()
         if foe and not team and hud==scene:FindFirstChild("HUD") then
@@ -266,13 +265,13 @@ function control.guard()
       rare=nil
     elseif collecting then
       if rare and h.mode~="trainer" then rare=nil end
-    elseif rare and not control.ev and prefs.autoCatch and not control.capture then
-      control.capture={scene=scene,rare=rare}
+    elseif priority and not control.capture then
+      control.capture={scene=scene,rare=rare,checking=true}
       pending=nil
       log(rare.." found. Checking for a wild encounter.")
     end
     if control.capture then control.capture.wild=control.wildScene==scene end
-    if not control.ev and (prefs.autoCatch or not prefs.stopRare) then rare=nil end
+    if priority or (not control.ev and (prefs.autoCatch or not prefs.stopRare)) then rare=nil end
   end
   if not ok or rare then
     enable(false)

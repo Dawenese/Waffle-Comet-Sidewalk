@@ -22,6 +22,17 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
       end
     end
     local ban={}
+    -- A butterfly interaction can remove the two marked bushes. Only attempt
+    -- ordinary walking through the marked opening. A bump still bans the tile.
+    local gardenGate
+    if mission and mission==control.travelWalk and control.travel and control.travel.hunt
+      and md.name=="jardim_4div" and allowTrainers and allowGrass then
+      for _,v in ipairs(md.signs or {}) do
+        if v.id=="jd_moitas" and v.hideIf=="jd_borboleta" and v.x==26 and v.y==7 then
+          gardenGate=index(v.x,v.y)
+        end
+      end
+    end
     if mission and mission==control.travelWalk and md.name=="route10" and md.zones then
       for i=1,#md.zones do if md.zones:sub(i,i)=="B" and not allowTrainers then ban[i]=true end end
     end
@@ -63,6 +74,11 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               and (group=="triggers" or group=="npcs") then story=true end
             if mission and mission==control.travelWalk and md.name=="karakura" and group=="triggers"
               and (o.id=="k_a1" or o.id=="k10_ren" or o.id=="k10_gojo") then story=true end
+            -- Last resort for Dex travel only. Old actors can disappear after quests.
+            -- Never cross solid tiles, disabled exits, or a tile that stopped this walk.
+            if mission and mission==control.travelWalk and control.travel and control.travel.hunt
+              and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
+              and o.id and o.id~="link_portal" then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -75,7 +91,7 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               and (not grass or n==goal or grass:sub(n,n)=="0")
               and (math.abs(n-k)==w or math.floor((n-1)/w)==math.floor((k-1)/w))
               -- Hosu's north road opens after the story even though the catalog still shows a barrier.
-              and (md.solid:sub(n,n)=="0" or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))
+              and (md.solid:sub(n,n)=="0" or n==gardenGate or (mission and mission==control.travelWalk and md.name=="hosu" and n==index(30,5))
                 or (mission and mission==control.travelWalk and md.name=="glicinias" and sz<=1 and (n==index(9,2) or n==index(10,2)))) then
                 q[#q+1]=n
                 from[n]=k

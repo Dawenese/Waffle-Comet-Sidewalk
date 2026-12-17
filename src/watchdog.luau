@@ -1,9 +1,31 @@
 -- Observe actual progress rather than retries or attempted clicks.
-function control.checkStall(w,key,now)
+function control.checkStall(w,key,now,interval)
   if w.key~=key then w.key=key w.at=now w.tries=0 return end
-  if now-w.at<60 then return end
+  if now-w.at<(interval or 60) then return end
   w.at=now w.tries=w.tries+1
   return w.tries
+end
+function control.recoverHunt(n)
+  local z=control.hunt
+  if not enabled or not z or not control.farm or control.travel or control.returning or control.capture
+    or matchup.history.active or control.purchaseHold or control.moving or busy or chestBusy or questBusy
+    or chestBlocked() or GuiService.MenuIsOpen or (control.justCaught and not control.justCaught.sent) then return false end
+  control.justCaught=nil
+  pending=nil nextTick=0
+  control.stalls=0 control.retryAt=0
+  if n==1 then
+    control.lane=nil
+    log("Dex idle / rebuilding lane in "..z.title)
+    return true
+  end
+  if not control.areaPick and not control.batch then
+    local skip=control.huntSkip or {}
+    skip[z.id.."/"..z.area]=true
+    log("Dex idle / leaving "..z.title.." "..z.area)
+    control.beginHunt(true,skip)
+    return true
+  end
+  return false
 end
 function control.watchdog(c,now)
   if not enabled or prefs.watchdog==false or not c or control.purchaseHold or control.pointerBusy()
@@ -27,9 +49,16 @@ function control.watchdog(c,now)
   end
   local w=control.stall or {}
   control.stall=w
-  local n=control.checkStall(w,key,now)
+  local idleHunt=mode=="grass" and control.hunt and not h.active and not control.returning
+    and not control.justCaught and not chestBlocked() and not GuiService.MenuIsOpen
+  if idleHunt then key=key.."/patrol" end
+  local n=control.checkStall(w,key,now,idleHunt and 12 or 60)
   if not n then return end
+  if idleHunt and control.recoverHunt(n) then return end
   local reason=mode.." / "..tostring(status.Text)
+  if mode=="grass" and control.hunt then
+    reason=reason..(" / battle=%s blocked=%s moving=%s box=%s"):format(tostring(h.active),tostring(chestBlocked()),tostring(control.moving),tostring(control.justCaught~=nil))
+  end
   if n>=3 then
     enable(false) gui.Enabled=true
     show("Stalled: "..reason) log("Watchdog paused / "..reason)

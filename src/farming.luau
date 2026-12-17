@@ -103,6 +103,7 @@ function matchup.farmResult(h)
     if e.wins>=(e.batch or 1) then e.check=true end
   elseif e then e.check=true end
   if not control.farm or not control.lane then return end
+  if h.wild and h.mode=="wild" then control.emptyWalk=0 end
   if h.result~="loss" and (not h.wild or h.mode~="wild") then return end
   local area=control.lane
   if control.hunt and not control.areaPick and h.wild and h.mode=="wild" then
@@ -354,6 +355,22 @@ function control.resumeLane(lane)
   log("Farm return / "..lane.zone)
   return true
 end
+-- Count completed patrol time only. Pauses, travel, menus and combat never
+-- advance this timer. A moving avatar alone is not proof of wild encounters.
+function control.checkEmptyLane()
+  local z=control.hunt
+  if not z or not control.farm or control.returning or (control.emptyWalk or 0)<60 then return false end
+  control.emptyWalk=0
+  local reason="No wild battles in 60s / "..z.title.." "..z.area
+  log(reason)
+  if control.areaPick or control.batch then
+    enable(false) show("No encounters. Choose another lane.") return true
+  end
+  local skip=control.huntSkip or {}
+  skip[z.id.."/"..z.area]=true
+  control.beginHunt(true,skip)
+  return true
+end
 function control.runFarm()
   if control.farm and control.returning and control.lane and not control.moving and not control.travel and
     not matchup.history.active and not control.capture and not chestBlocked() and os.clock()>=(control.retryAt or 0) then
@@ -361,6 +378,7 @@ function control.runFarm()
   end
   if control.hunt and control.farm and not control.moving and not control.capture and not questBusy and not chestBusy and not matchup.history.active and not chestBlocked() then
     if control.justCaught then return false end
+    if control.checkEmptyLane() then return true end
     if not control.returning and not control.areaPick and (control.dryBattles or 0)>=32 then
       local z=control.hunt
       local skip=control.huntSkip or {}
@@ -424,9 +442,13 @@ function control.runFarm()
       control.moving=false
       return
     end
+    local walkedAt=not control.returning and control.hunt and os.clock()
     local ok,msg=pcall(nurseTrip,allowed,show,control.patrol)
     control.moving=false
     if not allowed() then return end
+    if walkedAt and ok and not msg and control.lane and not matchup.history.active then
+      control.emptyWalk=(control.emptyWalk or 0)+math.min(1.5,os.clock()-walkedAt)
+    end
     if ok and msg=="Interrupted" then control.retryAt=os.clock()+.85 return end
     if ok and (msg=="Path obstructed" or msg=="No clear route" or msg=="Walk timed out") then
       -- The character can freeze before the battle HUD mounts. Defer only walking.
@@ -436,6 +458,15 @@ function control.runFarm()
       if lane and control.stalls%2==0 then
         lane.goal=lane.goal==lane.left and lane.right or lane.left
       end
+      if control.stalls>=5 and control.hunt and not control.areaPick and not control.batch then
+        if chestBlocked() or matchup.history.active or control.capture then return end
+        local z=control.hunt
+        local skip=control.huntSkip or {}
+        skip[z.id.."/"..z.area]=true
+        log("Lane blocked / rerouting from "..z.title)
+        control.beginHunt(true,skip)
+        return
+      end
       if control.returning and control.stalls>=5 then
         enable(false) show("Farm paused: return path blocked") return
       end
@@ -443,6 +474,19 @@ function control.runFarm()
       return
     end
     control.stalls=0
+    if ok and control.hunt and not control.areaPick and not control.batch and
+       (msg=="Farm paused: left grass strip" or msg=="Farm paused: stand on a safe grass strip" or msg=="Farm paused: map changed") then
+      if chestBlocked() or matchup.history.active or control.capture then return end
+      local skip=control.huntSkip or {}
+      local z=control.hunt
+      local name=z.id.."/"..z.area
+      control.laneRetries=control.laneRetries or {}
+      control.laneRetries[name]=(control.laneRetries[name] or 0)+1
+      if control.laneRetries[name]>2 then skip[name]=true end
+      log("Replanning hunt / "..msg)
+      control.beginHunt(true,skip)
+      return
+    end
     if not ok or msg then
       enable(false)
       local reason=ok and msg or "Farm route error"

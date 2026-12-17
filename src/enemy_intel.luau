@@ -137,10 +137,10 @@ function matchup.indexDex()
       local function add(k,f)
         local name=translate(f.name or s.name)
         local p={name=s.name.."@"..tostring(k),formId=k,origin=s,types=f.types or s.types,
-          base=f.base or s.base,passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
+          base=f.base or s.base,ev=f.ev or (f==s and s.ev or nil),passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
         labels[p]=name profiles[f]=p
         if f~=s then alias(name,p) alias(f.name,p) alias(k,p) alias(baseName..name,p) alias(s.name..(f.name or ""),p) end
-        catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,base=p.base,abilities=p.abilities,passive=p.passive}
+        catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,ev=p.ev,base=p.base,abilities=p.abilities,passive=p.passive}
       end
       add("base",s)
       for k,f in pairs(s.forms or {}) do add(k,f) end
@@ -169,10 +169,21 @@ function matchup.chart(s,kind)
   local ok,n=pcall(Data.effectiveness,kind,s.types)
   if ok and type(n)=="number" then return n end
 end
+-- EVs are base rewards for defeating this specific form, never defensive stats.
+function matchup.evText(ev)
+  if type(ev)~="table" then return end
+  local parts={}
+  for _,r in ipairs({{"hp","HP"},{"atk","Atk"},{"def","Def"},{"spa","Sp.Atk"},{"spd","Sp.Def"},{"spe","Speed"}}) do
+    local n=tonumber(ev[r[1]])
+    if n and n>0 then table.insert(parts,"+"..n.." "..r[2]) end
+  end
+  if #parts>0 then return table.concat(parts,"  ") end
+end
 function matchup.describe(s)
   if not s then return end
   return {name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
     species=s.origin and s.origin.name or s.name,dexNo=s.dexNo,types=s.types,base=s.base,
+    ev=(s.formId or not next(s.forms or {})) and s.ev or nil,
     abilities=s.abilities,passive=s.passive,uncertain=not s.formId and next(s.forms or {})~=nil}
 end
 -- Only compare portraits inside the named species' own atlas.

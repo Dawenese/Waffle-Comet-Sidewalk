@@ -107,6 +107,34 @@ function matchup.prefer(a,b)
   return a.hit>b.hit
 end
 -- A repeatable KO can be safer than a stronger move with a miss chance.
+function matchup.saveCoverage(best,options,t)
+  local h=matchup.history
+  if not best or not matchup.direct(best) or best.pp>3 or not h.enabled or h.mode~="wild"
+    or control.capture or t.capture or t.duo or t.defense or t.noisy or t.enemy~=1
+    or not t.key or not t.foe or not t.foe.name or not t.enemyLevel or t.enemyLevel<=0
+    or not t.hp or t.hp<=.35 or (t.loss and t.loss*1.4>=t.hp) then return end
+  local winner
+  for _,o in ipairs(options) do
+    if o~=best and matchup.direct(o) and o.pp>=6 and o.effective>=1 and not o.previewOnly
+      and o.m.cat~="sta" and (o.dodge or 0)==0 and matchup.priority(o)>=matchup.priority(best)
+      and matchup.hitAccuracy(o.m)>=matchup.hitAccuracy(best.m) and t.missed~=o.id
+      and not (t.previous==o.id and t.dealt and t.dealt<1) then
+      local row=h.finishes[h:key(t,o)]
+      local proven=row and row.n>=3 and row.wins==row.n
+      local huge=t.level and t.foe.base and t.foe.base.hp and t.level>=t.enemyLevel*2
+        and math.min(o.rank,o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/t.enemyLevel
+          >=3*((2*t.foe.base.hp+30)*t.enemyLevel/100+t.enemyLevel+10)
+      if proven or (huge and (not row or row.wins==row.n)) then
+        local v={o=o,pp=o.pp,hit=o.rank,acc=matchup.hitAccuracy(o.m),proof=proven and row.n or 0}
+        if not winner or (v.proof>0 and winner.proof==0) or
+          ((v.proof>0)==(winner.proof>0) and matchup.prefer(v,winner)) then winner=v end
+      end
+    end
+  end
+  if winner then
+    return winner.o,"save last "..best.pp.." PP | "..(winner.proof>0 and winner.proof.." observed KOs" or "large KO margin")
+  end
+end
 function matchup.accurateKO(best,options,t)
   local h=matchup.history
   if not h.enabled or control.capture or t.capture or t.duo or t.defense or t.noisy

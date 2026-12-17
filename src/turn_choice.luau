@@ -219,7 +219,7 @@ local function choose(d)
       if check then
         for _,b in ipairs(buttons(g)) do
           if ready(b) and b:FindFirstChild("ui_back",true) then
-            return b,check.spent and "No attack PP. Check reserves" or "All attacks resisted. Check reserves","checkSwitch",nil,nil,check
+            return b,check.blocked and "No damaging move available. Check reserves" or check.spent and "No attack PP. Check reserves" or "All attacks resisted. Check reserves","checkSwitch",nil,nil,check
           end
         end
       end
@@ -236,6 +236,13 @@ local function choose(d)
         pick=sure
         pick.reason=(pick.reason or "").." | "..why
       elseif not control.ev then pick=matchup.tactics(pick,options,turn) end
+      if not control.ev and not team then
+        local spare,why=matchup.saveCoverage(pick,options,turn)
+        if spare then
+          spare.reason=(spare.reason or "").." | "..why
+          pick=spare
+        end
+      end
     end
     if pick then
       turn.id,turn.pp,turn.damage=pick.id,pick.pp,pick.rank>0 and pick.m~=nil
@@ -259,7 +266,7 @@ local function choose(d)
     if rescue then
       for _,b in ipairs(buttons(a)) do
         if ready(b) and b:FindFirstChild("menu_team",true) then
-          return b,rescue.spent and "Out of attack PP. Switch" or rescue.resisted and "Check stronger coverage" or "Emergency: check healthy reserves","rescue",nil,nil,rescue
+          return b,rescue.blocked and "Switch for damage" or rescue.spent and "Out of attack PP. Switch" or rescue.resisted and "Check stronger coverage" or "Emergency: check healthy reserves","rescue",nil,nil,rescue
         end
       end
       if rescue.spent then return nil,"Waiting for Team button" end

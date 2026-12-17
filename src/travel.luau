@@ -201,11 +201,38 @@ do
   function control.busQuestion(dest,msg)
     return (dest=="ua" and msg=="backtoua") or (dest=="usj_fora" and msg=="totheusj")
   end
-  function control.wisteriaFare(panel)
+  local portalNames={
+    center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
+    center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
+  }
+  function control.huntRoutes(maps,origins,start,blocked)
+    local dist=control.routes(maps,origins,start,blocked)
+    local via,near={},nil
+    for id,n in pairs(dist) do
+      if id:match("^center_") and (not near or n<dist[near] or (n==dist[near] and id<near)) then near=id end
+    end
+    if near then
+      for destination in pairs(portalNames) do
+        if near~=destination and maps[destination] and origins[destination] and not (blocked and blocked["portal/"..destination]) then
+          for id,n in pairs(control.routes(maps,origins,destination,blocked)) do
+            local hops=dist[near]+1+n
+            if not dist[id] or hops+(via[id] and 0 or 6)<dist[id] then
+              via[id]={from=near,to=destination}
+              dist[id]=hops
+            end
+          end
+        end
+      end
+    end
+    return dist,via
+  end
+  function control.wisteriaFare(panel,destination)
+    local expected=portalNames[destination or "center_glicinias"]
+    if not expected then return end
     local named,pay=false,nil
     for _,v in ipairs(panel:GetDescendants()) do
       if visible(v) then
-        if v.Name=="Miolo" and letters(v)=="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67" then named=true end
+        if v.Name=="Miolo" and letters(v)==expected then named=true end
         if v:IsA("GuiButton") and ready(v) and letters(v)=="192:67,1:67,309:67,396:67,297:94,335:67,335:67,335:67" then pay=v end
       end
     end
@@ -238,17 +265,18 @@ do
       task.wait(.07) up() task.wait(.48)
       return true
     end
+    local destination=t.portal or "center_glicinias"
     local function transfer()
-      if visible(d:FindFirstChild("Confirmar")) or not tap(d.FastTravel:FindFirstChild("center_glicinias",true)) then return "Check Wisteria portal" end
+      if visible(d:FindFirstChild("Confirmar")) or not tap(d.FastTravel:FindFirstChild(destination,true)) then return "Check Center portal" end
       local panel=d:FindFirstChild("Confirmar")
-      if not visible(panel) then return "Check Wisteria destination" end
-      local pay=control.wisteriaFare(panel)
-      if not pay or t.paid then return "Check Wisteria fare" end
+      if not visible(panel) then return "Check Center destination" end
+      local pay=control.wisteriaFare(panel,destination)
+      if not pay or t.paid then return "Check Center fare" end
       t.paid=true
       if not tap(pay) then return "Transfer interrupted" end
       for i=1,70 do
         if not allowed() then return "Interrupted" end
-        if onMap("center_glicinias") then return "transferred" end
+        if onMap(destination) then return "transferred" end
         task.wait(.15)
       end
       return "Check transfer arrival"
@@ -324,7 +352,8 @@ do
       end
       return "No reachable Box PC"
     end
-    if id==t.goal and t.hunt then
+    if id==t.goal and t.hunt and not t.transfer then
+      t.edge=nil
       local pos=root.Position-origins[id]
       report("Approaching grass in "..t.title)
       return control.huntWalk(t,maps[id],math.floor(pos.X/4),math.floor(pos.Z/4),plan,walk,tile,allowed)
@@ -473,11 +502,13 @@ do
           t.at=os.clock()+1
         end
       elseif msg=="transferred" and t.transfer then
-        t.goal=t.transfer t.transfer=nil t.title="Itachi" t.fail=0 t.skip={} t.edge=nil t.at=os.clock()+1
-        control.travelDetail.Text="To Itachi via Route 11"
-        log("Arrived in Wisteria / continuing to Itachi")
+        t.goal=t.transfer t.transfer=nil t.title=t.hunt and t.hunt.title or "Itachi"
+        t.fail=0 t.edge=nil t.at=os.clock()+1
+        control.travelDetail.Text="To "..t.title
+        log("Center transfer confirmed / continuing to "..t.title)
       elseif t.transfer and msg and (t.paid or msg:find("^Check ")) then
         control.stopTravel(msg) log(msg)
+        if t.hunt then enable(false) show(msg) end
       elseif msg=="arrived" then
         local target=t.hunt
         t.hunt=nil
@@ -498,27 +529,29 @@ do
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
       elseif msg=="entered" then
-        t.steps=t.steps+1 t.fail=0
-        if t.steps>80 then control.stopTravel("Travel stopped / route loop") end
+        t.steps=t.steps+1 t.fail=0 t.edge=nil
+        if t.steps>80 then
+          local hunt=t.hunt
+          control.stopTravel("Travel stopped / route loop")
+          if hunt then
+            local skip=t.huntSkip or {}
+            skip[hunt.id.."/"..hunt.area]=true
+            control.beginHunt(true,skip)
+          end
+        end
       elseif msg~="Interrupted" then
         t.fail=t.fail+1
-        if t.fail==2 and t.edge then t.skip[t.edge]=true end
+        if t.fail==2 and t.edge then
+          t.skip[t.edge]=true
+          if t.hunt then control.huntBlocks[t.edge]=true end
+        end
         if t.fail>=4 or msg=="No open route" or msg=="No safe grass route" then
           if t.hunt then
             local skipped=t.huntSkip or {}
             skipped[t.hunt.id.."/"..t.hunt.area]=true
-            local _,places=pcall(control.zoneList)
-            if t.edge and type(places)=="table" then
-              local source=t.edge:match("^([^/]+)/")
-              local ok,maps=pcall(function() return require(game.ReplicatedStorage.AventuraAnime.MapData) end)
-              if ok and source then
-                local origins=require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN
-                local _,first=control.routes(maps,origins,source)
-                for _,z in ipairs(control.huntCache and control.huntCache.zones or {}) do
-                  if first[z.id] and source.."/"..first[z.id]==t.edge then skipped[z.id.."/"..z.area]=true end
-                end
-              end
-            end
+            -- Recompute from the actual position. Other areas behind this edge
+            -- may still be reachable through a different entrance or Center.
+            if t.edge then control.huntBlocks[t.edge]=true end
             control.stopTravel("Hunt route blocked / "..t.title)
             control.beginHunt(true,skipped)
           elseif t.vendor then enable(false) show("Shop route blocked. Try a closer Center.")
@@ -538,6 +571,7 @@ function control.setFarm(on)
   if on and control.travel then control.stopTravel() end
   if on and control.rift then control.setRift(false) end
   control.stalls,control.retryAt=0,0
+  control.emptyWalk=0
   control.farm=on
   control.lane=nil control.returning=nil
   control.farmButton.Text=on and "Auto Farm: On  [F6]" or "Auto Farm: Off  [F6]"

@@ -121,7 +121,8 @@ function control.collectionOrb(cap,rows)
   if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
   if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
   if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
-  return available("orbe_haki") or (n>0 and available("orbe_paciencia") or nil)
+  if cap.priority and prefs.orb and prefs.orb~="orbe_relampago" and prefs.orb~="orbe_paciencia" and available(prefs.orb) then return prefs.orb end
+  return available("orbe_haki") or ((n>0 or cap.priority) and available("orbe_paciencia") or nil)
 end
 function control.throwLimit(cap)
   return cap.unique and math.huge or 3
@@ -145,6 +146,16 @@ function control.storeCatch(c)
   if not v then
     if not visible(d:FindFirstChild("Escolha")) or not control.storageOption(d.Escolha) then return end
     v={id="wild catch",at=os.clock()} control.justCaught=v
+  end
+  if v.sent and not control.capture then
+    local dialogue=d:FindFirstChild("Dialogo")
+    if not visible(dialogue and dialogue:FindFirstChild("Caixa")) then
+      control.justCaught=nil
+      if control.farm and control.hunt and not control.returning then
+        control.lane=nil control.stalls=0 control.retryAt=os.clock()+.45
+      end
+      return
+    end
   end
   if os.clock()-v.at>22 then
     control.justCaught=nil control.captureStop("Box delivery unverified. Check team.") return true
@@ -188,25 +199,28 @@ function control.storeCatch(c)
       return true
     end
   end
-  if not control.capture and not visible(box) and v.sent then control.justCaught=nil return end
   if not control.capture then return true end
 end
 function control.collectWild(scene,foe,rare)
   if matchup.history and matchup.history.scene==scene and matchup.history.mode=="trainer" then return end
   local u=control.collection
   local id=control.collectID(foe)
-  if not u.ready or not id then return "Check Dex or wild identity" end
-  if control.travel and control.travel.inspect then
-    if rare then return "Rare on Center trip. Review manually." end
-    return
-  end
-  if control.hunt and (not control.farm or control.returning or
-      control.batch and control.batch.target and control.batch.target~=id) then
-    if rare then return "Rare outside hunt target. Review manually." end
-    return
+  local priority=rare and prefs.autoCatch and not control.rift
+  if not id or (not u.ready and not priority) then return "Check Dex or wild identity" end
+  if not priority then
+    if control.travel and control.travel.inspect then
+      if rare then return "Rare on Center trip. Review manually." end
+      return
+    end
+    if control.hunt and (not control.farm or control.returning or
+        control.batch and control.batch.target and control.batch.target~=id) then
+      if rare then return "Rare outside hunt target. Review manually." end
+      return
+    end
   end
   local batch=control.batch and control.farm and control.hunt and control.hunt.weights[id]
-  if u.owned[id] and not batch then
+    and (not control.batch.target or control.batch.target==id) and not control.returning
+  if u.owned[id] and not batch and not priority then
     if rare then return "Already owned "..rare..". Review manually." end
     return
   end
@@ -215,6 +229,7 @@ function control.collectWild(scene,foe,rare)
   control.capture={scene=scene,rare=rare or "New species",unique=id,wild=true,water=water}
   local hud=scene and scene.FindFirstChild and scene:FindFirstChild("HUD")
   local cap=control.capture
+  cap.priority=not not priority
   cap.batch=not not batch
   cap.level=hud and matchup.stats(hud:FindFirstChild("foeBox"))
   if workspace and workspace.GetChildren then
@@ -227,12 +242,12 @@ function control.collectWild(scene,foe,rare)
       end
     end
   end
-  if control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+  if not priority and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
     control.capture=nil
     return "Outside hunt zone. Check location"
   end
   pending=nil
-  log((batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
+  log((priority and rare.." catch: " or batch and "Batch catch: " or "Missing species: ")..id.." / orbs only")
 end
 function control.catchHP(scene)
   local hud=scene and scene:FindFirstChild("HUD")
@@ -246,8 +261,11 @@ function control.catchHP(scene)
   local cap=control.capture
   if cap and cap.unique then
     local _,foe,actual,team=matchup.read()
-    if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique
-      or not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
+    if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique then return end
+    if cap.priority then
+      if not prefs.autoCatch or not (shiny or alpha) or control.wildScene~=scene or control.rift
+        or (matchup.history.scene==scene and matchup.history.mode=="trainer") then return end
+    elseif not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
   elseif not shiny and not alpha then return end
   return matchup.health(box)
 end
@@ -442,7 +460,7 @@ function control.catchAction(d,cap)
   if (cap.throws or 0)>=control.throwLimit(cap) then return control.captureStop("Throw limit reached. Review catch.") end
   for _,b in ipairs(buttons(a)) do
     if ready(b) and b:FindFirstChild("menu_bag",true) then
-      return b,cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"
+      return b,cap.priority and cap.rare..". Open bag" or cap.unique and "New species. Open bag" or "Rare in range. Open bag","bag"
     end
   end
   return nil,"Waiting for capture controls"
@@ -479,13 +497,14 @@ end
 function control.spentPlan(t,slots)
   if control.capture or control.ev or t.duo or not t.hud or t.hud.Name=="RaidHUD" or not t.key
     or not t.enemyLevel or not t.enemy or not t.foe or #slots~=4 then return end
-  local spent=false
+  local spent,blocked=false,false
   for _,o in ipairs(slots) do
     if o.pp==0 then spent=true
+    elseif o.cursed or o.factor==0 or o.effective==0 or o.excluded=="immune" then blocked=true
     elseif not o.m or o.m.cat~="sta" or o.m.fakeOut then return end
   end
-  if spent then
-    return {spent=true,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
+  if spent or blocked then
+    return {spent=true,blocked=blocked,id=t.key,hud=t.hud,foe=t.foe,level=t.enemyLevel,enemy=t.enemy,at=os.clock()}
   end
 end
 function control.rescuePlan()

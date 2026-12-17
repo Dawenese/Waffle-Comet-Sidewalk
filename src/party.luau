@@ -341,7 +341,7 @@ local function pickReserve(c,team)
     if not rescue or os.clock()-rescue.at<.85 then return end
     if rescue.spent then
       control.rescue=nil enable(false) gui.Enabled=true
-      show("No available attacker / check Team") log("Out of attack PP. Check Team.")
+      show("No available attacker / check Team") log("No usable damage. Check Team.")
       return
     end
     if rescue.trainer then control.declined=rescue.choice end
@@ -362,6 +362,10 @@ local function pickReserve(c,team)
   if not send and not rescue then return end
   local active={}
   if rescue then active[rescue.id]=true end
+  local seen=control.noDamage
+  if rescue and rescue.spent and seen and seen.hud==hud and rescue.foe and seen.foe==(rescue.foe.origin or rescue.foe) then
+    for id in pairs(seen.ids) do active[id]=true end
+  end
   for _,v in ipairs(hud:GetChildren()) do
     if v.Name:match("^playerBox") then
       local lv,hp,cap=matchup.stats(v)
@@ -478,7 +482,15 @@ local function pickReserve(c,team)
   if teamPick~=target then teamPick=target teamCount=0 end
   if teamCount>=3 then if rescue then back() else show("Team choice unchanged") end return end
   local token=epoch
-  local p=target.AbsolutePosition+target.AbsoluteSize*.5+GuiService:GetGuiInset()
+  local xy=target.AbsolutePosition+target.AbsoluteSize*.5
+  if PlayerGui.GetGuiObjectsAtPosition and not control.pointerBusy() then
+    local hit=control.raidHit(target,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="panel" and frame.Visible then
+      frame.Visible=false
+      task.delay(.45,function() if alive and frame.Parent then frame.Visible=true end end)
+    elseif hit=="blocked" then show("Team button covered") return end
+  end
+  local p=xy+GuiService:GetGuiInset()
   if not control.movePointer(p.X,p.Y,target) then return false end
   task.wait(.1)
   if not alive or not enabled or epoch~=token or not ready(target) then return end

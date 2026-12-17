@@ -55,7 +55,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.2"
+  local version="8.2.3"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -240,7 +240,7 @@ do
     Hunt="Sync Caught first. Picks reachable grass by missing encounter weight and distance. Uses up to four eligible orbs per missing wild species. F8 pauses.",
     Watchdog="After a minute without progress, recheck twice. Pause after three minutes. Never answers prompts or starts a paused job.",
     Unique="Collect missing wild species. Lightning first, then Marine for Water or Haki. Never releases heroes or uses Supreme Orbs.",
-    CatchMode="Try to catch rare enemies with the selected orb. Attacks can still knock them out.",
+    CatchMode="Use orbs only on wild Alphas, Shinies and Shiny Alphas, including duplicates. Never use Supreme.",
     RareStop="Pause on Alpha, Shiny or both. Auto Catch must be off for manual takeover.",
     CycleEnemy="Switch the opponent shown in Intel during multi-enemy battles.",
     Clear="Clear the on-screen activity list. Saved battle logs stay on disk.",
