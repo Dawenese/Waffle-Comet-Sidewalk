@@ -536,6 +536,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.5","Orb fallback","Auto Catch rechecks the bag and reuses suitable orbs when Patience runs out. Supreme remains excluded."},
       {"8.2.4","Quest gates","Dex skips repeated locked exits and retries cave paths past cleared story events."},
       {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
@@ -824,7 +825,7 @@ do
     unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
-    elseif u.active then note.Text="Patience repeats until caught or out of stock. Keeps every catch." end
+    elseif u.active then note.Text="Out of Patience? Reuses matching orbs, then Haki, Ninja and other stock. Never Supreme." end
   end
   unique.MouseButton1Click:Connect(function()
     if control.capture then show("Finish this encounter first") return end

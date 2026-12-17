@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.4
+-- Animemon Auto Battle v8.2.5
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.4"
+  local version="8.2.5"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -3757,19 +3757,39 @@ function control.collectionResult(cap,success)
     control.paintCatch()
   end
 end
--- Patience is repeatable after the first turn. Other orb types get one attempt.
+-- Preserve the opening sequence. A failed throw spends one item, not its entire stack.
 function control.collectionOrb(cap,rows)
   local n=cap.throws or 0
   local used=cap.used or {}
   local function available(id)
-    if rows[id] and (not used[id] or id=="orbe_paciencia") and control.orbAllowed(id) then return id end
+    if id and rows[id] and control.orbAllowed(id) then return id end
   end
+  local function fresh(id)
+    if id and not used[id] then return available(id) end
+  end
+  local academy=cap.level and cap.level<=20 and "orbe_academia"
+  local marine=(cap.water or cap.underwater) and "orbe_marinha"
+  local moon=cap.cave and "orbe_lunar"
+  local preferred=cap.priority and prefs.orb
   if n==0 and available("orbe_relampago") then return "orbe_relampago" end
-  if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
-  if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
-  if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
-  if cap.priority and prefs.orb and prefs.orb~="orbe_relampago" and prefs.orb~="orbe_paciencia" and available(prefs.orb) then return prefs.orb end
-  return available("orbe_haki") or ((n>0 or cap.priority) and available("orbe_paciencia") or nil)
+  local pick=fresh(academy) or fresh(marine) or fresh(moon)
+    or (preferred~="orbe_relampago" and preferred~="orbe_paciencia" and fresh(preferred))
+    or fresh("orbe_haki") or (n>0 and available("orbe_paciencia"))
+  if pick then return pick end
+  -- No Patience left: reuse matching bonus orbs, then the strongest general orb.
+  pick=available(academy) or available(marine) or available(moon)
+    or available("orbe_haki") or available("orbe_ninja") or available("orbe")
+    or available("orbe_glicinia") or available("orbe_comemorativa")
+  if pick then return pick end
+  -- Non-matching special orbs have normal base strength. Save Lightning for last.
+  local best,strength
+  for id in pairs(rows) do
+    if id~="orbe_relampago" and available(id) then
+      local power=tonumber(Data.Items[id].ball) or 1
+      if not best or power>strength or (power==strength and id<best) then best,strength=id,power end
+    end
+  end
+  return best or available("orbe_relampago")
 end
 function control.throwLimit(cap)
   return cap.unique and math.huge or 3
@@ -3968,8 +3988,7 @@ function control.readCollectionOrb(cap,rows,now)
   if now-cap.readAt<3 then return nil,"Rechecking collection orbs" end
   cap.readTurn=nil
   if not next(rows) then return nil,nil,"No eligible orbs visible. Check bag." end
-  local retry=control.collectionOrb({throws=n,level=cap.level,water=cap.water,cave=cap.cave,underwater=cap.underwater},rows)
-  return nil,nil,retry and "Suitable orb types already tried" or "No suitable orb for this turn"
+  return nil,nil,"No eligible orbs left. Supreme excluded."
 end
 function control.bagStep(bag,cap)
   local id=prefs.orb
@@ -8295,6 +8314,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.5","Orb fallback","Auto Catch rechecks the bag and reuses suitable orbs when Patience runs out. Supreme remains excluded."},
       {"8.2.4","Quest gates","Dex skips repeated locked exits and retries cave paths past cleared story events."},
       {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
@@ -8583,7 +8603,7 @@ do
     unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))
     unique.TextColor3=u.active and mint or ink
     if not u.ready then note.Text="Sync first: Menu > Dex > Entries > Caught. View every page."
-    elseif u.active then note.Text="Patience repeats until caught or out of stock. Keeps every catch." end
+    elseif u.active then note.Text="Out of Patience? Reuses matching orbs, then Haki, Ninja and other stock. Never Supreme." end
   end
   unique.MouseButton1Click:Connect(function()
     if control.capture then show("Finish this encounter first") return end
@@ -9786,7 +9806,8 @@ local function step()
       end
       if cap.unique then
         cap.used=cap.used or {}
-        if cap.used[orb] and orb~="orbe_paciencia" then control.captureStop("Orb already tried") return end
+        local stock=control.findOrbs(bag)
+        if not stock or control.collectionOrb(cap,stock)~=orb then pending=nil return end
         cap.used[orb]=true
       end
       cap.awaiting=true cap.thrown=os.clock() cap.throws=(cap.throws or 0)+1

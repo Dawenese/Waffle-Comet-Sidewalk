@@ -177,7 +177,8 @@ local function step()
       end
       if cap.unique then
         cap.used=cap.used or {}
-        if cap.used[orb] and orb~="orbe_paciencia" then control.captureStop("Orb already tried") return end
+        local stock=control.findOrbs(bag)
+        if not stock or control.collectionOrb(cap,stock)~=orb then pending=nil return end
         cap.used[orb]=true
       end
       cap.awaiting=true cap.thrown=os.clock() cap.throws=(cap.throws or 0)+1

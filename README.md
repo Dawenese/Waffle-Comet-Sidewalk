@@ -16,6 +16,10 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.5
+
+- When Patience runs out, collection and rare hunts reuse suitable orbs from the bag. They favor matching bonuses, then Haki, Ninja and ordinary stock. Lightning gets first-turn priority and is saved for last on later turns. A failed throw no longer disqualifies an entire stack. The script checks the selected item and its stock before throwing. Supreme is always excluded.
+
 ## Version 8.2.4
 
 - Automatic hunts skip a quest gate after two unsuccessful crossings with dialogue. A fresh hunt retries the gate so newly unlocked areas remain accessible. Cave routing now tries ordinary walking past cleared story events on maps without grass.

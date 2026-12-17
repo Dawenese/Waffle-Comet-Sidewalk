@@ -110,19 +110,39 @@ function control.collectionResult(cap,success)
     control.paintCatch()
   end
 end
--- Patience is repeatable after the first turn. Other orb types get one attempt.
+-- Preserve the opening sequence. A failed throw spends one item, not its entire stack.
 function control.collectionOrb(cap,rows)
   local n=cap.throws or 0
   local used=cap.used or {}
   local function available(id)
-    if rows[id] and (not used[id] or id=="orbe_paciencia") and control.orbAllowed(id) then return id end
+    if id and rows[id] and control.orbAllowed(id) then return id end
   end
+  local function fresh(id)
+    if id and not used[id] then return available(id) end
+  end
+  local academy=cap.level and cap.level<=20 and "orbe_academia"
+  local marine=(cap.water or cap.underwater) and "orbe_marinha"
+  local moon=cap.cave and "orbe_lunar"
+  local preferred=cap.priority and prefs.orb
   if n==0 and available("orbe_relampago") then return "orbe_relampago" end
-  if cap.level and cap.level<=20 and available("orbe_academia") then return "orbe_academia" end
-  if (cap.water or cap.underwater) and available("orbe_marinha") then return "orbe_marinha" end
-  if cap.cave and available("orbe_lunar") then return "orbe_lunar" end
-  if cap.priority and prefs.orb and prefs.orb~="orbe_relampago" and prefs.orb~="orbe_paciencia" and available(prefs.orb) then return prefs.orb end
-  return available("orbe_haki") or ((n>0 or cap.priority) and available("orbe_paciencia") or nil)
+  local pick=fresh(academy) or fresh(marine) or fresh(moon)
+    or (preferred~="orbe_relampago" and preferred~="orbe_paciencia" and fresh(preferred))
+    or fresh("orbe_haki") or (n>0 and available("orbe_paciencia"))
+  if pick then return pick end
+  -- No Patience left: reuse matching bonus orbs, then the strongest general orb.
+  pick=available(academy) or available(marine) or available(moon)
+    or available("orbe_haki") or available("orbe_ninja") or available("orbe")
+    or available("orbe_glicinia") or available("orbe_comemorativa")
+  if pick then return pick end
+  -- Non-matching special orbs have normal base strength. Save Lightning for last.
+  local best,strength
+  for id in pairs(rows) do
+    if id~="orbe_relampago" and available(id) then
+      local power=tonumber(Data.Items[id].ball) or 1
+      if not best or power>strength or (power==strength and id<best) then best,strength=id,power end
+    end
+  end
+  return best or available("orbe_relampago")
 end
 function control.throwLimit(cap)
   return cap.unique and math.huge or 3
@@ -321,8 +341,7 @@ function control.readCollectionOrb(cap,rows,now)
   if now-cap.readAt<3 then return nil,"Rechecking collection orbs" end
   cap.readTurn=nil
   if not next(rows) then return nil,nil,"No eligible orbs visible. Check bag." end
-  local retry=control.collectionOrb({throws=n,level=cap.level,water=cap.water,cave=cap.cave,underwater=cap.underwater},rows)
-  return nil,nil,retry and "Suitable orb types already tried" or "No suitable orb for this turn"
+  return nil,nil,"No eligible orbs left. Supreme excluded."
 end
 function control.bagStep(bag,cap)
   local id=prefs.orb
