@@ -123,11 +123,11 @@ local function onMap(name)
     return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
 end
 local function key(k,time,check)
-    if not allowed() or not check() then return false end
+    if not control.focused() or not allowed() or not check() then return false end
     local release=control.key(k)
     local ok,err=pcall(function()
         local untilTime=os.clock()+time
-        repeat task.wait() until os.clock()>=untilTime or not allowed() or not check()
+        repeat task.wait() until os.clock()>=untilTime or not control.focused() or not allowed() or not check()
     end)
     release()
     if not ok then error(err) end

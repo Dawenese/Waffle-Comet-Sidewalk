@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.8
+-- Animemon Auto Battle v8.2.9
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.8"
+  local version="8.2.9"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -466,12 +466,68 @@ end
 local nextTick=0
 -- Own only inputs sent by this script. Releasing twice is harmless.
 
+-- Do not inject a new virtual key or mouse event into an unfocused window.
+-- A held input must still be released if focus changes mid-press.
+control.windowActive=true
+function control.focused()
+  local check=isrbxactive or isgameactive
+  if type(check)=="function" then
+    local ok,active=pcall(check)
+    if ok and type(active)=="boolean" then return active end
+  end
+  return control.windowActive
+end
+do
+  local raw=VIM
+  local keys,buttons={},{}
+  VIM={
+    SendKeyEvent=function(_,down,key,...)
+      if down and not control.focused() or not down and not keys[key] then return end
+      keys[key]=down or nil
+      raw:SendKeyEvent(down,key,...)
+    end,
+    SendMouseButtonEvent=function(_,x,y,button,down,...)
+      if down and not control.focused() or not down and not buttons[button] then return end
+      buttons[button]=down or nil
+      raw:SendMouseButtonEvent(x,y,button,down,...)
+    end,
+    SendMouseMoveEvent=function(_,...)
+      if control.focused() then raw:SendMouseMoveEvent(...) end
+    end
+  }
+end
+-- Dispatch only a verified game button. Never replay a click on another signal.
+function control.buttonAction(b)
+  if type(getconnections)~="function" or not b or not b:IsA("GuiButton") or not b.Active
+    or not b:IsDescendantOf(PlayerGui) or b:IsDescendantOf(frame) or GuiService.MenuIsOpen or UIS:GetFocusedTextBox() then return false end
+  local obj=b
+  while obj and obj~=PlayerGui do
+    if obj:IsA("GuiObject") and not obj.Visible or obj:IsA("ScreenGui") and not obj.Enabled then return false end
+    obj=obj.Parent
+  end
+  if obj~=PlayerGui then return false end
+  for _,signal in ipairs({b.Activated,b.MouseButton1Click}) do
+    local ok,handlers=pcall(getconnections,signal)
+    if ok and type(handlers)=="table" and #handlers>0 then
+      local fired=false
+      for _,conn in ipairs(handlers) do
+        if conn.Enabled~=false and type(conn.Fire)=="function" then
+          if pcall(function() conn:Fire() end) then fired=true end
+        end
+      end
+      if fired then return true end
+    end
+  end
+  return false
+end
+
 -- One shared pointer. A panel press owns it until release, even outside the frame.
 function control.pointerBusy()
   return control.panelPress~=nil or os.clock()<(control.pointerUntil or 0)
 end
 function control.movePointer(x,y,target)
-  if control.pointerBusy() then return target~=nil end
+  if target then return true end
+  if not control.focused() or control.pointerBusy() then return false end
   VIM:SendMouseMoveEvent(x,y,game)
   return true
 end
@@ -519,9 +575,13 @@ do
   if UIS.InputChanged and UIS.InputEnded then
     control.pointerConnections={
       UIS.InputBegan:Connect(begin),UIS.InputChanged:Connect(move),UIS.InputEnded:Connect(finish),
-      UIS.WindowFocusReleased:Connect(control.dropPanel),
+      UIS.WindowFocusReleased:Connect(function()
+        control.windowActive=false control.dropPanel()
+        for _,release in pairs(control.held) do pcall(release) end
+      end),
       gui:GetPropertyChangedSignal("Enabled"):Connect(control.dropPanel)
     }
+    if UIS.WindowFocused then table.insert(control.pointerConnections,UIS.WindowFocused:Connect(function() control.windowActive=true end)) end
   end
 end
 function control.press(id,send)
@@ -573,6 +633,8 @@ function control.mouse(x,y,checkedText,kind,b,covered)
     pending=nil
     return function() end
   end
+  if b and control.buttonAction(b) then return function() end end
+  if not control.focused() then return function() end end
   if control.pointerBusy() or covered then return control.keyboardTap(b) end
   return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
 end
@@ -1202,12 +1264,41 @@ end
 -- Names use the small atlas, including digits in species such as Android 18.
 function matchup.speciesLabel(layer)
   local key=word(layer,digits)
-  return key and matchup.dex[key] or nil
+  return matchup.dex[key or ""] or matchup.dex[battleName(letters(layer)) or ""] or nil
 end
 function control.raid(battle)
   local hud=battle and battle:FindFirstChild("RaidHUD")
   if visible(hud) and visible(hud:FindFirstChild("Chefe")) then return hud end
 end
+-- Gen 1 expansion 02 preview. Never count preview rows as live catches or spawns.
+matchup.preview={
+  [202]={"Zoro",{"Aço"},{atk=1}},
+  [203]={"Zoro Time Skip",{"Aço","Vento"},{atk=2}},
+  [204]={"Zoro King of Hell",{"Aço","Vento"},{atk=2,def=1}},
+  [205]={"Tengen Uzui",{"Aço","Fogo"},{atk=1,spe=1}},
+  [206]={"Ichigo",{"Fantasma"},{atk=1}},
+  [207]={"Ichigo Bankai",{"Fantasma","Aço"},{spe=2}},
+  [208]={"Ichigo Vasto Lorde",{"Fantasma","Sombrio"},{hp=3}},
+  [209]={"Ichigo Mugetsu",{"Sombrio"},{spa=3}},
+  [210]={"Ichigo Fullbring Bankai",{"Aço","Lutador"},{def=3}},
+  [211]={"Ichigo True Shikai",{"Fantasma","Vento"},{spe=3}},
+  [212]={"Ichigo Horn of Salvation",{"Fantasma","Psíquico"},{spd=3}},
+  [213]={"Ichigo Crimson Chains",{"Fantasma","Aço"},{atk=3}},
+  [214]={"Tanjiro",{"Água"},{atk=1}},
+  [215]={"Tanjiro Hinokami Kagura",{"Água","Fogo"},{atk=2}},
+  [216]={"Tanjiro Sun Breathing",{"Fogo","Água"},{atk=3}},
+  [217]={"Tanjiro Demon King",{"Sombrio","Veneno"},{hp=3}},
+  [218]={"Poseidon",{"Água","Aço"},{spe=2},legendary=true},
+  [219]={"Majin Buu",{"Fada"},{hp=1}},
+  [220]={"Super Buu",{"Fada","Sombrio"},{atk=2},"Majin Buu Super"},
+  [221]={"Pure Majin Buu",{"Sombrio","Fada"},{spa=3},"Majin Buu Pure"},
+  [222]={"Piccolo",{"Dragão","Psíquico"},{spa=2}},
+  [223]={"Orange Piccolo",{"Dragão","Lutador"},{hp=1,atk=1,def=1},"Piccolo Orange"},
+  [224]={"Vegeta",{"Lutador"},{atk=1}},
+  [225]={"Super Saiyan Vegeta",{"Lutador","Elétrico"},{atk=1,spa=1},"Vegeta Super Saiyan"},
+  [226]={"Majin Vegeta",{"Lutador","Sombrio"},{atk=3},"Vegeta Majin"},
+  [227]={"Vegeta Blue Evolution",{"Lutador","Elétrico"},{spa=3}}
+}
 function matchup.indexDex()
   if matchup.dex or not Data.Species then return end
   local dex,labels,profiles,catalog={},{},{},{}
@@ -1230,16 +1321,36 @@ function matchup.indexDex()
       local baseName=translate(s.name)
       labels[s]=baseName
       alias(baseName,s) alias(s.name,s)
+      if id=="swamp_demon" then alias("Swamp Demon",s) alias("Demonio do Pantano",s) end
       local function add(k,f)
         local name=translate(f.name or s.name)
         local p={name=s.name.."@"..tostring(k),formId=k,origin=s,types=f.types or s.types,
           base=f.base or s.base,ev=f.ev or (f==s and s.ev or nil),passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
+        local row=matchup.preview[tonumber(p.dexNo)]
+        if row and (plain(name)==plain(row[1]) or (row[4] and plain(name)==plain(row[4]))) then
+          if not p.ev or (type(p.ev)=='table' and not next(p.ev)) then p.ev=row[3] end
+          if not p.types or not p.types[1] then p.types=row[2] end
+          if f~=s then
+            alias(row[1],p)
+            if row[4] then alias(row[4],p) end
+          end
+        end
         labels[p]=name profiles[f]=p
         if f~=s then alias(name,p) alias(f.name,p) alias(k,p) alias(baseName..name,p) alias(s.name..(f.name or ""),p) end
         catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,ev=p.ev,base=p.base,abilities=p.abilities,passive=p.passive}
       end
       add("base",s)
       for k,f in pairs(s.forms or {}) do add(k,f) end
+    end
+  end
+  for n,row in pairs(matchup.preview) do
+    local key=plain(row[1])
+    local alt=row[4] and plain(row[4])
+    if dex[key]==nil and (not alt or dex[alt]==nil) then
+      local p={name=row[1],title=row[1],types=row[2],ev=row[3],dexNo=n,preview=true,legendary=row.legendary}
+      labels[p]=row[1]
+      alias(row[1],p)
+      if alt then alias(row[4],p) end
     end
   end
   matchup.dex=dex matchup.labels=labels matchup.profiles=profiles matchup.catalog=catalog
@@ -1277,7 +1388,7 @@ function matchup.evText(ev)
 end
 function matchup.describe(s)
   if not s then return end
-  return {name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
+  return {preview=s.preview,legendary=s.legendary,name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
     species=s.origin and s.origin.name or s.name,dexNo=s.dexNo,types=s.types,base=s.base,
     ev=(s.formId or not next(s.forms or {})) and s.ev or nil,
     abilities=s.abilities,passive=s.passive,uncertain=not s.formId and next(s.forms or {})~=nil}
@@ -1489,7 +1600,7 @@ function matchup.bindEffects(hud,player,foe,key)
   local state=matchup.effects
   if not state or state.hud~=hud then state={hud=hud} matchup.effects=state end
   if not state.us or state.key~=key or state.us.sp~=player then
-    if state.them then state.them.ash=0 state.them.ashLife=nil end
+    if state.them then state.them.ash=0 state.them.ashLife=nil state.them.lastDirect=nil end
     state.us=matchup.newSide(player) state.key=key
   end
   if not state.them or state.them.sp~=foe then
@@ -1519,6 +1630,14 @@ function matchup.readEffect(t,text,event)
       m=action and Moves[byName[action]]
     elseif t.usedConfirmed then m=Moves[t.id] end
     if not m then return end
+    if not other and t.usedConfirmed and not t.patternCounted then
+      t.patternCounted=true
+      target.lastDirect=m.cat~="sta" and t.id or nil
+      if target.adaptLeft then
+        target.adaptLeft=target.adaptLeft-1
+        if target.adaptLeft<=0 then target.adaptType=nil target.adaptLeft=nil end
+      end
+    end
     if target.ashLife then
       target.ashLife=target.ashLife-1
       if target.ashLife<=0 then target.ash=0 target.ashLife=nil end
@@ -1531,6 +1650,10 @@ function matchup.readEffect(t,text,event)
     if m.chargeSpend and m.chargeSpend.need and s.charge>=m.chargeSpend.need then s.charge=s.charge-m.chargeSpend.need end
     if other then t.enemyAttack=m else t.ourAttack=m end
     return
+  end
+  local a=matchup.ability(state.them.sp)
+  if a and a.adapt and t.ourAttack and other and text:find("adaptedto",1,true) and text:find("-typemoves",1,true) then
+    state.them.adaptType=t.ourAttack.type state.them.adaptLeft=a.adapt.turns
   end
   if event=="enemy_miss" then t.enemyAttack=nil return end
   if event=="player_miss" then t.ourAttack=nil return end
@@ -1605,12 +1728,19 @@ function matchup.modifier(o,m,hero,foe,hits)
     if p.frost.vsPoison and r.poison then mult=mult*(1+p.frost.vsPoison) end
   end
   if p.wolfScent and r.lowered and m.cat=="fis" then mult=mult*(1+p.wolfScent) end
+  local ability=matchup.ability(foe) or {}
+  if ability.patternRead and r.lastDirect and r.lastDirect==o.id then
+    guard=math.max(guard,ability.patternRead.reduce or 0)
+  end
+  if ability.adapt and r.adaptType and r.adaptType==m.type and (r.adaptLeft or 0)>0 then
+    guard=math.max(guard,ability.adapt.reduce or 0)
+  end
   local g=q.firstContact
   if g and (not g.cat or g.cat==m.cat) and (not g.once or r.shield) then guard=math.max(guard,(g.reduce or 0)/hits) end
   if q.plates and (r.plates or 0)>0 then guard=math.max(guard,q.plates.reduce) end
   if q.rmFlow and (r.flow or 0)>0 then guard=math.max(guard,q.rmFlow.reduce) end
   if q.futureSight and not m.sureHit and m.acc~=0 then o.dodge=q.futureSight.chance/100 end
-  o.regen=q.regen
+  o.regen=q.regen or (not ability.formPassive and ability.regen) or (foe and Data.Species and Data.Species.swamp_demon and (foe.origin or foe)==Data.Species.swamp_demon and ability.regen) or nil
   o.passiveFactor=mult*(1-guard)
   return o.passiveFactor
 end
@@ -2584,6 +2714,10 @@ do
     local b=prefs.shared~=false and self.shared and self.shared.raidEvidence and self.shared.raidEvidence[k]
     if (v and v.conflict) or (b and b.conflict) or (v and b and v.result~=b.result) then return end
     if (v and v.n or 0)+(b and b.n or 0)>=2 then return (v or b).result end
+    -- Shared Easy raid logs. Only a category fallback for this exact boss form.
+    if prefs.shared~=false and self.raidRun and self.raidRun.level=="Easy" and not v and not b
+      and foe=="Itachi@Itachi_Susanoo"
+      and (kind=="Fantasma" or kind=="Sombrio") then return "strong" end
   end
   function h:addRaid(v,bank)
     bank=bank or self.raidEvidence
@@ -3223,6 +3357,19 @@ function matchup.provenFinish(best,options,t)
   if not matchup.direct(best) or not t.key or t.enemy~=1 or t.defense then return end
   local h=matchup.history
   local rate=h:finishRate(t,best)
+  -- Reserve scarce PP when both options have repeatedly finished this exact matchup.
+  if h.mode=="wild" and rate==1 and best.pp<=3 and not control.capture and not t.duo then
+    local spare
+    for _,o in ipairs(options) do
+      if o~=best and matchup.direct(o) and o.pp>=best.pp+4 and o.rank>=best.rank*.7
+        and not o.previewOnly and o.m.cat~="sta" and matchup.priority(o)>=matchup.priority(best)
+        and matchup.hitAccuracy(o.m)>=matchup.hitAccuracy(best.m) then
+        local r,n=h:finishRate(t,o)
+        if r==1 and n>=5 and (not spare or o.pp>spare.pp) then spare=o end
+      end
+    end
+    if spare then return spare end
+  end
   local score=rate and rate*matchup.hitAccuracy(best.m) or nil
   local winner
   for _,o in ipairs(options) do
@@ -5030,11 +5177,11 @@ local function onMap(name)
     return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
 end
 local function key(k,time,check)
-    if not allowed() or not check() then return false end
+    if not control.focused() or not allowed() or not check() then return false end
     local release=control.key(k)
     local ok,err=pcall(function()
         local untilTime=os.clock()+time
-        repeat task.wait() until os.clock()>=untilTime or not allowed() or not check()
+        repeat task.wait() until os.clock()>=untilTime or not control.focused() or not allowed() or not check()
     end)
     release()
     if not ok then error(err) end
@@ -6575,7 +6722,15 @@ function control.guard()
           if v.Name=="Miolo" and visible(v) then
             local sig=letters(v)
             if sig:match("^1:67,75:94,164:94,180:94,127:94,") or sig:match("^244:67,151:94,485:67,75:94,164:94,180:94,127:94,") then
-              control.wildScene=scene break
+              if matchup.history.mode~="trainer" then control.wildScene=scene end
+              break
+            elseif matchup.history.scene==scene then
+              local msg=battleName(sig)
+              if msg and (msg:find("wantstobattle",1,true) or msg:find("wouldliketobattle",1,true)
+                or msg:find("challengedyou",1,true) or msg:find("challengedby",1,true)) then
+                matchup.history.mode="trainer" matchup.history.wild=nil control.wildScene=nil
+                break
+              end
             end
           end
         end
@@ -6732,13 +6887,13 @@ do
       if id and maps[id] and test(id) then return id end
     end
   end
-  function control.zoneList()
+  function control.zoneList(allowCenters)
     local a=game.ReplicatedStorage.AventuraAnime
     local maps,origins=require(a.MapData),require(a.Client.Overworld3D).ORIGIN
     local pos=LP.Character.HumanoidRootPart.Position
     local id=here(maps,function(k) return origins[k] and (pos-origins[k]).Magnitude<500 end)
     if not id then return {}, "Waiting for map" end
-    return control.zoneCatalog(maps,origins,id),maps[id].title or id
+    return control.zoneCatalog(maps,origins,id,allowCenters==true),maps[id].title or id
   end
   function control.nearestCenter(rows,skip)
     local best
@@ -6748,13 +6903,15 @@ do
     end
     return best
   end
-  function control.zoneCatalog(maps,origins,id)
+  function control.zoneCatalog(maps,origins,id,allowCenters)
     local list={}
-    local dist=control.routes(maps,origins,id)
-    local names={r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
+    local dist,via
+    if allowCenters then dist,via=control.huntRoutes(maps,origins,id,{})
+    else dist=control.routes(maps,origins,id) end
+    local names={menos_fundo="Depths of the Forest of Menos",menos_1="Forest of Menos / 1",menos_2="Forest of Menos / 2",r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
     for k,d in pairs(maps) do
       if type(d)=="table" then
-        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],alias=d.title or ""}
+        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],via=via and via[k],alias=d.title or ""}
       end
     end
     table.sort(list,function(a,b)
@@ -6853,6 +7010,11 @@ do
     if control.rift then control.setRift(false) end
     if not enabled then enable(true) end
     control.travel={goal=row.id,title=row.title,at=0,fail=0,steps=0,skip={}}
+    if row.via then
+      control.travel.goal=row.via.from control.travel.transfer=row.id control.travel.portal=row.via.to
+      control.travel.transferTitle=row.title
+      log("Via "..row.via.to.." / 5,000 coins")
+    end
     control.travelBtn.Text="Cancel travel" control.travelBtn.TextColor3=ink
     control.travelDetail.Text="To "..row.title
     log("Zone Travel: "..row.title.." / "..row.id)
@@ -7307,7 +7469,7 @@ do
           t.at=os.clock()+1
         end
       elseif msg=="transferred" and t.transfer then
-        t.goal=t.transfer t.transfer=nil t.title=t.hunt and t.hunt.title or "Itachi"
+        t.goal=t.transfer t.transfer=nil t.title=t.transferTitle or t.hunt and t.hunt.title or "Itachi"
         t.fail=0 t.edge=nil t.at=os.clock()+1
         control.travelDetail.Text="To "..t.title
         log("Center transfer confirmed / continuing to "..t.title)
@@ -7328,7 +7490,7 @@ do
         end
         if target and control.collection.active and control.collection.ready then
           control.hunt=nil
-          control.setFarm(true) control.hunt=target control.refreshDex(true)
+          control.setFarm(true,true) control.hunt=target control.refreshDex(true)
         elseif target then
           control.stopHunt() enable(false) show("Refresh Caught before hunting")
         end
@@ -7371,9 +7533,13 @@ do
   end
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
-function control.setFarm(on)
+function control.setFarm(on,forDex)
   if control.travel and control.travel.returnLane then control.stopTravel() end
   if control.hunt then control.stopHunt() end
+  if on and not forDex and control.collection and control.collection.active then
+    control.collection.active=false control.beforeHunt=nil
+    control.paintCatch()
+  end
   if not on and control.ev then control.ev=nil control.paintEV() end
   if on and control.travel then control.stopTravel() end
   if on and control.rift then control.setRift(false) end
@@ -7410,6 +7576,10 @@ function control.boxPlan(slots)
     end
   end
   return moves
+end
+function control.boxIconID(image)
+  if type(image)~="string" or not Data.Species.swamp_demon then return end
+  if image:match("^rbxassetid://85241110043737:10,%s*3$") then return "swamp_demon" end
 end
 function control.pcTools(valid)
   local m=getCanvas().Menu
@@ -7470,13 +7640,19 @@ function control.pcTools(valid)
     local icon=b:FindFirstChild("Criatura",true)
     return b,icon and (icon.Image..":"..tostring(icon.ImageRectOffset))
   end
-  local function identify()
+  local function identify(image)
+    local byIcon=control.boxIconID(image)
     for _,v in ipairs(get("Detalhe"):GetDescendants()) do
       if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Conteudo" then
         local species=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
-        if species then return control.collectID(species) end
+        local id=control.collectID(species)
+        if id then
+          if byIcon and id~=byIcon then return nil end
+          return id
+        end
       end
     end
+    return byIcon
   end
   return get,tap,back,page,go,holding,slot,identify
 end
@@ -7497,6 +7673,8 @@ function control.pcStats(id,get,tap,back)
     if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Cartao" then
       local s=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
       if control.collectID(s)==id then matched=true end
+    elseif v:IsA("ImageLabel") and visible(v) and v.ImageRectOffset and v:FindFirstAncestor("Cartao") then
+      if control.boxIconID(v.Image..":"..tostring(v.ImageRectOffset))==id then matched=true end
     end
   end
   assert(matched,"Check Summary identity")
@@ -7531,7 +7709,7 @@ function control.organizePC(valid,inspect,resume)
   local original=page()
   assert(not holding(),"Cancel the current selection first")
   local items={}
-  local best,count=nil,0
+  local best,count,skipped=nil,0,0
   for n=1,8 do
     show("Reading Box "..n.." of 8")
     go(n)
@@ -7541,11 +7719,17 @@ function control.organizePC(valid,inspect,resume)
         assert(not holding())
         tap(b)
         assert(holding(),"Check Box selection")
-        local id=identify()
-        if not id then back() error("Unknown species at "..i..". No moves made") end
-        items[i]={index=i,group=id,image=image}
+        local id=identify(image)
+        if not id and inspect~=true then back() error("Unknown species at "..i..". No moves made") end
         count=count+1
-        if inspect==true or inspect==id then
+        if not id then
+          skipped=skipped+1
+          log("Box IV scan / unidentified slot "..i)
+          matchup.history:event("box_unidentified",{slot=i,box=n})
+        else
+          items[i]={index=i,group=id,image=image}
+        end
+        if id and (inspect==true or inspect==id) then
           local r=control.pcStats(id,get,tap,back)
           r.slot=i
           matchup.history:event("box_iv",r)
@@ -7565,7 +7749,7 @@ function control.organizePC(valid,inspect,resume)
       back()
       assert(not visible(getCanvas().Menu:FindFirstChild("BoxPC")),"Close PC first")
     end
-    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
+    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(skipped>0 and (" / "..skipped.." unidentified") or "")..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
   end
   local moves=control.boxPlan(items)
   for n,m in ipairs(moves) do
@@ -7690,7 +7874,7 @@ function control.findLane(md,x,z,wantedArea)
 end
 -- Build a local encounter index. A distinct encounter table is a separate farm area.
 function control.huntIndex(maps,species)
-  local index={zones={},byId={}}
+  local index={zones={},byId={},localAreas={}}
   local numbered=false
   for _,sp in pairs(species) do if sp.dexNo then numbered=true break end end
   for id,sp in pairs(species) do
@@ -7735,6 +7919,8 @@ function control.huntIndex(maps,species)
               item.sighting=item.sighting or row.title
             end
             areas[a]=row
+            index.localAreas[zone]=index.localAreas[zone] or {}
+            table.insert(index.localAreas[zone],row)
           end
           local row=areas[a]
           if row.total>0 and not row.lane then
@@ -7750,6 +7936,62 @@ function control.huntIndex(maps,species)
     end
   end
   return index
+end
+-- Include all known encounters in this map, even where no safe lane exists.
+function control.huntLabel(z,owned,target)
+  local names={}
+  for id,weight in pairs(z.weights or {}) do
+    if (target and target==id) or (not target and not owned[id]) then
+      local sp=Data.Species and Data.Species[id]
+      local name=sp and matchup.translate(sp.name) or id
+      table.insert(names,{name=name,w=weight,method=z.extra and z.extra[id]})
+    end
+  end
+  table.sort(names,function(a,b) return a.w>b.w or a.w==b.w and a.name<b.name end)
+  local first=names[1]
+  if not first then return "Area complete" end
+  local hint=first.method or (z.total and z.total>0 and string.format("%.1f%% listed",100*first.w/z.total)) or ""
+  return first.name..(#names>1 and ("  + "..(#names-1).." more") or "").."  /  "..hint
+end
+function control.dexHere(index,owned,zone)
+  local rows,byId={},{}
+  local total=0
+  for _,z in ipairs(index and index.localAreas and index.localAreas[zone] or {}) do
+    for id,w in pairs(z.weights) do
+      local method=z.extra[id]
+      local rate=z.total>0 and w/z.total or 0
+      local prev=byId[id]
+      if not prev then total=total+1 end
+      if not prev or rate>prev.rate or (rate==prev.rate and z.area<prev.area) then
+        local area=z.area~="0" and ("Area "..z.area.."   ") or ""
+        local note=method=="Map" and "Map listing" or area..(method or string.format("%.1f%%",rate*100))
+        byId[id]={id=id,name=index.byId[id].name,rate=rate,area=z.area,localNote=note}
+      end
+    end
+  end
+  for id,item in pairs(byId) do
+    if not owned[id] then table.insert(rows,item) end
+  end
+  table.sort(rows,function(a,b) return a.name<b.name or a.name==b.name and a.id<b.id end)
+  return rows,total
+end
+function control.currentDexMap()
+  local a=game.ReplicatedStorage.AventuraAnime
+  local maps,origins=require(a.MapData),require(a.Client.Overworld3D).ORIGIN
+  local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not root then return end
+  for _,model in ipairs(workspace:GetChildren()) do
+    local id=model.Name:match("^Mapa3D_(.+)")
+    local md=id and maps[id]
+    if md and origins[id] then
+      local p=root.Position-origins[id]
+      if p.X>=0 and p.Z>=0 and p.X<md.w*4 and p.Z<md.h*4 then
+        local i=math.floor(p.Z/4)*md.w+math.floor(p.X/4)+1
+        local area=(md.zones or ""):sub(i,i)
+        return id,(id=="karakura_noite" and "Night Karakura" or md.title or id)..(area~="" and area~="0" and (" / "..area) or "")
+      end
+    end
+  end
 end
 function control.huntRank(index,owned,dist,skip)
   local best,list=nil,{}
@@ -7987,7 +8229,7 @@ function control.beginHunt(auto,skipped)
   control.huntSkip=skipped or {}
   control.dryBattles=0
   control.startTravel({id=spot.id,title=spot.title,n=spot.n,hunt=true})
-  control.beforeHunt=u.active
+  if control.beforeHunt==nil then control.beforeHunt=u.active end
   u.active=true control.paintCatch()
   control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=control.huntSkip
   for edge in pairs(control.huntBlocks) do control.travel.skip[edge]=true end
@@ -8548,6 +8790,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.9","Area targets and controls","Dex shows map and target. Center travel, Box fixes, PP savings and preview types and EVs for #202-227."},
       {"8.2.8","Dex travel and diagnostics","Dex avoids crafting loops and tries Shunpo in Dangai. Share the dated -dex.jsonl file from your battle folder."},
       {"8.2.7","Dex routing and logs","Dex checks blocked crossings. Catch results include orb, HP and attempt number. History skips map snapshots on startup."},
       {"8.2.6","Dex and travel","Dex adds five wiki leads. Garganta travel selects Urahara's camp on the camp route."},
@@ -8692,7 +8935,8 @@ do
           local usable=row.n~=nil and (row.n>0 or control.raidMap(row.id)~=nil)
           b.AutoButtonColor=usable
           b.TextColor3=usable and ink or muted
-          local state=not row.n and "No auto route" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
+          local state=not row.n and "No verified path" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
+          if row.via then state=state.." via Center (5,000)" end
           b.Text=row.title.."   /   "..state.."\n"..row.id.."   /   "..matchup.history:zoneLabel(row.id)
         end
       end
@@ -8720,7 +8964,7 @@ do
     close.MouseButton1Click:Connect(function() panel.Visible=false end)
     open.MouseButton1Click:Connect(function()
       if control.travel then control.stopTravel("Travel cancelled") return end
-      local ok,data,name=pcall(control.zoneList)
+      local ok,data,name=pcall(control.zoneList,true)
       if not ok or #data==0 then control.travelDetail.Text=name or "Open in the overworld" return end
       list=data location.Text="From "..name search.Text="" filter() panel.Visible=true
     end)
@@ -8869,11 +9113,18 @@ do
     local summary=put("Dex",label(body,"DexSummary",14,52,340,26,"",16,ink,bold))
     local tip=put("Dex",label(body,"DexTip",14,80,340,44,"",13,muted))
     tip.TextWrapped=true
+    local here=put("Dex",label(body,"CurrentZone",14,124,225,36,"",14,mint,bold))
+    here.TextWrapped=true
+    local scope=put("Dex",button(body,"DexScope",242,126,112,31,"All missing",rail))
+    scope.TextSize=12
+    local heading=put("Dex",label(body,"LocalCount",14,162,340,22,"",13,muted))
     local slots={}
-    for i=1,6 do
-      local y=130+(i-1)*29
-      slots[i]={put("Dex",label(body,"Missing"..i,14,y,115,28,"",13,ink,bold)),
-        put("Dex",label(body,"Spot"..i,130,y,224,28,"",12,accent))}
+    local perPage=4
+    local localOnly,zone,title,shown=true,nil,nil,0
+    for i=1,perPage do
+      local y=185+(i-1)*30
+      slots[i]={put("Dex",label(body,"Missing"..i,14,y,146,28,"",13,ink,bold)),
+        put("Dex",label(body,"Spot"..i,162,y,192,28,"",12,accent))}
     end
     local prev=put("Dex",button(body,"DexPrev",14,308,64,30,"Prev",rail))
     local page=put("Dex",label(body,"DexPage",90,308,180,30,"",13,muted))
@@ -8900,8 +9151,20 @@ do
     local start=1
     local list,best={},nil
     local areas={}
+    function control.tickDex()
+      if prefs.page~="Dex" then return end
+      local ok,k,label=pcall(control.currentDexMap)
+      if ok and (zone~=k or title~=label) then control.refreshDex(zone~=k and k~=nil) end
+    end
+    scope.MouseButton1Click:Connect(function()
+      localOnly=not localOnly start=1 control.refreshDex(false)
+    end)
     function control.refreshDex(rebuild)
       if prefs.page~="Dex" then return end
+      local okMap,k,name=pcall(control.currentDexMap)
+      if not okMap then k=nil name=nil end
+      if localOnly and k~=zone then start=1 end
+      zone,title=k,name
       local u=control.collection
       if rebuild then
         local ok,z,l=pcall(control.huntData)
@@ -8920,26 +9183,38 @@ do
       batch.Text=batch.Text.."  v"
       summary.TextSize=batch.Visible and 13 or 16
       summary.Size=UDim2.fromOffset(batch.Visible and 205 or 340,26)
-      local size=#list
+      local nearby,total=control.dexHere(control.huntCache,u.owned,zone)
+      local items=localOnly and nearby or list
+      local size=u.ready and #items or 0
+      shown=size
       if start>size then start=1 end
-      summary.Text=u.ready and (u.count.." caught   /   "..size.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
+      here.Text=title and ("Here  /  "..title) or "Locating current area..."
+      scope.Text=localOnly and "All missing" or "This area"
+      heading.Text=not u.ready and "Sync Caught to see what is missing." or
+        not localOnly and "Missing across all areas" or
+        not zone and "Waiting for map" or not control.huntCache and "Waiting for encounter data" or
+        total==0 and "No known wild encounters here" or
+        size==0 and ("All "..total.." known species caught here") or
+        ("Still to catch here   /   "..size.." of "..total)
+      summary.Text=u.ready and (u.count.." caught   /   "..#list.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
       local pick=control.hunt or control.areaPick
       tip.Text=
         not u.ready and "Select Hunt to sync your Caught pages automatically." or
         control.dexError and "Map data unavailable. Reopen Dex to retry." or pick and
-        ((control.hunt and "Hunting " or "Selected ")..pick.title.." / "..pick.area.." / "..math.floor(pick.chance*100+.5).."% missing") or
+        ((control.hunt and "Hunting " or "Selected ")..pick.title..(pick.area~="0" and " / "..pick.area or "").."\n"..control.huntLabel(pick,u.owned,control.targetPick)) or
         best and ("Best area: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable wild targets."
-      if control.targetPick then tip.Text="Keep all. Check at Center after each catch until 6/6." end
-      if control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
+      if control.targetPick and not control.hunt then tip.Text="Keep all. Check at Center after each catch until 6/6." end
+      if control.hunt and control.batchLimit and not control.targetPick then tip.Text="Hunting "..control.hunt.title.."\nAll species, including duplicates"
+      elseif control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
       for i,pair in ipairs(slots) do
         pair[1].Visible=true pair[2].Visible=true
-        local item=u.ready and list[start+i-1]
+        local item=u.ready and items[start+i-1]
         local spot=item and item.spot
         pair[1].Text=item and item.name or ""
-        pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..(spot.method or string.format("%.1f%%",spot.rate*100))) or "  /  No route")) or item and (item.source or item.sighting and (item.sighting.." / No lane") or "Source unverified") or ""
+        pair[2].Text=item and item.localNote or spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..(spot.method or string.format("%.1f%%",spot.rate*100))) or "  /  No route")) or item and (item.source or item.sighting and (item.sighting.." / No lane") or "Source unverified") or ""
         if Enum.TextTruncate then pair[1].TextTruncate=Enum.TextTruncate.AtEnd pair[2].TextTruncate=Enum.TextTruncate.AtEnd end
       end
-      page.Text=size>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(size/6)) or "Grass locations"
+      page.Text=size>0 and ("Page "..math.ceil(start/perPage).." of "..math.ceil(size/perPage)) or ""
       areaButton.Text=control.areaPick and "Change area  v" or "Choose area  v"
       hunt.Text=control.hunt and "Stop hunt" or control.areaPick and "Hunt this area" or "Auto hunt missing"
       hunt.TextColor3=control.hunt and ink or mint
@@ -8956,8 +9231,8 @@ do
         start=1 control.refreshDex(true)
       end)
     end)
-    prev.MouseButton1Click:Connect(function() start=math.max(1,start-6) control.refreshDex(false) end)
-    nextPage.MouseButton1Click:Connect(function() if start+6<=#list then start=start+6 end control.refreshDex(false) end)
+    prev.MouseButton1Click:Connect(function() start=math.max(1,start-perPage) control.refreshDex(false) end)
+    nextPage.MouseButton1Click:Connect(function() if start+perPage<=shown then start=start+perPage end control.refreshDex(false) end)
     hunt.MouseButton1Click:Connect(function()
       if control.hunt then
         if control.travel then control.stopTravel() end
@@ -10022,7 +10297,16 @@ local function step()
   if kind=="attack" or kind=="move" or kind=="foe" or kind=="rescue" then
     if control.collection.active and not control.ev and not control.rift and control.scene
       and control.wildScene~=control.scene and matchup.history.mode=="unknown" then
-      control.captureStop("Wild or trainer unclear. Check battle") return
+      -- A known owned, ordinary foe is safe to battle in either mode.
+      local _,foe=matchup.read()
+      local id=control.collectID(foe)
+      local u=control.collection
+      local ok,rare,known=pcall(control.scan,control.scene)
+      if not (ok and known and not rare and id and u.ready and u.owned[id] and not control.batch) then
+        show("Checking encounter type / protecting catch")
+        control.interval=.25
+        return
+      end
     end
     if not control.guard() or control.capture then pending=nil return end
   end
@@ -10131,6 +10415,11 @@ function control.cancel()
   if control.ev then control.ev.check=true control.ev.waiting=nil end
   control.restoreRaidFocus()
   if control.travel then control.stopTravel() end
+  if control.hunt then
+    control.stopHunt()
+    if control.farm then control.setFarm(false) end
+  end
+  if control.collection and control.beforeHunt~=nil then control.stopHunt() end
   matchup.history:finish("paused")
   matchup.hints=nil
   matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.entry=nil matchup.submitted=nil
@@ -10376,10 +10665,20 @@ local loopConn=RunService.Heartbeat:Connect(function()
     show("Player changed. Reload to sync the new Dex.")
     return
   end
+  if enabled and not control.focused() then
+    local c=getCanvas()
+    local battle=c and c:FindFirstChild("Battle")
+    if not (battle and (visible(battle:FindFirstChild("Batalha")) or control.raid(battle))) then
+      control.stall=nil
+      show("Background / waiting for Roblox focus")
+      return
+    end
+  end
   if (enabled or control.purchaseHold or control.dexScanning) and control.purchaseStep() then return end
   if control.dexScanning then return end
   if os.clock()>=(control.maintenanceAt or 0) then
     control.maintenanceAt=os.clock()+1
+    if prefs.page=="Dex" and gui.Enabled then control.tickDex() end
     if prefs.page=="Store" then control.paintStore() end
     if prefs.page=="Stats" then control.refreshStats() end
     if enabled then

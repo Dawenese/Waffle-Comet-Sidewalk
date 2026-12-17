@@ -19,6 +19,10 @@ function control.boxPlan(slots)
   end
   return moves
 end
+function control.boxIconID(image)
+  if type(image)~="string" or not Data.Species.swamp_demon then return end
+  if image:match("^rbxassetid://85241110043737:10,%s*3$") then return "swamp_demon" end
+end
 function control.pcTools(valid)
   local m=getCanvas().Menu
   local pc=m:FindFirstChild("BoxPC")
@@ -78,13 +82,19 @@ function control.pcTools(valid)
     local icon=b:FindFirstChild("Criatura",true)
     return b,icon and (icon.Image..":"..tostring(icon.ImageRectOffset))
   end
-  local function identify()
+  local function identify(image)
+    local byIcon=control.boxIconID(image)
     for _,v in ipairs(get("Detalhe"):GetDescendants()) do
       if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Conteudo" then
         local species=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
-        if species then return control.collectID(species) end
+        local id=control.collectID(species)
+        if id then
+          if byIcon and id~=byIcon then return nil end
+          return id
+        end
       end
     end
+    return byIcon
   end
   return get,tap,back,page,go,holding,slot,identify
 end
@@ -105,6 +115,8 @@ function control.pcStats(id,get,tap,back)
     if v.Name=="Miolo" and visible(v) and v.Parent.Parent.Name=="Cartao" then
       local s=matchup.dex[battleName(letters(v))] or matchup.speciesLabel(v)
       if control.collectID(s)==id then matched=true end
+    elseif v:IsA("ImageLabel") and visible(v) and v.ImageRectOffset and v:FindFirstAncestor("Cartao") then
+      if control.boxIconID(v.Image..":"..tostring(v.ImageRectOffset))==id then matched=true end
     end
   end
   assert(matched,"Check Summary identity")
@@ -139,7 +151,7 @@ function control.organizePC(valid,inspect,resume)
   local original=page()
   assert(not holding(),"Cancel the current selection first")
   local items={}
-  local best,count=nil,0
+  local best,count,skipped=nil,0,0
   for n=1,8 do
     show("Reading Box "..n.." of 8")
     go(n)
@@ -149,11 +161,17 @@ function control.organizePC(valid,inspect,resume)
         assert(not holding())
         tap(b)
         assert(holding(),"Check Box selection")
-        local id=identify()
-        if not id then back() error("Unknown species at "..i..". No moves made") end
-        items[i]={index=i,group=id,image=image}
+        local id=identify(image)
+        if not id and inspect~=true then back() error("Unknown species at "..i..". No moves made") end
         count=count+1
-        if inspect==true or inspect==id then
+        if not id then
+          skipped=skipped+1
+          log("Box IV scan / unidentified slot "..i)
+          matchup.history:event("box_unidentified",{slot=i,box=n})
+        else
+          items[i]={index=i,group=id,image=image}
+        end
+        if id and (inspect==true or inspect==id) then
           local r=control.pcStats(id,get,tap,back)
           r.slot=i
           matchup.history:event("box_iv",r)
@@ -173,7 +191,7 @@ function control.organizePC(valid,inspect,resume)
       back()
       assert(not visible(getCanvas().Menu:FindFirstChild("BoxPC")),"Close PC first")
     end
-    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
+    return best.foe.." / "..best.maxIVs.." of 6 perfect IVs"..(skipped>0 and (" / "..skipped.." unidentified") or "")..(count==240 and " / Box full" or ""),not best.perfectIV and count<240
   end
   local moves=control.boxPlan(items)
   for n,m in ipairs(moves) do
@@ -298,7 +316,7 @@ function control.findLane(md,x,z,wantedArea)
 end
 -- Build a local encounter index. A distinct encounter table is a separate farm area.
 function control.huntIndex(maps,species)
-  local index={zones={},byId={}}
+  local index={zones={},byId={},localAreas={}}
   local numbered=false
   for _,sp in pairs(species) do if sp.dexNo then numbered=true break end end
   for id,sp in pairs(species) do
@@ -343,6 +361,8 @@ function control.huntIndex(maps,species)
               item.sighting=item.sighting or row.title
             end
             areas[a]=row
+            index.localAreas[zone]=index.localAreas[zone] or {}
+            table.insert(index.localAreas[zone],row)
           end
           local row=areas[a]
           if row.total>0 and not row.lane then
@@ -358,6 +378,62 @@ function control.huntIndex(maps,species)
     end
   end
   return index
+end
+-- Include all known encounters in this map, even where no safe lane exists.
+function control.huntLabel(z,owned,target)
+  local names={}
+  for id,weight in pairs(z.weights or {}) do
+    if (target and target==id) or (not target and not owned[id]) then
+      local sp=Data.Species and Data.Species[id]
+      local name=sp and matchup.translate(sp.name) or id
+      table.insert(names,{name=name,w=weight,method=z.extra and z.extra[id]})
+    end
+  end
+  table.sort(names,function(a,b) return a.w>b.w or a.w==b.w and a.name<b.name end)
+  local first=names[1]
+  if not first then return "Area complete" end
+  local hint=first.method or (z.total and z.total>0 and string.format("%.1f%% listed",100*first.w/z.total)) or ""
+  return first.name..(#names>1 and ("  + "..(#names-1).." more") or "").."  /  "..hint
+end
+function control.dexHere(index,owned,zone)
+  local rows,byId={},{}
+  local total=0
+  for _,z in ipairs(index and index.localAreas and index.localAreas[zone] or {}) do
+    for id,w in pairs(z.weights) do
+      local method=z.extra[id]
+      local rate=z.total>0 and w/z.total or 0
+      local prev=byId[id]
+      if not prev then total=total+1 end
+      if not prev or rate>prev.rate or (rate==prev.rate and z.area<prev.area) then
+        local area=z.area~="0" and ("Area "..z.area.."   ") or ""
+        local note=method=="Map" and "Map listing" or area..(method or string.format("%.1f%%",rate*100))
+        byId[id]={id=id,name=index.byId[id].name,rate=rate,area=z.area,localNote=note}
+      end
+    end
+  end
+  for id,item in pairs(byId) do
+    if not owned[id] then table.insert(rows,item) end
+  end
+  table.sort(rows,function(a,b) return a.name<b.name or a.name==b.name and a.id<b.id end)
+  return rows,total
+end
+function control.currentDexMap()
+  local a=game.ReplicatedStorage.AventuraAnime
+  local maps,origins=require(a.MapData),require(a.Client.Overworld3D).ORIGIN
+  local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+  if not root then return end
+  for _,model in ipairs(workspace:GetChildren()) do
+    local id=model.Name:match("^Mapa3D_(.+)")
+    local md=id and maps[id]
+    if md and origins[id] then
+      local p=root.Position-origins[id]
+      if p.X>=0 and p.Z>=0 and p.X<md.w*4 and p.Z<md.h*4 then
+        local i=math.floor(p.Z/4)*md.w+math.floor(p.X/4)+1
+        local area=(md.zones or ""):sub(i,i)
+        return id,(id=="karakura_noite" and "Night Karakura" or md.title or id)..(area~="" and area~="0" and (" / "..area) or "")
+      end
+    end
+  end
 end
 function control.huntRank(index,owned,dist,skip)
   local best,list=nil,{}
@@ -595,7 +671,7 @@ function control.beginHunt(auto,skipped)
   control.huntSkip=skipped or {}
   control.dryBattles=0
   control.startTravel({id=spot.id,title=spot.title,n=spot.n,hunt=true})
-  control.beforeHunt=u.active
+  if control.beforeHunt==nil then control.beforeHunt=u.active end
   u.active=true control.paintCatch()
   control.hunt=spot control.travel.hunt=spot control.travel.huntSkip=control.huntSkip
   for edge in pairs(control.huntBlocks) do control.travel.skip[edge]=true end

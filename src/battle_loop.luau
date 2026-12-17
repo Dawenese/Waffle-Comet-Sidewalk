@@ -156,7 +156,16 @@ local function step()
   if kind=="attack" or kind=="move" or kind=="foe" or kind=="rescue" then
     if control.collection.active and not control.ev and not control.rift and control.scene
       and control.wildScene~=control.scene and matchup.history.mode=="unknown" then
-      control.captureStop("Wild or trainer unclear. Check battle") return
+      -- A known owned, ordinary foe is safe to battle in either mode.
+      local _,foe=matchup.read()
+      local id=control.collectID(foe)
+      local u=control.collection
+      local ok,rare,known=pcall(control.scan,control.scene)
+      if not (ok and known and not rare and id and u.ready and u.owned[id] and not control.batch) then
+        show("Checking encounter type / protecting catch")
+        control.interval=.25
+        return
+      end
     end
     if not control.guard() or control.capture then pending=nil return end
   end
@@ -265,6 +274,11 @@ function control.cancel()
   if control.ev then control.ev.check=true control.ev.waiting=nil end
   control.restoreRaidFocus()
   if control.travel then control.stopTravel() end
+  if control.hunt then
+    control.stopHunt()
+    if control.farm then control.setFarm(false) end
+  end
+  if control.collection and control.beforeHunt~=nil then control.stopHunt() end
   matchup.history:finish("paused")
   matchup.hints=nil
   matchup.doublePlan=nil matchup.paired=nil matchup.last=nil matchup.entry=nil matchup.submitted=nil

@@ -234,7 +234,15 @@ function control.guard()
           if v.Name=="Miolo" and visible(v) then
             local sig=letters(v)
             if sig:match("^1:67,75:94,164:94,180:94,127:94,") or sig:match("^244:67,151:94,485:67,75:94,164:94,180:94,127:94,") then
-              control.wildScene=scene break
+              if matchup.history.mode~="trainer" then control.wildScene=scene end
+              break
+            elseif matchup.history.scene==scene then
+              local msg=battleName(sig)
+              if msg and (msg:find("wantstobattle",1,true) or msg:find("wouldliketobattle",1,true)
+                or msg:find("challengedyou",1,true) or msg:find("challengedby",1,true)) then
+                matchup.history.mode="trainer" matchup.history.wild=nil control.wildScene=nil
+                break
+              end
             end
           end
         end

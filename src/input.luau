@@ -1,11 +1,67 @@
 -- Own only inputs sent by this script. Releasing twice is harmless.
 
+-- Do not inject a new virtual key or mouse event into an unfocused window.
+-- A held input must still be released if focus changes mid-press.
+control.windowActive=true
+function control.focused()
+  local check=isrbxactive or isgameactive
+  if type(check)=="function" then
+    local ok,active=pcall(check)
+    if ok and type(active)=="boolean" then return active end
+  end
+  return control.windowActive
+end
+do
+  local raw=VIM
+  local keys,buttons={},{}
+  VIM={
+    SendKeyEvent=function(_,down,key,...)
+      if down and not control.focused() or not down and not keys[key] then return end
+      keys[key]=down or nil
+      raw:SendKeyEvent(down,key,...)
+    end,
+    SendMouseButtonEvent=function(_,x,y,button,down,...)
+      if down and not control.focused() or not down and not buttons[button] then return end
+      buttons[button]=down or nil
+      raw:SendMouseButtonEvent(x,y,button,down,...)
+    end,
+    SendMouseMoveEvent=function(_,...)
+      if control.focused() then raw:SendMouseMoveEvent(...) end
+    end
+  }
+end
+-- Dispatch only a verified game button. Never replay a click on another signal.
+function control.buttonAction(b)
+  if type(getconnections)~="function" or not b or not b:IsA("GuiButton") or not b.Active
+    or not b:IsDescendantOf(PlayerGui) or b:IsDescendantOf(frame) or GuiService.MenuIsOpen or UIS:GetFocusedTextBox() then return false end
+  local obj=b
+  while obj and obj~=PlayerGui do
+    if obj:IsA("GuiObject") and not obj.Visible or obj:IsA("ScreenGui") and not obj.Enabled then return false end
+    obj=obj.Parent
+  end
+  if obj~=PlayerGui then return false end
+  for _,signal in ipairs({b.Activated,b.MouseButton1Click}) do
+    local ok,handlers=pcall(getconnections,signal)
+    if ok and type(handlers)=="table" and #handlers>0 then
+      local fired=false
+      for _,conn in ipairs(handlers) do
+        if conn.Enabled~=false and type(conn.Fire)=="function" then
+          if pcall(function() conn:Fire() end) then fired=true end
+        end
+      end
+      if fired then return true end
+    end
+  end
+  return false
+end
+
 -- One shared pointer. A panel press owns it until release, even outside the frame.
 function control.pointerBusy()
   return control.panelPress~=nil or os.clock()<(control.pointerUntil or 0)
 end
 function control.movePointer(x,y,target)
-  if control.pointerBusy() then return target~=nil end
+  if target then return true end
+  if not control.focused() or control.pointerBusy() then return false end
   VIM:SendMouseMoveEvent(x,y,game)
   return true
 end
@@ -53,9 +109,13 @@ do
   if UIS.InputChanged and UIS.InputEnded then
     control.pointerConnections={
       UIS.InputBegan:Connect(begin),UIS.InputChanged:Connect(move),UIS.InputEnded:Connect(finish),
-      UIS.WindowFocusReleased:Connect(control.dropPanel),
+      UIS.WindowFocusReleased:Connect(function()
+        control.windowActive=false control.dropPanel()
+        for _,release in pairs(control.held) do pcall(release) end
+      end),
       gui:GetPropertyChangedSignal("Enabled"):Connect(control.dropPanel)
     }
+    if UIS.WindowFocused then table.insert(control.pointerConnections,UIS.WindowFocused:Connect(function() control.windowActive=true end)) end
   end
 end
 function control.press(id,send)
@@ -107,6 +167,8 @@ function control.mouse(x,y,checkedText,kind,b,covered)
     pending=nil
     return function() end
   end
+  if b and control.buttonAction(b) then return function() end end
+  if not control.focused() then return function() end end
   if control.pointerBusy() or covered then return control.keyboardTap(b) end
   return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
 end

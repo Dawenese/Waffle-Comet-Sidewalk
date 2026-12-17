@@ -16,6 +16,13 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.9
+
+- Dex shows your current area, hunt target and local missing species. Starting ordinary Farm clears stale hunt state. Zone Travel can route through Centers for 5,000 coins.
+- Background movement waits for Roblox focus. Supported battle buttons can still run directly while unfocused.
+- Adds Swamp Demon Box recognition, wild PP conservation, passive adjustments and shared Easy Itachi matchup hints.
+- Preview types and EVs for #202–227 help identify forms. Spawn locations remain unconfirmed.
+
 ## Version 8.2.8
 
 - Dex Hunter avoids the shared crafting-room loop and uses Shunpo to cross the two Dangai gaps. The route requires the story unlocks. If you enter nighttime Karakura, Dex prioritizes missing Kashimo. Automatic missing-species hunts also catch missing wild species during travel. Manually selected areas and IV hunts keep their limits.

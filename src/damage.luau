@@ -159,6 +159,19 @@ function matchup.provenFinish(best,options,t)
   if not matchup.direct(best) or not t.key or t.enemy~=1 or t.defense then return end
   local h=matchup.history
   local rate=h:finishRate(t,best)
+  -- Reserve scarce PP when both options have repeatedly finished this exact matchup.
+  if h.mode=="wild" and rate==1 and best.pp<=3 and not control.capture and not t.duo then
+    local spare
+    for _,o in ipairs(options) do
+      if o~=best and matchup.direct(o) and o.pp>=best.pp+4 and o.rank>=best.rank*.7
+        and not o.previewOnly and o.m.cat~="sta" and matchup.priority(o)>=matchup.priority(best)
+        and matchup.hitAccuracy(o.m)>=matchup.hitAccuracy(best.m) then
+        local r,n=h:finishRate(t,o)
+        if r==1 and n>=5 and (not spare or o.pp>spare.pp) then spare=o end
+      end
+    end
+    if spare then return spare end
+  end
   local score=rate and rate*matchup.hitAccuracy(best.m) or nil
   local winner
   for _,o in ipairs(options) do

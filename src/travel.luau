@@ -72,13 +72,13 @@ do
       if id and maps[id] and test(id) then return id end
     end
   end
-  function control.zoneList()
+  function control.zoneList(allowCenters)
     local a=game.ReplicatedStorage.AventuraAnime
     local maps,origins=require(a.MapData),require(a.Client.Overworld3D).ORIGIN
     local pos=LP.Character.HumanoidRootPart.Position
     local id=here(maps,function(k) return origins[k] and (pos-origins[k]).Magnitude<500 end)
     if not id then return {}, "Waiting for map" end
-    return control.zoneCatalog(maps,origins,id),maps[id].title or id
+    return control.zoneCatalog(maps,origins,id,allowCenters==true),maps[id].title or id
   end
   function control.nearestCenter(rows,skip)
     local best
@@ -88,13 +88,15 @@ do
     end
     return best
   end
-  function control.zoneCatalog(maps,origins,id)
+  function control.zoneCatalog(maps,origins,id,allowCenters)
     local list={}
-    local dist=control.routes(maps,origins,id)
-    local names={r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
+    local dist,via
+    if allowCenters then dist,via=control.huntRoutes(maps,origins,id,{})
+    else dist=control.routes(maps,origins,id) end
+    local names={menos_fundo="Depths of the Forest of Menos",menos_1="Forest of Menos / 1",menos_2="Forest of Menos / 2",r10_garganta="Raid Rift / Ulquiorra",itachi_garganta="Garganta / Route 11",dio_garganta="Garganta / Dio Hall",lua_garganta="Garganta / Natagumo"}
     for k,d in pairs(maps) do
       if type(d)=="table" then
-        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],alias=d.title or ""}
+        list[#list+1]={id=k,title=names[k] or d.title or k,n=dist[k],via=via and via[k],alias=d.title or ""}
       end
     end
     table.sort(list,function(a,b)
@@ -193,6 +195,11 @@ do
     if control.rift then control.setRift(false) end
     if not enabled then enable(true) end
     control.travel={goal=row.id,title=row.title,at=0,fail=0,steps=0,skip={}}
+    if row.via then
+      control.travel.goal=row.via.from control.travel.transfer=row.id control.travel.portal=row.via.to
+      control.travel.transferTitle=row.title
+      log("Via "..row.via.to.." / 5,000 coins")
+    end
     control.travelBtn.Text="Cancel travel" control.travelBtn.TextColor3=ink
     control.travelDetail.Text="To "..row.title
     log("Zone Travel: "..row.title.." / "..row.id)
@@ -647,7 +654,7 @@ do
           t.at=os.clock()+1
         end
       elseif msg=="transferred" and t.transfer then
-        t.goal=t.transfer t.transfer=nil t.title=t.hunt and t.hunt.title or "Itachi"
+        t.goal=t.transfer t.transfer=nil t.title=t.transferTitle or t.hunt and t.hunt.title or "Itachi"
         t.fail=0 t.edge=nil t.at=os.clock()+1
         control.travelDetail.Text="To "..t.title
         log("Center transfer confirmed / continuing to "..t.title)
@@ -668,7 +675,7 @@ do
         end
         if target and control.collection.active and control.collection.ready then
           control.hunt=nil
-          control.setFarm(true) control.hunt=target control.refreshDex(true)
+          control.setFarm(true,true) control.hunt=target control.refreshDex(true)
         elseif target then
           control.stopHunt() enable(false) show("Refresh Caught before hunting")
         end
@@ -711,9 +718,13 @@ do
   end
 end
 control.farmButton=button(body,"Farm",188,340,166,32,"Auto Farm: Off  [F6]",rail)
-function control.setFarm(on)
+function control.setFarm(on,forDex)
   if control.travel and control.travel.returnLane then control.stopTravel() end
   if control.hunt then control.stopHunt() end
+  if on and not forDex and control.collection and control.collection.active then
+    control.collection.active=false control.beforeHunt=nil
+    control.paintCatch()
+  end
   if not on and control.ev then control.ev=nil control.paintEV() end
   if on and control.travel then control.stopTravel() end
   if on and control.rift then control.setRift(false) end

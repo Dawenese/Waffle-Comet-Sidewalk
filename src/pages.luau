@@ -536,6 +536,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.9","Area targets and controls","Dex shows map and target. Center travel, Box fixes, PP savings and preview types and EVs for #202-227."},
       {"8.2.8","Dex travel and diagnostics","Dex avoids crafting loops and tries Shunpo in Dangai. Share the dated -dex.jsonl file from your battle folder."},
       {"8.2.7","Dex routing and logs","Dex checks blocked crossings. Catch results include orb, HP and attempt number. History skips map snapshots on startup."},
       {"8.2.6","Dex and travel","Dex adds five wiki leads. Garganta travel selects Urahara's camp on the camp route."},
@@ -680,7 +681,8 @@ do
           local usable=row.n~=nil and (row.n>0 or control.raidMap(row.id)~=nil)
           b.AutoButtonColor=usable
           b.TextColor3=usable and ink or muted
-          local state=not row.n and "No auto route" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
+          local state=not row.n and "No verified path" or row.n==0 and (usable and "Walk to portal" or "Here") or row.n..(row.n==1 and " hop" or " hops")
+          if row.via then state=state.." via Center (5,000)" end
           b.Text=row.title.."   /   "..state.."\n"..row.id.."   /   "..matchup.history:zoneLabel(row.id)
         end
       end
@@ -708,7 +710,7 @@ do
     close.MouseButton1Click:Connect(function() panel.Visible=false end)
     open.MouseButton1Click:Connect(function()
       if control.travel then control.stopTravel("Travel cancelled") return end
-      local ok,data,name=pcall(control.zoneList)
+      local ok,data,name=pcall(control.zoneList,true)
       if not ok or #data==0 then control.travelDetail.Text=name or "Open in the overworld" return end
       list=data location.Text="From "..name search.Text="" filter() panel.Visible=true
     end)
@@ -857,11 +859,18 @@ do
     local summary=put("Dex",label(body,"DexSummary",14,52,340,26,"",16,ink,bold))
     local tip=put("Dex",label(body,"DexTip",14,80,340,44,"",13,muted))
     tip.TextWrapped=true
+    local here=put("Dex",label(body,"CurrentZone",14,124,225,36,"",14,mint,bold))
+    here.TextWrapped=true
+    local scope=put("Dex",button(body,"DexScope",242,126,112,31,"All missing",rail))
+    scope.TextSize=12
+    local heading=put("Dex",label(body,"LocalCount",14,162,340,22,"",13,muted))
     local slots={}
-    for i=1,6 do
-      local y=130+(i-1)*29
-      slots[i]={put("Dex",label(body,"Missing"..i,14,y,115,28,"",13,ink,bold)),
-        put("Dex",label(body,"Spot"..i,130,y,224,28,"",12,accent))}
+    local perPage=4
+    local localOnly,zone,title,shown=true,nil,nil,0
+    for i=1,perPage do
+      local y=185+(i-1)*30
+      slots[i]={put("Dex",label(body,"Missing"..i,14,y,146,28,"",13,ink,bold)),
+        put("Dex",label(body,"Spot"..i,162,y,192,28,"",12,accent))}
     end
     local prev=put("Dex",button(body,"DexPrev",14,308,64,30,"Prev",rail))
     local page=put("Dex",label(body,"DexPage",90,308,180,30,"",13,muted))
@@ -888,8 +897,20 @@ do
     local start=1
     local list,best={},nil
     local areas={}
+    function control.tickDex()
+      if prefs.page~="Dex" then return end
+      local ok,k,label=pcall(control.currentDexMap)
+      if ok and (zone~=k or title~=label) then control.refreshDex(zone~=k and k~=nil) end
+    end
+    scope.MouseButton1Click:Connect(function()
+      localOnly=not localOnly start=1 control.refreshDex(false)
+    end)
     function control.refreshDex(rebuild)
       if prefs.page~="Dex" then return end
+      local okMap,k,name=pcall(control.currentDexMap)
+      if not okMap then k=nil name=nil end
+      if localOnly and k~=zone then start=1 end
+      zone,title=k,name
       local u=control.collection
       if rebuild then
         local ok,z,l=pcall(control.huntData)
@@ -908,26 +929,38 @@ do
       batch.Text=batch.Text.."  v"
       summary.TextSize=batch.Visible and 13 or 16
       summary.Size=UDim2.fromOffset(batch.Visible and 205 or 340,26)
-      local size=#list
+      local nearby,total=control.dexHere(control.huntCache,u.owned,zone)
+      local items=localOnly and nearby or list
+      local size=u.ready and #items or 0
+      shown=size
       if start>size then start=1 end
-      summary.Text=u.ready and (u.count.." caught   /   "..size.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
+      here.Text=title and ("Here  /  "..title) or "Locating current area..."
+      scope.Text=localOnly and "All missing" or "This area"
+      heading.Text=not u.ready and "Sync Caught to see what is missing." or
+        not localOnly and "Missing across all areas" or
+        not zone and "Waiting for map" or not control.huntCache and "Waiting for encounter data" or
+        total==0 and "No known wild encounters here" or
+        size==0 and ("All "..total.." known species caught here") or
+        ("Still to catch here   /   "..size.." of "..total)
+      summary.Text=u.ready and (u.count.." caught   /   "..#list.." missing") or ("Caught entries "..u.scanned.." / "..(u.total or "?"))
       local pick=control.hunt or control.areaPick
       tip.Text=
         not u.ready and "Select Hunt to sync your Caught pages automatically." or
         control.dexError and "Map data unavailable. Reopen Dex to retry." or pick and
-        ((control.hunt and "Hunting " or "Selected ")..pick.title.." / "..pick.area.." / "..math.floor(pick.chance*100+.5).."% missing") or
+        ((control.hunt and "Hunting " or "Selected ")..pick.title..(pick.area~="0" and " / "..pick.area or "").."\n"..control.huntLabel(pick,u.owned,control.targetPick)) or
         best and ("Best area: "..best.title.."  /  "..math.floor(best.chance*100+.5).."% missing by weight") or "No reachable wild targets."
-      if control.targetPick then tip.Text="Keep all. Check at Center after each catch until 6/6." end
-      if control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
+      if control.targetPick and not control.hunt then tip.Text="Keep all. Check at Center after each catch until 6/6." end
+      if control.hunt and control.batchLimit and not control.targetPick then tip.Text="Hunting "..control.hunt.title.."\nAll species, including duplicates"
+      elseif control.batchLimit and batch.Visible then tip.Text="Includes duplicates. Verify free Box slots first. Stops after "..control.batchLimit.." catches." end
       for i,pair in ipairs(slots) do
         pair[1].Visible=true pair[2].Visible=true
-        local item=u.ready and list[start+i-1]
+        local item=u.ready and items[start+i-1]
         local spot=item and item.spot
         pair[1].Text=item and item.name or ""
-        pair[2].Text=spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..(spot.method or string.format("%.1f%%",spot.rate*100))) or "  /  No route")) or item and (item.source or item.sighting and (item.sighting.." / No lane") or "Source unverified") or ""
+        pair[2].Text=item and item.localNote or spot and (spot.title..(spot.area~="0" and " "..spot.area or "")..(spot.n and ("  "..(spot.method or string.format("%.1f%%",spot.rate*100))) or "  /  No route")) or item and (item.source or item.sighting and (item.sighting.." / No lane") or "Source unverified") or ""
         if Enum.TextTruncate then pair[1].TextTruncate=Enum.TextTruncate.AtEnd pair[2].TextTruncate=Enum.TextTruncate.AtEnd end
       end
-      page.Text=size>0 and ("Page "..math.ceil(start/6).." of "..math.ceil(size/6)) or "Grass locations"
+      page.Text=size>0 and ("Page "..math.ceil(start/perPage).." of "..math.ceil(size/perPage)) or ""
       areaButton.Text=control.areaPick and "Change area  v" or "Choose area  v"
       hunt.Text=control.hunt and "Stop hunt" or control.areaPick and "Hunt this area" or "Auto hunt missing"
       hunt.TextColor3=control.hunt and ink or mint
@@ -944,8 +977,8 @@ do
         start=1 control.refreshDex(true)
       end)
     end)
-    prev.MouseButton1Click:Connect(function() start=math.max(1,start-6) control.refreshDex(false) end)
-    nextPage.MouseButton1Click:Connect(function() if start+6<=#list then start=start+6 end control.refreshDex(false) end)
+    prev.MouseButton1Click:Connect(function() start=math.max(1,start-perPage) control.refreshDex(false) end)
+    nextPage.MouseButton1Click:Connect(function() if start+perPage<=shown then start=start+perPage end control.refreshDex(false) end)
     hunt.MouseButton1Click:Connect(function()
       if control.hunt then
         if control.travel then control.stopTravel() end

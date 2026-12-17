@@ -847,6 +847,10 @@ do
     local b=prefs.shared~=false and self.shared and self.shared.raidEvidence and self.shared.raidEvidence[k]
     if (v and v.conflict) or (b and b.conflict) or (v and b and v.result~=b.result) then return end
     if (v and v.n or 0)+(b and b.n or 0)>=2 then return (v or b).result end
+    -- Shared Easy raid logs. Only a category fallback for this exact boss form.
+    if prefs.shared~=false and self.raidRun and self.raidRun.level=="Easy" and not v and not b
+      and foe=="Itachi@Itachi_Susanoo"
+      and (kind=="Fantasma" or kind=="Sombrio") then return "strong" end
   end
   function h:addRaid(v,bank)
     bank=bank or self.raidEvidence

@@ -106,12 +106,41 @@ end
 -- Names use the small atlas, including digits in species such as Android 18.
 function matchup.speciesLabel(layer)
   local key=word(layer,digits)
-  return key and matchup.dex[key] or nil
+  return matchup.dex[key or ""] or matchup.dex[battleName(letters(layer)) or ""] or nil
 end
 function control.raid(battle)
   local hud=battle and battle:FindFirstChild("RaidHUD")
   if visible(hud) and visible(hud:FindFirstChild("Chefe")) then return hud end
 end
+-- Gen 1 expansion 02 preview. Never count preview rows as live catches or spawns.
+matchup.preview={
+  [202]={"Zoro",{"Aço"},{atk=1}},
+  [203]={"Zoro Time Skip",{"Aço","Vento"},{atk=2}},
+  [204]={"Zoro King of Hell",{"Aço","Vento"},{atk=2,def=1}},
+  [205]={"Tengen Uzui",{"Aço","Fogo"},{atk=1,spe=1}},
+  [206]={"Ichigo",{"Fantasma"},{atk=1}},
+  [207]={"Ichigo Bankai",{"Fantasma","Aço"},{spe=2}},
+  [208]={"Ichigo Vasto Lorde",{"Fantasma","Sombrio"},{hp=3}},
+  [209]={"Ichigo Mugetsu",{"Sombrio"},{spa=3}},
+  [210]={"Ichigo Fullbring Bankai",{"Aço","Lutador"},{def=3}},
+  [211]={"Ichigo True Shikai",{"Fantasma","Vento"},{spe=3}},
+  [212]={"Ichigo Horn of Salvation",{"Fantasma","Psíquico"},{spd=3}},
+  [213]={"Ichigo Crimson Chains",{"Fantasma","Aço"},{atk=3}},
+  [214]={"Tanjiro",{"Água"},{atk=1}},
+  [215]={"Tanjiro Hinokami Kagura",{"Água","Fogo"},{atk=2}},
+  [216]={"Tanjiro Sun Breathing",{"Fogo","Água"},{atk=3}},
+  [217]={"Tanjiro Demon King",{"Sombrio","Veneno"},{hp=3}},
+  [218]={"Poseidon",{"Água","Aço"},{spe=2},legendary=true},
+  [219]={"Majin Buu",{"Fada"},{hp=1}},
+  [220]={"Super Buu",{"Fada","Sombrio"},{atk=2},"Majin Buu Super"},
+  [221]={"Pure Majin Buu",{"Sombrio","Fada"},{spa=3},"Majin Buu Pure"},
+  [222]={"Piccolo",{"Dragão","Psíquico"},{spa=2}},
+  [223]={"Orange Piccolo",{"Dragão","Lutador"},{hp=1,atk=1,def=1},"Piccolo Orange"},
+  [224]={"Vegeta",{"Lutador"},{atk=1}},
+  [225]={"Super Saiyan Vegeta",{"Lutador","Elétrico"},{atk=1,spa=1},"Vegeta Super Saiyan"},
+  [226]={"Majin Vegeta",{"Lutador","Sombrio"},{atk=3},"Vegeta Majin"},
+  [227]={"Vegeta Blue Evolution",{"Lutador","Elétrico"},{spa=3}}
+}
 function matchup.indexDex()
   if matchup.dex or not Data.Species then return end
   local dex,labels,profiles,catalog={},{},{},{}
@@ -134,16 +163,36 @@ function matchup.indexDex()
       local baseName=translate(s.name)
       labels[s]=baseName
       alias(baseName,s) alias(s.name,s)
+      if id=="swamp_demon" then alias("Swamp Demon",s) alias("Demonio do Pantano",s) end
       local function add(k,f)
         local name=translate(f.name or s.name)
         local p={name=s.name.."@"..tostring(k),formId=k,origin=s,types=f.types or s.types,
           base=f.base or s.base,ev=f.ev or (f==s and s.ev or nil),passive=f.passive,abilities=f.abilities or s.abilities,dexNo=f.dexNo,title=name}
+        local row=matchup.preview[tonumber(p.dexNo)]
+        if row and (plain(name)==plain(row[1]) or (row[4] and plain(name)==plain(row[4]))) then
+          if not p.ev or (type(p.ev)=='table' and not next(p.ev)) then p.ev=row[3] end
+          if not p.types or not p.types[1] then p.types=row[2] end
+          if f~=s then
+            alias(row[1],p)
+            if row[4] then alias(row[4],p) end
+          end
+        end
         labels[p]=name profiles[f]=p
         if f~=s then alias(name,p) alias(f.name,p) alias(k,p) alias(baseName..name,p) alias(s.name..(f.name or ""),p) end
         catalog[#catalog+1]={species=id,form=k,name=name,dexNo=p.dexNo,types=p.types,ev=p.ev,base=p.base,abilities=p.abilities,passive=p.passive}
       end
       add("base",s)
       for k,f in pairs(s.forms or {}) do add(k,f) end
+    end
+  end
+  for n,row in pairs(matchup.preview) do
+    local key=plain(row[1])
+    local alt=row[4] and plain(row[4])
+    if dex[key]==nil and (not alt or dex[alt]==nil) then
+      local p={name=row[1],title=row[1],types=row[2],ev=row[3],dexNo=n,preview=true,legendary=row.legendary}
+      labels[p]=row[1]
+      alias(row[1],p)
+      if alt then alias(row[4],p) end
     end
   end
   matchup.dex=dex matchup.labels=labels matchup.profiles=profiles matchup.catalog=catalog
@@ -181,7 +230,7 @@ function matchup.evText(ev)
 end
 function matchup.describe(s)
   if not s then return end
-  return {name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
+  return {preview=s.preview,legendary=s.legendary,name=s.title or (matchup.labels and matchup.labels[s]) or s.name,form=s.formId,
     species=s.origin and s.origin.name or s.name,dexNo=s.dexNo,types=s.types,base=s.base,
     ev=(s.formId or not next(s.forms or {})) and s.ev or nil,
     abilities=s.abilities,passive=s.passive,uncertain=not s.formId and next(s.forms or {})~=nil}
@@ -393,7 +442,7 @@ function matchup.bindEffects(hud,player,foe,key)
   local state=matchup.effects
   if not state or state.hud~=hud then state={hud=hud} matchup.effects=state end
   if not state.us or state.key~=key or state.us.sp~=player then
-    if state.them then state.them.ash=0 state.them.ashLife=nil end
+    if state.them then state.them.ash=0 state.them.ashLife=nil state.them.lastDirect=nil end
     state.us=matchup.newSide(player) state.key=key
   end
   if not state.them or state.them.sp~=foe then
@@ -423,6 +472,14 @@ function matchup.readEffect(t,text,event)
       m=action and Moves[byName[action]]
     elseif t.usedConfirmed then m=Moves[t.id] end
     if not m then return end
+    if not other and t.usedConfirmed and not t.patternCounted then
+      t.patternCounted=true
+      target.lastDirect=m.cat~="sta" and t.id or nil
+      if target.adaptLeft then
+        target.adaptLeft=target.adaptLeft-1
+        if target.adaptLeft<=0 then target.adaptType=nil target.adaptLeft=nil end
+      end
+    end
     if target.ashLife then
       target.ashLife=target.ashLife-1
       if target.ashLife<=0 then target.ash=0 target.ashLife=nil end
@@ -435,6 +492,10 @@ function matchup.readEffect(t,text,event)
     if m.chargeSpend and m.chargeSpend.need and s.charge>=m.chargeSpend.need then s.charge=s.charge-m.chargeSpend.need end
     if other then t.enemyAttack=m else t.ourAttack=m end
     return
+  end
+  local a=matchup.ability(state.them.sp)
+  if a and a.adapt and t.ourAttack and other and text:find("adaptedto",1,true) and text:find("-typemoves",1,true) then
+    state.them.adaptType=t.ourAttack.type state.them.adaptLeft=a.adapt.turns
   end
   if event=="enemy_miss" then t.enemyAttack=nil return end
   if event=="player_miss" then t.ourAttack=nil return end
@@ -509,12 +570,19 @@ function matchup.modifier(o,m,hero,foe,hits)
     if p.frost.vsPoison and r.poison then mult=mult*(1+p.frost.vsPoison) end
   end
   if p.wolfScent and r.lowered and m.cat=="fis" then mult=mult*(1+p.wolfScent) end
+  local ability=matchup.ability(foe) or {}
+  if ability.patternRead and r.lastDirect and r.lastDirect==o.id then
+    guard=math.max(guard,ability.patternRead.reduce or 0)
+  end
+  if ability.adapt and r.adaptType and r.adaptType==m.type and (r.adaptLeft or 0)>0 then
+    guard=math.max(guard,ability.adapt.reduce or 0)
+  end
   local g=q.firstContact
   if g and (not g.cat or g.cat==m.cat) and (not g.once or r.shield) then guard=math.max(guard,(g.reduce or 0)/hits) end
   if q.plates and (r.plates or 0)>0 then guard=math.max(guard,q.plates.reduce) end
   if q.rmFlow and (r.flow or 0)>0 then guard=math.max(guard,q.rmFlow.reduce) end
   if q.futureSight and not m.sureHit and m.acc~=0 then o.dodge=q.futureSight.chance/100 end
-  o.regen=q.regen
+  o.regen=q.regen or (not ability.formPassive and ability.regen) or (foe and Data.Species and Data.Species.swamp_demon and (foe.origin or foe)==Data.Species.swamp_demon and ability.regen) or nil
   o.passiveFactor=mult*(1-guard)
   return o.passiveFactor
 end
