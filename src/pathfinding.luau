@@ -101,6 +101,10 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
     if not from[goal] then
         if road and not allowTrainers then return plan(md,sx,sz,gx,gz,blocked,true,allowGrass) end
         if grass then return plan(md,sx,sz,gx,gz,blocked,false,true) end
+        -- Floors without a grass mask still need the story-actor fallback.
+        if not allowGrass and mission and mission==control.travelWalk and control.travel and control.travel.hunt then
+          return plan(md,sx,sz,gx,gz,blocked,true,true)
+        end
         return nil
     end
     local path={}

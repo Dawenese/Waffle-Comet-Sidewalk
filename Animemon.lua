@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.3
+-- Animemon Auto Battle v8.2.4
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.3"
+  local version="8.2.4"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -4930,6 +4930,10 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
     if not from[goal] then
         if road and not allowTrainers then return plan(md,sx,sz,gx,gz,blocked,true,allowGrass) end
         if grass then return plan(md,sx,sz,gx,gz,blocked,false,true) end
+        -- Floors without a grass mask still need the story-actor fallback.
+        if not allowGrass and mission and mission==control.travelWalk and control.travel and control.travel.hunt then
+          return plan(md,sx,sz,gx,gz,blocked,true,true)
+        end
         return nil
     end
     local path={}
@@ -6854,6 +6858,16 @@ do
     if was and alive then gui.Enabled=true end
     return ok and msg or "Check transfer menu"
   end
+  function control.noteGate(t,need,dialogue,inBattle)
+    if not t.hunt or not t.edge or not need or not dialogue or inBattle then return end
+    t.gates=t.gates or {}
+    t.gates[t.edge]=(t.gates[t.edge] or 0)+1
+    if t.gates[t.edge]<2 then return end
+    t.skip[t.edge]=true
+    control.huntBlocks[t.edge]=true
+    log("Quest gate closed / "..t.edge.." / "..tostring(need))
+    return true
+  end
   function control.travelWalk(allowed,report,maps,origins,root,onMap,plan,walk,tile,key,cross)
     local t=control.travel
     local id=here(maps,function(k) return origins[k] and onMap(k) end)
@@ -6964,7 +6978,7 @@ do
             -- plan already retries with trainers, then grass, before returning nil.
             if path then
               local cost=#path+(d[3]==v.dir and 0 or 1000)-matchup.history:gateBonus(id,dest,v.x,v.y)
-              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,bus=v.bus,rift=v.rift,span=span} end
+              if not best or cost<best.cost then best={x=ax,y=ay,key=d[4],cost=cost,need=v.need,bus=v.bus,rift=v.rift,span=span} end
             end
           end
         end
@@ -7024,7 +7038,16 @@ do
         end
         task.wait(.1)
       end
-    elseif cross(id,dest,best.key,best.span) then return "entered" end
+    elseif cross(id,dest,best.key,best.span) then return "entered"
+    elseif t.hunt and best.need and allowed() and onMap(id) then
+      local c=getCanvas()
+      local d=c and c:FindFirstChild("Dialog")
+      local dialog=d and d:FindFirstChild("Dialogo")
+      local battle=c and c:FindFirstChild("Battle")
+      -- Let the normal dialogue handler close the message before replanning.
+      control.noteGate(t,best.need,visible(dialog and dialog:FindFirstChild("Caixa")),
+        matchup.history.active or visible(battle and battle:FindFirstChild("Batalha")))
+    end
     return chestBlocked() and "Interrupted" or "Exit blocked"
   end
   function control.runTravel()
@@ -8272,6 +8295,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.4","Quest gates","Dex skips repeated locked exits and retries cave paths past cleared story events."},
       {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},
       {"8.1.0","Collection and AFK tools","Explore walks to the nearest Center. Dex hunts missing species. Stats shows drops, hourly earnings and the watchdog. Settings save locally."},
       {"8.0.22","Enemy IVs and raids","Check enemy IVs on the right. Hover for help or click Large to resize. Open Raids to pick a boss and difficulty."},

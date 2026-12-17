@@ -16,6 +16,10 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.4
+
+- Automatic hunts skip a quest gate after two unsuccessful crossings with dialogue. A fresh hunt retries the gate so newly unlocked areas remain accessible. Cave routing now tries ordinary walking past cleared story events on maps without grass.
+
 ## Version 8.2.3
 
 - Dex Hunter can use Center portals to Wisteria and Karakura for disconnected routes or to save more than six hops. **Each confirmed transfer spends 5,000 in-game coins.** Automatic hunts skip Hosu streets, check for stalled movement after 12 seconds, and switch areas after 60 seconds of walking without encounters. Some story paths still require progression.
