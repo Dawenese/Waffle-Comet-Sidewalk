@@ -16,6 +16,11 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.11
+
+- Six sidebar sections group related controls. Press Home to show or hide the panel.
+- In Explore, open Farm area and choose a destination. Areas are sorted by highest wild level. Center transfers are marked with their 5,000-coin cost. Press F6 to start or cancel. Current grass keeps you in place without zone travel.
+
 ## Version 8.2.10
 
 - Walking and supported battle buttons work in the background. The PC scan uses an in-game virtual click for Summary and releases the Move selection before reading IVs.

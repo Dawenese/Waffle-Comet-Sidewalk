@@ -5,8 +5,8 @@ local enabled,alive,busy=false,true,false
 local epoch,attempts,battles=0,0,0
 local pending,lastState,wasBattle,offerKey
 local rgb=Color3.fromRGB
-local ink,muted,accent,mint=rgb(237,242,246),rgb(166,181,193),rgb(125,198,214),rgb(77,218,189)
-local dark,card,rail=rgb(14,19,24),rgb(22,30,37),rgb(37,48,58)
+local ink,muted,accent,mint=rgb(242,240,255),rgb(177,174,203),rgb(179,158,255),rgb(198,181,255)
+local dark,card,rail=rgb(16,16,29),rgb(26,25,44),rgb(43,41,65)
 local bold=Enum.Font.GothamBold
 local gui=Instance.new("ScreenGui",PlayerGui)
 gui.Name="AnimemonAutoBattle"
@@ -21,6 +21,10 @@ local function box(parent,name,x,y,w,h,color,r,kind)
   o.BorderSizePixel=0
   o.BackgroundColor3=color or dark
   o.BackgroundTransparency=color and 0 or 1
+  if color and w>=16 and h>=16 and kind~="ScrollingFrame" then
+    local corner=Instance.new("UICorner",o)
+    corner.CornerRadius=UDim.new(0,r or (kind=="TextButton" and 7 or 10))
+  end
 
   return o
 end
@@ -42,12 +46,12 @@ local function button(p,name,x,y,w,h,text,c)
   b.Font=bold
   return b
 end
-local frame=box(gui,"Panel",0,0,400,582,dark)
+local frame=box(gui,"Panel",0,0,400,536,dark)
 frame.Active=true
 frame.Draggable=false
 local scale=Instance.new("UIScale",frame)
 local border=Instance.new("UIStroke",frame)
-border.Color=rgb(61,77,88)
+border.Color=rgb(85,78,117)
 border.Transparency=0
 local header=box(frame,"Header",0,0,400,64,dark)
 box(header,"Brand",22,29,4,14,mint)
@@ -55,7 +59,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.10"
+  local version="8.2.11"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -89,13 +93,14 @@ hide.TextSize=20
 hide.MouseButton1Click:Connect(function() gui.Enabled=false end)
 local strip=box(frame,"Control",0,64,400,74,card)
 local dot=box(strip,"Light",0,0,3,74,muted)
+Instance.new("UICorner",dot).CornerRadius=UDim.new(1,0)
 local state=label(strip,"State",22,10,236,21,"Paused",15,ink,bold)
 local status=label(strip,"Detail",22,30,241,36,"",12,muted)
 status.TextWrapped=true
 local toggle=button(strip,"Run",278,17,100,40,"Start",mint)
-local body=box(frame,"Details",16,145,368,433)
+local body=box(frame,"Details",158,92,368,433)
 box(body,"FooterRule",4,391,360,1,rail)
-label(body,"Shortcuts",4,396,360,30,"F8  Run / pause     F6  Farm     F7  Quest    HOME  Hide",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
+label(body,"Shortcuts",4,396,360,30,"F6   Auto Farm      /      F7   Auto Quest",12,muted,Enum.Font.Code,Enum.TextXAlignment.Center)
 local row=box(body,"Learning",14,0,340,52,card,10)
 label(row,"Heading",14,5,192,21,"Move learning",14,ink,bold)
 label(row,"Hint",14,25,202,19,"Choose new abilities",12,muted)
@@ -128,26 +133,66 @@ layout.Padding=UDim.new(0,3)
 local compact=prefs.homeSeen and prefs.compact==true or false
 prefs.homeSeen=true
 local control={held={},build=header.GetAttribute and header:GetAttribute("Build") or nil}
+function control.styleSwitches(root)
+  local styles={
+    Farm={"Auto Farm","F6   Walk back and forth in grass"},
+    AutoLead={"Auto Lead"},Quest={"Auto Quest     F7"},Chest={"Auto Chest"},
+    EVBroly={"Broly EVs"},Emergency={"Emergency switch"},TrainerSwitch={"Trainer switch"},
+    Watchdog={"Watchdog"},Adaptive={"Learning"},CatchMode={"Auto catch"},RareStop={"Pause on rare"}
+  }
+  for _,b in ipairs(root:GetChildren()) do
+    local style=styles[b.Name]
+    if style and b:IsA("TextButton") then
+      local w,h=b.Size.X.Offset,b.Size.Y.Offset
+      b.TextTransparency=1
+      b.BackgroundColor3=card
+      local title=label(b,"SwitchName",11,0,w-59,style[2] and 25 or h,style[1],w<190 and 12 or 14,ink,Enum.Font.GothamMedium)
+      local hint=style[2] and label(b,"Hint",11,22,w-68,20,style[2],12,muted)
+      local track=box(b,"SwitchTrack",w-47,math.floor(h/2)-10,36,20,rail,10)
+      local knob=box(track,"Knob",3,3,14,14,ink)
+      Instance.new("UICorner",knob).CornerRadius=UDim.new(1,0)
+      local function paint()
+        local trip=b.Text:find("Cancel trip",1,true)
+        local on=trip or b.Text:find(": On",1,true)
+        track.BackgroundColor3=on and rgb(141,111,224) or rgb(70,68,95)
+        knob.BackgroundColor3=on and ink or rgb(193,189,214)
+        knob.Position=UDim2.fromOffset(on and 19 or 3,3)
+        if hint then hint.Text=trip and "F6   Cancel travel" or style[2] end
+        if b.Name=="TrainerSwitch" then title.Text=on and "Trainer switch    +25% or low HP" or "Trainer switch    Always stay" end
+      end
+      b:GetPropertyChangedSignal("Text"):Connect(paint)
+      paint()
+    end
+  end
+end
 control.raidPanel=box(frame,"RaidSummary",0,138,400,108,dark)
 control.raidPanel.Visible=false
+toggle.TextColor3=dark
 local function resize()
   control.raidPanel.Visible=compact and control.rift~=nil
   local extra=control.raidPanel.Visible and 108 or 0
-  local h=(compact and 138 or 582)+extra
+  local h=(compact and 138 or 536)+extra
   body.Visible=not compact
   fold.Text=compact and "+" or "-"
-  local width=compact and 400 or 638
+  local width=compact and 400 or 774
   frame.Size=UDim2.fromOffset(width,h)
   header.Size=UDim2.fromOffset(width,64)
-  strip.Size=UDim2.fromOffset(width,74)
-  status.Size=UDim2.fromOffset(width-159,36)
-  state.Size=UDim2.fromOffset(width-164,21)
-  toggle.Position=UDim2.fromOffset(width-122,17)
-  fold.Position=UDim2.fromOffset(width-93,14)
-  hide.Position=UDim2.fromOffset(width-51,14)
+  strip.Position=compact and UDim2.fromOffset(0,64) or UDim2.fromOffset(207,9)
+  strip.Size=UDim2.fromOffset(compact and 400 or 365,64)
+  dot.Position=UDim2.fromOffset(12,14)
+  dot.Size=UDim2.fromOffset(8,8)
+
+  state.Position=UDim2.fromOffset(28,7)
+  status.Position=UDim2.fromOffset(12,26)
+  status.Size=UDim2.fromOffset(compact and 268 or 248,33)
+  state.Size=UDim2.fromOffset(230,21)
+  toggle.Position=UDim2.fromOffset(compact and 288 or 268,13)
+  toggle.Size=UDim2.fromOffset(86,38)
+  fold.Position=UDim2.fromOffset(width-93,22)
+  hide.Position=UDim2.fromOffset(width-51,22)
   if control.side then
     control.side.Visible=not compact control.help.Visible=not compact
-    control.zoom.Position=UDim2.fromOffset(width-185,14)
+    control.zoom.Position=UDim2.fromOffset(width-185,22)
     control.zoom.Text=({"Medium","Large","Fit"})[prefs.zoom or 2]
     control.resetHelp()
   end
@@ -171,7 +216,7 @@ fold.MouseButton1Click:Connect(function()
 end)
 -- Keep opponent evidence beside the controls on every full-size page.
 do
-  local side=box(frame,"Encounter",400,195,222,292,card)
+  local side=box(frame,"Encounter",536,142,222,292,card)
   control.side=side
   local function field(n,x,y,w,h,str,size,color,font)
     return label(side,n,x,y,w,h,str,size,color,font)
@@ -208,7 +253,7 @@ do
     note.TextColor3=r.perfectIV and mint or muted
     note.Text=r.perfectIV and "Perfect IVs   /   6 of 6" or r.ivCount==0 and "No IVs visible. Dashes mean unknown, not zero." or r.ivCount<6 and (r.ivCount.." of 6 visible. Others unknown.") or (r.maxIVs.." of 6 at the maximum of 31.")
   end
-  local help=box(frame,"Help",400,494,222,80,card)
+  local help=box(frame,"Help",536,445,222,80,card)
   control.help=help
   local heading=label(help,"Title",14,7,196,19,"QUICK HELP",12,accent,bold)
   local desc=label(help,"Description",14,27,194,52,"",12,ink)
@@ -255,10 +300,11 @@ do
   local owner
   function control.resetHelp()
     owner=nil heading.Text="QUICK HELP"
-    desc.Text="Hover over a control to see what it does."
+    desc.Text="Point to a control for details and shortcuts."
   end
   control.resetHelp()
   function control.bindHelp(v)
+    if v.ClassName=="UICorner" or v.ClassName=="UIGradient" or v.ClassName=="UIStroke" then return end
     if not v.MouseEnter or not v.MouseLeave then return end
     local n=v.Name
     local page=n:match("^Tab(.+)") or n:match("^Open(.+)")
@@ -273,6 +319,7 @@ do
     v.MouseLeave:Connect(function() if owner==v then control.resetHelp() end end)
   end
   tips.Title="Drag the header to move the panel. Walking and battle controls stay active."
+  tips.FarmArea="Choose a wild area. F6 starts travel and farming. Routes marked 5,000 use a Center."
   control.zoom=button(header,"Zoom",215,14,80,34,"",rail)
   control.zoom.MouseButton1Click:Connect(function()
     prefs.zoom=(prefs.zoom or 2)%3+1 resize()

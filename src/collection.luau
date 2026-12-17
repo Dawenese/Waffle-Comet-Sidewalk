@@ -542,7 +542,7 @@ function control.huntData(skip)
   return control.huntRank(control.huntCache,control.collection.owned,dist,skip)
 end
 function control.huntWalk(t,md,x,z,plan,walk,tile,allowed)
-  local area=t.hunt.area
+  local area=(t.farmSpot or t.hunt).area
   local choices={}
   t.attemptedTiles=t.attemptedTiles or {}
   for i=1,md.w*md.h do

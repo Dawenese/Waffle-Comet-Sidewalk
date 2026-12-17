@@ -56,7 +56,9 @@ function control.patrol(allowed,report,maps,origins,root,onMap,plan,walk,tile,ke
       if lane and lane.zone~=zone then return "Farm paused: map changed" end
       control.returning=nil
       local md=maps[zone]
-      local fresh=control.findLane(md,x,z,control.hunt and control.hunt.area)
+      local spot=control.hunt or control.farmSpot
+      if control.farmSpot and control.farmSpot.id~=zone then return "Farm paused: map changed" end
+      local fresh=control.findLane(md,x,z,spot and spot.area)
       if not fresh then return "Farm paused: stand on a safe grass strip" end
       local along,across=x,z
       if lane and lane.vertical then along,across=z,x end

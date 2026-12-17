@@ -181,6 +181,10 @@ do
       if control.dexDiag then control.dexDiag("travel_stop",msg) end
       control.stopHunt()
     end
+    if control.travel.farmSpot then
+      control.farmButton.Text="Auto Farm: Off  [F6]"
+      control.farmButton.TextColor3=ink
+    end
     control.travel=nil
     if control.paintRaidPage then control.paintRaidPage() end
     control.travelBtn.Text="Zone Travel" control.travelBtn.TextColor3=mint
@@ -188,7 +192,7 @@ do
     if msg then show(msg) log(msg) end
   end
   function control.startTravel(row)
-    if row.n==nil or (row.n==0 and not row.vendor and not row.hunt and not row.transfer and not control.raidMap(row.id)) then return end
+    if row.n==nil or (row.n==0 and not row.vendor and not row.hunt and not row.farmSpot and not row.transfer and not control.raidMap(row.id)) then return end
     if control.travel then control.stopTravel() end
     if questOn then setQuest(false) end
     if control.farm then control.setFarm(false) end
@@ -408,7 +412,7 @@ do
       end
       return "No reachable Box PC"
     end
-    if id==t.goal and t.hunt and not t.transfer then
+    if id==t.goal and (t.hunt or t.farmSpot) and not t.transfer then
       t.edge=nil
       local pos=root.Position-origins[id]
       report("Approaching grass in "..t.title)
@@ -434,7 +438,7 @@ do
       end
       return "arrived"
     end
-    local skip=t.hunt and control.huntGridBlocks(maps,id,t.skip) or t.skip
+    local skip=(t.hunt or t.farmSpot) and control.huntGridBlocks(maps,id,t.skip) or t.skip
     local dist,first=control.routes(maps,origins,id,skip)
     local dest=first[t.goal]
     if not dest then return "No open route" end
@@ -660,7 +664,7 @@ do
         log("Center transfer confirmed / continuing to "..t.title)
       elseif t.transfer and msg and (t.paid or msg:find("^Check ")) then
         control.stopTravel(msg) log(msg)
-        if t.hunt then enable(false) show(msg) end
+        if t.hunt or t.farmSpot then enable(false) show(msg) end
       elseif msg=="arrived" then
         local target=t.hunt
         t.hunt=nil
@@ -673,7 +677,11 @@ do
           enable(false) show("Arrived in "..t.title)
           if t.inspect then control.requestOrganize(t.inspect,t.resume) end
         end
-        if target and control.collection.active and control.collection.ready then
+        if t.farmSpot then
+          control.setFarm(true)
+          control.farmSpot=t.farmSpot
+          show("Farming "..t.farmSpot.label)
+        elseif target and control.collection.active and control.collection.ready then
           control.hunt=nil
           control.setFarm(true,true) control.hunt=target control.refreshDex(true)
         elseif target then
@@ -700,7 +708,10 @@ do
           if t.hunt then control.huntBlocks[t.edge]=true end
         end
         if t.fail>=4 or msg=="No open route" or msg=="No safe grass route" then
-          if t.hunt then
+          if t.farmSpot then
+            control.stopTravel("Farm blocked / "..tostring(msg))
+            enable(false) show("Farm blocked / "..tostring(msg))
+          elseif t.hunt then
             local skipped=t.huntSkip or {}
             skipped[t.hunt.id.."/"..t.hunt.area]=true
             -- Recompute from the actual position. Other areas behind this edge
@@ -730,6 +741,7 @@ function control.setFarm(on,forDex)
   if on and control.rift then control.setRift(false) end
   control.stalls,control.retryAt=0,0
   control.emptyWalk=0
+  control.farmSpot=nil
   control.farm=on
   control.lane=nil control.returning=nil
   control.farmButton.Text=on and "Auto Farm: On  [F6]" or "Auto Farm: Off  [F6]"
@@ -740,4 +752,47 @@ function control.setFarm(on,forDex)
   end
   log(on and "Farm: wild encounters only" or "Farm off")
 end
-control.farmButton.MouseButton1Click:Connect(function() control.setFarm(not control.farm) end)
+-- Keep the ordinary farm destination independent of collection progress.
+function control.farmAreas()
+  local maps=require(game.ReplicatedStorage.AventuraAnime.MapData)
+  control.huntCache=control.huntCache or control.huntIndex(maps,Data.Species)
+  local routes,out={},{}
+  for _,row in ipairs(control.zoneList(true)) do routes[row.id]=row end
+  for _,z in ipairs(control.huntCache.zones) do
+    local route=routes[z.id]
+    if route and route.n and z.id~="hosu" and z.total>0 then
+      local label=route.title..(z.area=="0" and "" or " / "..z.area)
+      table.insert(out,{id=z.id,area=z.area,title=route.title,label=label,n=route.n,via=route.via,
+        low=z.low,high=z.high,key=z.id.."/"..z.area})
+    end
+  end
+  table.sort(out,function(a,b)
+    if a.high~=b.high then return (a.high or 0)>(b.high or 0) end
+    if a.n~=b.n then return a.n<b.n end
+    return a.label<b.label
+  end)
+  return out
+end
+function control.toggleFarm()
+  if control.travel and control.travel.farmSpot then
+    control.stopTravel("Farm travel cancelled") return
+  end
+  if control.farm or not control.farmPick then control.setFarm(not control.farm) return end
+  if control.capture or control.sorting or control.ev or control.purchaseHold or matchup.history.active or chestBlocked() then
+    show("Finish the current activity first") return
+  end
+  local ok,areas=pcall(control.farmAreas)
+  local spot
+  if ok then
+    for _,v in ipairs(areas) do if v.key==control.farmPick.key then spot=v break end end
+  end
+  if not spot then show("Farm route unavailable. Choose an area.") return end
+  if spot.via and not control.farmPick.via then show("Route now costs 5,000. Reselect area.") return end
+  if control.hunt then control.stopHunt() end
+  control.collection.active=false control.beforeHunt=nil control.paintCatch()
+  control.startTravel({id=spot.id,title=spot.label,n=spot.n,via=spot.via,farmSpot=spot})
+  control.travel.farmSpot=spot
+  control.farmButton.Text="Cancel trip  [F6]"
+  control.farmButton.TextColor3=mint
+end
+control.farmButton.MouseButton1Click:Connect(control.toggleFarm)

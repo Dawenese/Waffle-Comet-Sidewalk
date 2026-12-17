@@ -191,7 +191,7 @@ local function enable(v)
   state.Text=v and "Running" or "Paused"
   toggle.Text=v and "Pause" or "Start"
   toggle.TextColor3=v and ink or dark
-  toggle.BackgroundColor3=v and rgb(48,69,77) or mint
+  toggle.BackgroundColor3=v and rgb(75,63,112) or mint
   dot.BackgroundColor3=v and mint or muted
   if control.rift then control.paintRaidPage() control.raidPaint() end
   show(v and "Watching battle" or "Stopped")

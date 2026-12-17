@@ -26,22 +26,41 @@ do
     popup.CanvasSize=UDim2.fromOffset(0,#choices*37+4)
     for i,row in ipairs(choices) do
       local b=button(popup,"Option"..i,2,2+(i-1)*37,328,35,row[1],row[3] and rail or card)
-      b.TextSize=14 b.TextColor3=row[3] and mint or ink
+      b.TextSize=14 b.TextWrapped=true b.TextColor3=row[3] and mint or ink
       b.MouseButton1Click:Connect(function()
         closeList()
         onPick(row[2])
       end)
     end
   end
+  local tab=(function()
+  local groups={
+    {"Home","Overview",{"Home"}},
+    {"Combat","Battle",{"Battle","Raids","Intel"}},
+    {"Explore","Explore",{"Explore"}},
+    {"Collection","Collection",{"Catch","Dex"}},
+    {"Shops","Shops",{"Store","NPC"}},
+    {"Reports","Reports",{"Stats","Activity"}}
+  }
+  local section,nav={},{}
   local function tab(page)
     closeList()
     if not pages[page] then page="Home" end
     control.resetHelp()
     prefs.page=page
+    for _,group in ipairs(groups) do
+      local selected=section[page]==group
+      local item=nav[group]
+      item.button.BackgroundColor3=selected and rgb(65,57,99) or card
+      item.caption.TextColor3=selected and ink or muted
+      item.mark.Visible=selected
+      if selected then group.last=page end
+    end
     for name,items in pairs(pages) do
       for _,v in ipairs(items) do v.Visible=name==page end
       local active=name==page
-      tabs[name].TextColor3=active and mint or muted
+      tabs[name].Visible=section[name]==section[page]
+      tabs[name].TextColor3=active and ink or muted
       tabs[name].BackgroundColor3=active and card or dark
     end
     if control.paintCatch then control.paintCatch() end
@@ -49,15 +68,57 @@ do
     if page=="Dex" and control.refreshDex then control.refreshDex(true) end
     if page=="Stats" and control.refreshStats then control.refreshStats() end
   end
-  box(body,"TabRule",4,39,600,1,rail)
-  for i,name in ipairs({"Home","Battle","Explore","Raids","Catch","Dex","Intel","NPC","Store","Stats","Activity"}) do
-    local x=4+(i-1)*54
-    local b=button(body,"Tab"..name,x,0,53,39,name,dark)
-    b.TextSize=12
-    tabs[name]=b
-    put(name,box(body,"Active"..name,x,38,53,3,mint))
-    b.MouseButton1Click:Connect(function() tab(name) end)
+  do
+    local sidebar=box(body,"Navigation",-146,0,143,432,card)
+    label(sidebar,"Caption",16,12,110,20,"WORKSPACE",11,muted,Enum.Font.Code)
+    box(body,"TabRule",14,39,340,1,rail)
+    local names={Intel="Enemy intel",Catch="Catching",Dex="Dex Hunter",NPC="Vendors",Stats="Overview",Activity="Activity",Store="Orb store",Home="Dashboard",Explore="Travel & farming"}
+    for i,group in ipairs(groups) do
+      local y=42+(i-1)*49
+      local b=button(sidebar,"Section"..i,8,y,127,41,"",card)
+      local mark=box(b,"Mark",0,12,3,17,mint)
+      local caption=label(b,"Caption",35,0,92,41,group[1],14,muted,Enum.Font.GothamMedium)
+      local function lineIcon(x,y,w,h,angle)
+        local shape=box(b,"Icon",x+10,y+12,w,h,muted)
+        shape.Rotation=angle or 0
+      end
+      if i==1 then
+        for _,x in ipairs({1,9}) do for _,y in ipairs({1,9}) do lineIcon(x,y,6,6) end end
+      elseif i==2 then
+        lineIcon(0,7,17,2,45) lineIcon(0,7,17,2,-45) lineIcon(1,11,6,2,45) lineIcon(10,11,6,2,-45)
+      elseif i==3 then
+        lineIcon(1,7,15,2,-45) lineIcon(8,3,7,2) lineIcon(13,3,2,7)
+      elseif i==4 then
+        for _,x in ipairs({1,5,10}) do lineIcon(x,2,2,13,x==10 and -15 or 0) end
+      elseif i==5 then
+        lineIcon(2,5,13,2) lineIcon(2,6,2,9) lineIcon(13,6,2,9) lineIcon(2,14,13,2)
+        lineIcon(6,1,2,5) lineIcon(10,1,2,5) lineIcon(6,1,6,2)
+      else
+        lineIcon(1,8,3,7) lineIcon(7,2,3,13) lineIcon(13,5,3,10)
+      end
+      nav[group]={button=b,caption=caption,mark=mark}
+      b.MouseButton1Click:Connect(function() tab(group.last or group[3][1]) end)
+      local width=math.floor(340/#group[3])
+      for j,name in ipairs(group[3]) do
+        section[name]=group
+        local x=14+(j-1)*width
+        local single=#group[3]==1
+        local item=button(body,"Tab"..name,x,0,width-3,35,names[name] or name,dark)
+        item.TextSize=single and 18 or 13
+        if single then item.TextXAlignment=Enum.TextXAlignment.Left item.BackgroundTransparency=1 end
+        tabs[name]=item
+        put(name,box(body,"Active"..name,x,38,single and 32 or width-3,2,mint))
+        item.MouseButton1Click:Connect(function() tab(name) end)
+      end
+    end
+    box(sidebar,"Rule",16,349,111,1,rail)
+    label(sidebar,"Shortcut",16,364,118,22,"F8    Start / pause",12,muted)
+    label(sidebar,"Visibility",16,390,118,22,"HOME  Hide",12,muted)
+    label(body,"Insights",378,0,210,35,"Encounter",17,ink,bold)
+    box(body,"InsightRule",378,39,222,1,rail)
   end
+  return tab
+  end)()
   do
     local function add(v) return put("Store",v) end
     line("Store",52,"Orb Store","Pick an orb to visit its shop. Max fills to 199 within your balance. Purchases require confirmation.")
@@ -519,23 +580,24 @@ do
   end
   do
     local function home(o) return put("Home",o) end
-    home(label(body,"Features",8,52,160,18,"FEATURES",12,accent,Enum.Font.Code))
+    home(label(body,"Features",8,52,160,18,"QUICK ACCESS",12,accent,Enum.Font.Code))
     for i,item in ipairs({
       {"Battle","Move learning and hero switching"},
-      {"Explore","Farm, quest, raid or collect chests"},
+      {"Explore","Travel, farm and follow quests"},
       {"Catch","Rare encounters and orb selection"},
       {"Activity","Battle logs and shared learning"}
     }) do
       local page=item[1]
       local y=78+(i-1)*40
-      local link=home(button(body,"Open"..page,4,y,360,39,"",dark))
-      label(link,"NameLabel",4,0,77,39,page,13,ink,bold)
-      label(link,"Summary",84,0,254,39,item[2],12,muted)
+      local link=home(button(body,"Open"..page,4,y,360,36,"",card))
+      label(link,"NameLabel",12,0,75,36,page,13,ink,bold)
+      label(link,"Summary",87,0,248,36,item[2],12,muted)
       label(link,"Go",336,0,20,39,">",16,mint,Enum.Font.Code,Enum.TextXAlignment.Center)
-      home(box(body,"Line"..page,4,y+39,360,1,rail))
+
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.11","New sidebar and farm areas","Explore now lists wild areas by level. Pick a destination and press F6 to travel and farm, or keep Current grass."},
       {"8.2.10","Background travel and Box IVs","Walk with Roblox unfocused. Route 03 crossing, portrait matching, Summary checks and IV ranking improved."},
       {"8.2.9","Area targets and controls","Dex shows map and target. Center travel, Box fixes, PP savings and preview types and EVs for #202-227."},
       {"8.2.8","Dex travel and diagnostics","Dex avoids crafting loops and tries Shunpo in Dangai. Share the dated -dex.jsonl file from your battle folder."},
@@ -645,7 +707,7 @@ do
     end)
     open.TextColor3=mint
     control.travelBtn=open
-    control.travelDetail=put("Explore",label(body,"TravelDetail",16,91,336,24,"Search maps and routes  /  Replaces active mode",13,muted))
+    control.travelDetail=put("Explore",label(body,"TravelDetail",16,91,336,24,"Choose a destination or farm where you stand.",13,muted))
     local holder=put("Explore",box(body,"Destinations",0,40,368,340))
     holder.ZIndex=5
     local panel=box(holder,"Picker",0,0,368,340,dark)
@@ -717,8 +779,8 @@ do
     end)
   end
   control.mountTravel() control.mountTravel=nil
-  put("Explore",control.farmButton,14,126,176,44)
-  control.leadButton=put("Explore",button(body,"AutoLead",198,126,156,44,"Auto Lead: Off",rail))
+  put("Explore",control.farmButton,14,166,340,47)
+  control.leadButton=put("Explore",button(body,"AutoLead",14,218,340,36,"Auto Lead: Off",rail))
   local function paintLead()
     control.leadButton.Text=prefs.autoLead and "Auto Lead: On" or "Auto Lead: Off"
     control.leadButton.TextColor3=prefs.autoLead and mint or ink
@@ -730,10 +792,31 @@ do
     paintLead()
     log(prefs.autoLead and "Farm: review Team for a stronger lead" or "Farm: keep team order")
   end)
-  put("Explore",questButton,14,185,340,44)
-  put("Explore",chestBtn,14,244,340,44)
-  control.evButton=put("Explore",button(body,"EVBroly",14,300,340,40,"Broly EV training: Off",rail))
-  control.evLabel=put("Explore",label(body,"EVStatus",14,344,340,22,"Fight all encounters with Broly in slot 1",13,muted))
+  do
+    local pick=put("Explore",button(body,"FarmArea",14,120,340,39,"Farm area: Current grass  v",rail))
+    pick.TextSize=14 pick.TextWrapped=true
+    pick.MouseButton1Click:Connect(function()
+      if control.farm or (control.travel and control.travel.farmSpot) then show("Stop Auto Farm to change areas") return end
+      local rows={{"Current grass / no travel",false,not control.farmPick}}
+      local ok,areas=pcall(control.farmAreas)
+      if not ok then show("Area list unavailable. Try in overworld.") end
+      for _,v in ipairs(ok and areas or {}) do
+        local level=v.high and ("Lv "..v.low.."-"..v.high.."   ") or ""
+        local suffix=v.via and " / 5,000 coins" or v.n==0 and " / Here" or ""
+        table.insert(rows,{level..v.label..suffix,v,control.farmPick and control.farmPick.key==v.key})
+      end
+      dropdown(pick,rows,function(v)
+        control.farmPick=v or nil
+        pick.Text="Farm area: "..(v and v.label or "Current grass").."  v"
+        control.travelDetail.Text=v and ("F6 to travel and farm"..(v.via and " / 5,000 coins" or "")) or "Stand in grass and press F6"
+      end)
+    end)
+  end
+  put("Explore",questButton,14,259,340,36)
+  put("Explore",chestBtn,14,300,340,36)
+  control.evButton=put("Explore",button(body,"EVBroly",14,341,340,42,"Broly EV training: Off",rail))
+  control.evLabel=put("Explore",label(body,"EVStatus",133,341,170,42,"Fight all encounters with Broly in slot 1",13,muted))
+  control.evLabel.TextWrapped=true control.evLabel.TextSize=11
   control.evButton.MouseButton1Click:Connect(function() control.setEV(not control.ev) end)
   do
     local current=control.localRaid()
@@ -1053,6 +1136,7 @@ do
       obj.Position=UDim2.fromOffset(obj.Position.X.Offset,350)
     end
   end
+  control.styleSwitches(body)
   for _,v in ipairs(frame:GetDescendants()) do
     if v:IsA("TextButton") or v:IsA("TextBox") or v==control.side or v.Name=="Storage" or v.Parent==header then control.bindHelp(v) end
   end
