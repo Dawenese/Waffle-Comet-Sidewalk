@@ -16,6 +16,12 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.6
+
+- Garganta travel selects Urahara’s camp on the camp route when both destination labels match.
+
+- Dex shows wiki leads for Michikatsu, Yoriichi, Rimuru, Tomioka and Enel when no wild route is available. These hints never trigger a trade, purchase or raid.
+
 ## Version 8.2.5
 
 - When Patience runs out, collection and rare hunts reuse suitable orbs from the bag. They favor matching bonuses, then Haki, Ninja and ordinary stock. Lightning gets first-turn priority and is saved for last on later turns. A failed throw no longer disqualifies an entire stack. The script checks the selected item and its stock before throwing. Supreme is always excluded.

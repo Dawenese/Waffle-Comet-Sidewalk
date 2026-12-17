@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.5
+-- Animemon Auto Battle v8.2.6
 -- Insert shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.5"
+  local version="8.2.6"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -7069,6 +7069,53 @@ do
     end
     return chestBlocked() and "Interrupted" or "Exit blocked"
   end
+  -- The training ground gate can present two destinations after cross() returns.
+  -- Match both labels, regardless of button order. Never accept generic choices.
+  function control.campOption(edge,signatures)
+    if edge~="campo_treino/hm_chegada" or #signatures~=2 then return end
+    local camp="257:67,27:94,461:67,151:94,461:67,27:94,461:67,394:94,38:94,474:67,461:67,498:67,211:94"
+    local castle="140:67,461:67,38:94,166:67,14:94,474:67,151:94,485:67,38:94,474:67,461:67,38:94,187:94,180:94,485:67"
+    if signatures[1]==camp and signatures[2]==castle then return 1 end
+    if signatures[2]==camp and signatures[1]==castle then return 2 end
+  end
+  function control.campStep(t)
+    if t.edge~="campo_treino/hm_chegada" or not workspace:FindFirstChild("Mapa3D_campo_treino") then return end
+    local c=getCanvas()
+    local d=c and c:FindFirstChild("Dialog")
+    local choice=d and d:FindFirstChild("Escolha")
+    if not visible(choice) then return end
+    local opts,sigs={},{}
+    for _,v in ipairs(choice:GetDescendants()) do
+      if v.Name=="Botao" and v:IsA("GuiButton") and visible(v) then
+        opts[#opts+1]=v sigs[#sigs+1]=letters(v)
+      end
+    end
+    local pick=control.campOption(t.edge,sigs)
+    if not pick then return end
+    local b=opts[pick]
+    if control.purchaseHold or control.pointerBusy() or UIS:GetFocusedTextBox() or GuiService.MenuIsOpen
+      or not ready(b) or os.clock()<(t.campAt or 0) then return true end
+    if (t.campAttempts or 0)>=3 then
+      enable(false) show("Check the Garganta destination") return true
+    end
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+    local hit=control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="panel" and frame.Visible then
+      frame.Visible=false task.delay(.5,function() if alive and frame.Parent then frame.Visible=true end end)
+      return true
+    end
+    if hit~="clear" then return true end
+    local pt=xy+GuiService:GetGuiInset()
+    t.campAt=os.clock()+1.6
+    if not control.movePointer(pt.X,pt.Y,b) or not enabled or control.travel~=t or not ready(b)
+      or letters(b)~=sigs[pick] then return true end
+    t.campAttempts=(t.campAttempts or 0)+1
+    local release=control.mouse(pt.X,pt.Y,true,nil,b)
+    task.delay(.08,release)
+    t.at=os.clock()+1
+    log("Garganta / Urahara's camp")
+    return true
+  end
   function control.runTravel()
     local t=control.travel
     if t and t.vendor and t.atCounter then
@@ -7079,6 +7126,7 @@ do
         enable(false) show("Check the shop counter") return true
       elseif not chestBlocked() then return true end
     end
+    if t and control.campStep(t) then return true end
     if not t or chestBlocked() then return false end
     if chestBusy or os.clock()<t.at then return true end
     local char,token=LP.Character,epoch
@@ -7139,7 +7187,7 @@ do
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
       elseif msg=="entered" then
-        t.steps=t.steps+1 t.fail=0 t.edge=nil
+        t.steps=t.steps+1 t.fail=0 t.edge=nil t.campAttempts=nil t.campAt=nil
         if t.steps>80 then
           local hunt=t.hunt
           control.stopTravel("Travel stopped / route loop")
@@ -7422,7 +7470,10 @@ control.sources={
   broly="Alpha / Forest Depths",grimmjow="Alpha / Forest of Menos",hanami="Alpha / Witches' Forest",
   luffy="Research 74 / East Mangrove",naruto="Research 82 / Wisteria Forest",goku="Research 92 / Route 05",
   gojo_shinjuku="Store / paid",sukuna_heian="Store / paid",monet="Holiday bundle",
-  michikatsu="Raid boss / reward unknown",yoriichi="Raid boss / reward unknown",kizaru="Boss / reward unknown"
+  -- Wiki leads are display-only. Never use these as wild encounter or ownership evidence.
+  michikatsu="Wiki / Arc 5 fossil quest",yoriichi="Wiki / Arc 5 fossil quest",kizaru="Boss / reward unknown",
+  rimuru="Wiki / Dagoba gift or Mayuri trade",tomioka="Wiki / Arc 5 story gift Lv70",
+  enel="Wiki / Hashira raid after Shinobu"
 }
 function control.bonusWild(zone,area,add)
   local fixed={menos_fundo="broly",menos_2="grimmjow",bosque_bruxas="hanami"}
@@ -8314,6 +8365,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.6","Dex and travel","Dex adds five wiki leads. Garganta travel selects Urahara's camp on the camp route."},
       {"8.2.5","Orb fallback","Auto Catch rechecks the bag and reuses suitable orbs when Patience runs out. Supreme remains excluded."},
       {"8.2.4","Quest gates","Dex skips repeated locked exits and retries cave paths past cleared story events."},
       {"8.2.3","Dex and battle fixes","Auto Catch includes owned rares. Dex retries stalled lanes and can use 5,000-coin Centers. Intel shows EVs. Battle saves scarce PP."},

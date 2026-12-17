@@ -478,6 +478,53 @@ do
     end
     return chestBlocked() and "Interrupted" or "Exit blocked"
   end
+  -- The training ground gate can present two destinations after cross() returns.
+  -- Match both labels, regardless of button order. Never accept generic choices.
+  function control.campOption(edge,signatures)
+    if edge~="campo_treino/hm_chegada" or #signatures~=2 then return end
+    local camp="257:67,27:94,461:67,151:94,461:67,27:94,461:67,394:94,38:94,474:67,461:67,498:67,211:94"
+    local castle="140:67,461:67,38:94,166:67,14:94,474:67,151:94,485:67,38:94,474:67,461:67,38:94,187:94,180:94,485:67"
+    if signatures[1]==camp and signatures[2]==castle then return 1 end
+    if signatures[2]==camp and signatures[1]==castle then return 2 end
+  end
+  function control.campStep(t)
+    if t.edge~="campo_treino/hm_chegada" or not workspace:FindFirstChild("Mapa3D_campo_treino") then return end
+    local c=getCanvas()
+    local d=c and c:FindFirstChild("Dialog")
+    local choice=d and d:FindFirstChild("Escolha")
+    if not visible(choice) then return end
+    local opts,sigs={},{}
+    for _,v in ipairs(choice:GetDescendants()) do
+      if v.Name=="Botao" and v:IsA("GuiButton") and visible(v) then
+        opts[#opts+1]=v sigs[#sigs+1]=letters(v)
+      end
+    end
+    local pick=control.campOption(t.edge,sigs)
+    if not pick then return end
+    local b=opts[pick]
+    if control.purchaseHold or control.pointerBusy() or UIS:GetFocusedTextBox() or GuiService.MenuIsOpen
+      or not ready(b) or os.clock()<(t.campAt or 0) then return true end
+    if (t.campAttempts or 0)>=3 then
+      enable(false) show("Check the Garganta destination") return true
+    end
+    local xy=b.AbsolutePosition+b.AbsoluteSize*.5
+    local hit=control.raidHit(b,PlayerGui:GetGuiObjectsAtPosition(xy.X,xy.Y))
+    if hit=="panel" and frame.Visible then
+      frame.Visible=false task.delay(.5,function() if alive and frame.Parent then frame.Visible=true end end)
+      return true
+    end
+    if hit~="clear" then return true end
+    local pt=xy+GuiService:GetGuiInset()
+    t.campAt=os.clock()+1.6
+    if not control.movePointer(pt.X,pt.Y,b) or not enabled or control.travel~=t or not ready(b)
+      or letters(b)~=sigs[pick] then return true end
+    t.campAttempts=(t.campAttempts or 0)+1
+    local release=control.mouse(pt.X,pt.Y,true,nil,b)
+    task.delay(.08,release)
+    t.at=os.clock()+1
+    log("Garganta / Urahara's camp")
+    return true
+  end
   function control.runTravel()
     local t=control.travel
     if t and t.vendor and t.atCounter then
@@ -488,6 +535,7 @@ do
         enable(false) show("Check the shop counter") return true
       elseif not chestBlocked() then return true end
     end
+    if t and control.campStep(t) then return true end
     if not t or chestBlocked() then return false end
     if chestBusy or os.clock()<t.at then return true end
     local char,token=LP.Character,epoch
@@ -548,7 +596,7 @@ do
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
       elseif msg=="entered" then
-        t.steps=t.steps+1 t.fail=0 t.edge=nil
+        t.steps=t.steps+1 t.fail=0 t.edge=nil t.campAttempts=nil t.campAt=nil
         if t.steps>80 then
           local hunt=t.hunt
           control.stopTravel("Travel stopped / route loop")

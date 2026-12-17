@@ -227,7 +227,10 @@ control.sources={
   broly="Alpha / Forest Depths",grimmjow="Alpha / Forest of Menos",hanami="Alpha / Witches' Forest",
   luffy="Research 74 / East Mangrove",naruto="Research 82 / Wisteria Forest",goku="Research 92 / Route 05",
   gojo_shinjuku="Store / paid",sukuna_heian="Store / paid",monet="Holiday bundle",
-  michikatsu="Raid boss / reward unknown",yoriichi="Raid boss / reward unknown",kizaru="Boss / reward unknown"
+  -- Wiki leads are display-only. Never use these as wild encounter or ownership evidence.
+  michikatsu="Wiki / Arc 5 fossil quest",yoriichi="Wiki / Arc 5 fossil quest",kizaru="Boss / reward unknown",
+  rimuru="Wiki / Dagoba gift or Mayuri trade",tomioka="Wiki / Arc 5 story gift Lv70",
+  enel="Wiki / Hashira raid after Shinobu"
 }
 function control.bonusWild(zone,area,add)
   local fixed={menos_fundo="broly",menos_2="grimmjow",bosque_bruxas="hanami"}
