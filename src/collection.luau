@@ -232,7 +232,24 @@ control.sources={
   rimuru="Wiki / Dagoba gift or Mayuri trade",tomioka="Wiki / Arc 5 story gift Lv70",
   enel="Wiki / Hashira raid after Shinobu"
 }
+control.unmapped={}
+for id in ("allmight android18 aoitodo doflamingo garou jinbe kaido mahoraga mikasa garp ace toshiro choso tokoyami gloxinia gotenks nelliel uraume roblucci juvia gajeel shino page_one frost mimosa"):gmatch("%S+") do
+  control.unmapped[id]=true
+  control.sources[id]="Wiki pending / watching wild battles"
+end
+function control.learnWild(v)
+  if v.mode~="wild" or v.placeVersion~=game.PlaceVersion or not control.unmapped[v.species]
+    or type(v.zone)~="string" or type(v.area)~="string" or v.zone=="hosu" then return end
+  local k=v.zone.."/"..v.area
+  control.seenWild=control.seenWild or {}
+  control.seenWild[k]=control.seenWild[k] or {}
+  if control.seenWild[k][v.species] then return end
+  control.seenWild[k][v.species]=true
+  control.huntCache=nil
+  return true
+end
 function control.bonusWild(zone,area,add)
+  for id in pairs(control.seenWild and control.seenWild[zone.."/"..area] or {}) do add(id,"Observed") end
   local fixed={menos_fundo="broly",menos_2="grimmjow",bosque_bruxas="hanami"}
   local research={sab_mangue="luffy",route02="naruto",route05="goku"}
   if fixed[zone] then add(fixed[zone],"Alpha") end
@@ -357,6 +374,9 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
+    -- Night Karakura may be available only during the story. Finish its
+    -- exclusive target before leaving for a higher-rate daytime species.
+    if z.id=="karakura_noite" and z.n==0 and z.weights.kashimo and not owned.kashimo then z.score=2 end
     if z.score>0 and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
@@ -369,6 +389,9 @@ function control.huntRank(index,owned,dist,skip)
           and (rate>spot.rate or (rate==spot.rate and z.n and z.n<spot.n))) then
           spot={title=z.title,n=z.n,rate=rate,area=z.area,method=z.extra and z.extra[id]}
         end
+      end
+      if id=="kashimo" and spot and not spot.n then
+        spot.title="Night Karakura (story)"
       end
       table.insert(list,{name=item.name,id=id,spot=spot,source=item.source,sighting=item.sighting})
     end
@@ -428,6 +451,7 @@ function control.onCaught(cap)
   log(("Box batch %d/%d / %s"):format(#b.catches,b.limit,cap.unique))
 end
 function control.stopHunt()
+  if control.hunt and control.dexDiag then control.dexDiag("hunt_stop") end
   control.hunt=nil
   if control.batch then control.lastBatch=control.batch control.batch=nil end
   if control.beforeHunt~=nil then
@@ -461,11 +485,13 @@ end
 function control.syncAndHunt()
   if control.dexScanning then enable(false) return end
   if control.travel or control.farm or control.rift or control.sorting or control.moving or questBusy or chestBusy or control.capture or matchup.history.active or chestBlocked() then
+    if control.dexDiag then control.dexDiag("sync_blocked","active mode, battle or menu") end
     show("Finish the battle or close game menus first") return
   end
   if not enabled then enable(true) end
   local token=epoch
   control.dexScanning=true
+  if control.dexDiag then control.dexDiag("sync_start") end
   local function check()
     assert(alive and enabled and token==epoch and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen,"Scan interrupted")
   end
@@ -533,6 +559,7 @@ function control.syncAndHunt()
     if not alive then return end
     frame.Visible=was
     if epoch~=token or not enabled then return end
+    if control.dexDiag then control.dexDiag(ok and "sync_ok" or "sync_failed",not ok and tostring(err):sub(-46) or nil) end
     if not ok then enable(false) show("Dex / "..tostring(err):sub(-46)) log(tostring(err)) return end
     local pick=control.areaPick
     if pick then
@@ -554,11 +581,15 @@ function control.beginHunt(auto,skipped)
   local ok,spot=pcall(control.huntData,skipped)
   if ok and control.areaPick then
     spot=control.areaPick
-    if not spot.n or skipped then enable(false) show("Selected area route blocked") return end
+    if not spot.n or skipped then
+      if control.dexDiag then control.dexDiag("unreachable",spot.id.."/"..spot.area) end
+      enable(false) show("Selected area route blocked") return
+    end
     if spot.chance==0 and not spot.bonus and not control.targetPick and not control.batchLimit then enable(false) show("Area complete. Choose another or IV hunt.") return end
   end
   if not ok or not spot then
     if auto then control.setFarm(false) end enable(false)
+    if control.dexDiag then control.dexDiag("no_target",ok and "no reachable missing species" or "map unavailable") end
     show(ok and "No reachable missing wild species" or "Map unavailable") return
   end
   control.huntSkip=skipped or {}
@@ -576,6 +607,7 @@ function control.beginHunt(auto,skipped)
     control.batch={limit=control.batchLimit or 1,target=control.targetPick,catches={}}
     control.batchLimit=nil
   end
+  if control.dexDiag then control.dexDiag("hunt_start") end
   log(("Hunt %s / area %s / %.1f%% missing"):format(spot.title,spot.area,spot.chance*100))
   control.refreshDex(false)
 end

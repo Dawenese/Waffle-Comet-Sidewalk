@@ -6,6 +6,7 @@ function control.orbAllowed(id)
   return not key:find("suprem",1,true) and not key:find("master",1,true)
 end
 function control.captureStop(msg)
+  if control.hunt and control.dexDiag then control.dexDiag("capture_stop",msg) end
   enable(false)
   gui.Enabled=true
   show(msg) log("Catch paused: "..msg)
@@ -227,12 +228,17 @@ function control.collectWild(scene,foe,rare)
   local id=control.collectID(foe)
   local priority=rare and prefs.autoCatch and not control.rift
   if not id or (not u.ready and not priority) then return "Check Dex or wild identity" end
+  -- Missing-species hunts can encounter their next target on the way.
+  -- Keep explicit area selection, IV batches and return trips scoped.
+  local transit=control.hunt and control.travel and control.travel.hunt==control.hunt
+    and not control.areaPick and not control.batch and not control.returning and not control.targetPick
+    and not control.ev and not control.rift and control.wildScene==scene and u.ready and not u.owned[id]
   if not priority then
     if control.travel and control.travel.inspect then
       if rare then return "Rare on Center trip. Review manually." end
       return
     end
-    if control.hunt and (not control.farm or control.returning or
+    if control.hunt and not transit and (not control.farm or control.returning or
         control.batch and control.batch.target and control.batch.target~=id) then
       if rare then return "Rare outside hunt target. Review manually." end
       return
@@ -262,7 +268,8 @@ function control.collectWild(scene,foe,rare)
       end
     end
   end
-  if not priority and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+  if transit and control.dexDiag then control.dexDiag("wild_in_transit",id) end
+  if not priority and not transit and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
     control.capture=nil
     return "Outside hunt zone. Check location"
   end

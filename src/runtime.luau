@@ -18,6 +18,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
     if enabled then
       local ok,err=pcall(control.watchdog,getCanvas(),os.clock())
       if not ok then
+        if control.hunt and control.dexDiag then control.dexDiag("watchdog_error",tostring(err):sub(-100)) end
         enable(false) show("Watchdog error. See Activity.") log(tostring(err))
       end
     end

@@ -333,6 +333,33 @@ do
       task.wait(.3)
     end
   end
+  -- Small, shareable trace. Never include chat, player names or account IDs.
+  function control.dexDiag(kind,reason)
+    if not h.path or not h.json then return end
+    local ok=pcall(function()
+      local z,t=control.hunt,control.travel
+      local cap=control.capture
+      local row={event=kind,reason=reason,time=os.time(),build=control.build,placeVersion=game.PlaceVersion,
+        zone=h.zone,goal=t and t.goal,edge=t and t.edge,fail=t and t.fail,transfer=t and t.portal,
+        target=z and z.id,area=z and z.area,caught=control.collection and control.collection.count,
+        battle=h.active,mode=h.mode,farm=control.farm,returning=not not control.returning,
+        species=cap and cap.unique,attempt=cap and cap.throws,orb=cap and cap.orb,
+        running=enabled,blocked=control.dexBlocked and control.dexBlocked() or false}
+      local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+      local origin=h.zone and require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN[h.zone]
+      if root and origin then
+        local p=root.Position-origin
+        local md=require(game.ReplicatedStorage.AventuraAnime.MapData)[h.zone]
+        if md and p.X>=0 and p.Z>=0 and p.X<md.w*4 and p.Z<md.h*4 then
+          row.x=math.floor(p.X/4) row.y=math.floor(p.Z/4)
+        else row.transition=true end
+      end
+      local path=h.path..os.date("!%Y-%m-%d").."-dex.jsonl"
+      local line=h.json:JSONEncode(row).."\n"
+      if isfile(path) then appendfile(path,line) else writefile(path,line) end
+    end)
+    if not ok and not h.diagFailed then h.diagFailed=true log("Dex diagnostic write failed") end
+  end
   function h:readCatch()
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
@@ -353,6 +380,7 @@ do
             ok,v=pcall(self.json.JSONDecode,self.json,line)
           end
           if ok and type(v)=="table" then
+            if v.event=="dex_wild_source" and control.learnWild then control.learnWild(v) end
             if v.zoneSchema==1 then
               if v.event=="zone_catalog_end" and v.crossings and v.build==control.build and v.placeVersion==game.PlaceVersion and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.zoneDay=os.date("!%Y-%m-%d") end
               if v.event~="zone_map" then self:zoneRecord(self,v) end
@@ -376,6 +404,10 @@ do
     t=t or {}
     if not t.zoneSchema and self.zone then t.zone=t.zone or self.zone end
     t.event=kind t.time=os.time() t.session=self.session or "live" t.battle=self.active
+    if kind=="dex_wild_source" then control.dexDiag(kind,t.species) end
+    if kind=="zone_route" or kind=="zone_visit" or kind=="captured" or kind=="capture_failed" or kind=="throw_attempt" then
+      if control.hunt or control.dexScanning then control.dexDiag(kind,t.result) end
+    end
     self:trackResult(self,t,true)
     if not self.path then return end
     self.serial=self.serial+1 t.seq=self.serial

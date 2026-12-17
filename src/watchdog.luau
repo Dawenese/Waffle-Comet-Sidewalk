@@ -28,6 +28,10 @@ function control.recoverHunt(n)
   return false
 end
 function control.watchdog(c,now)
+  if control.hunt and control.dexDiag and now>=(control.nextDexTrace or 0) then
+    control.nextDexTrace=now+15
+    control.dexDiag("heartbeat",status.Text:sub(1,100))
+  end
   if not enabled or prefs.watchdog==false or not c or control.purchaseHold or control.pointerBusy()
     or UIS:GetFocusedTextBox() or control.pillar or control.capture or control.ev or advice.Visible then
     control.stall=nil return
@@ -54,6 +58,7 @@ function control.watchdog(c,now)
   if idleHunt then key=key.."/patrol" end
   local n=control.checkStall(w,key,now,idleHunt and 12 or 60)
   if not n then return end
+  if control.hunt and control.dexDiag then control.dexDiag("stalled",mode) end
   if idleHunt and control.recoverHunt(n) then return end
   local reason=mode.." / "..tostring(status.Text)
   if mode=="grass" and control.hunt then

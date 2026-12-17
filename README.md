@@ -16,6 +16,12 @@ Replace /main/ with a version tag in the raw URL. This example pins the first bu
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/v8.0.0/Animemon.lua", true))()
 ~~~
 
+## Version 8.2.8
+
+- Dex Hunter avoids the shared crafting-room loop and uses Shunpo to cross the two Dangai gaps. The route requires the story unlocks. If you enter nighttime Karakura, Dex prioritizes missing Kashimo. Automatic missing-species hunts also catch missing wild species during travel. Manually selected areas and IV hunts keep their limits.
+- Dex watches 25 unresolved lines for normal wild sightings during area farming. A matching observation adds an area hint for this game version. It never marks an entry caught.
+- For troubleshooting, reproduce the problem and send the latest YYYY-MM-DD-dex.jsonl from the executor workspace under AnimemonBattles_<your user ID>. Dates use UTC. The trace includes map and tile, route attempts, catch attempts, status and periodic progress. Check its contents before sharing. If file access is unavailable, send a screenshot of Activity.
+
 ## Version 8.2.7
 
 - HOME replaces Insert for showing and hiding the panel. F8 still starts and pauses automation.

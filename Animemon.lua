@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.7
+-- Animemon Auto Battle v8.2.8
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -157,7 +157,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.7"
+  local version="8.2.8"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -2070,6 +2070,33 @@ do
       task.wait(.3)
     end
   end
+  -- Small, shareable trace. Never include chat, player names or account IDs.
+  function control.dexDiag(kind,reason)
+    if not h.path or not h.json then return end
+    local ok=pcall(function()
+      local z,t=control.hunt,control.travel
+      local cap=control.capture
+      local row={event=kind,reason=reason,time=os.time(),build=control.build,placeVersion=game.PlaceVersion,
+        zone=h.zone,goal=t and t.goal,edge=t and t.edge,fail=t and t.fail,transfer=t and t.portal,
+        target=z and z.id,area=z and z.area,caught=control.collection and control.collection.count,
+        battle=h.active,mode=h.mode,farm=control.farm,returning=not not control.returning,
+        species=cap and cap.unique,attempt=cap and cap.throws,orb=cap and cap.orb,
+        running=enabled,blocked=control.dexBlocked and control.dexBlocked() or false}
+      local root=LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+      local origin=h.zone and require(game.ReplicatedStorage.AventuraAnime.Client.Overworld3D).ORIGIN[h.zone]
+      if root and origin then
+        local p=root.Position-origin
+        local md=require(game.ReplicatedStorage.AventuraAnime.MapData)[h.zone]
+        if md and p.X>=0 and p.Z>=0 and p.X<md.w*4 and p.Z<md.h*4 then
+          row.x=math.floor(p.X/4) row.y=math.floor(p.Z/4)
+        else row.transition=true end
+      end
+      local path=h.path..os.date("!%Y-%m-%d").."-dex.jsonl"
+      local line=h.json:JSONEncode(row).."\n"
+      if isfile(path) then appendfile(path,line) else writefile(path,line) end
+    end)
+    if not ok and not h.diagFailed then h.diagFailed=true log("Dex diagnostic write failed") end
+  end
   function h:readCatch()
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
@@ -2090,6 +2117,7 @@ do
             ok,v=pcall(self.json.JSONDecode,self.json,line)
           end
           if ok and type(v)=="table" then
+            if v.event=="dex_wild_source" and control.learnWild then control.learnWild(v) end
             if v.zoneSchema==1 then
               if v.event=="zone_catalog_end" and v.crossings and v.build==control.build and v.placeVersion==game.PlaceVersion and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.zoneDay=os.date("!%Y-%m-%d") end
               if v.event~="zone_map" then self:zoneRecord(self,v) end
@@ -2113,6 +2141,10 @@ do
     t=t or {}
     if not t.zoneSchema and self.zone then t.zone=t.zone or self.zone end
     t.event=kind t.time=os.time() t.session=self.session or "live" t.battle=self.active
+    if kind=="dex_wild_source" then control.dexDiag(kind,t.species) end
+    if kind=="zone_route" or kind=="zone_visit" or kind=="captured" or kind=="capture_failed" or kind=="throw_attempt" then
+      if control.hunt or control.dexScanning then control.dexDiag(kind,t.result) end
+    end
     self:trackResult(self,t,true)
     if not self.path then return end
     self.serial=self.serial+1 t.seq=self.serial
@@ -3672,6 +3704,7 @@ function control.orbAllowed(id)
   return not key:find("suprem",1,true) and not key:find("master",1,true)
 end
 function control.captureStop(msg)
+  if control.hunt and control.dexDiag then control.dexDiag("capture_stop",msg) end
   enable(false)
   gui.Enabled=true
   show(msg) log("Catch paused: "..msg)
@@ -3893,12 +3926,17 @@ function control.collectWild(scene,foe,rare)
   local id=control.collectID(foe)
   local priority=rare and prefs.autoCatch and not control.rift
   if not id or (not u.ready and not priority) then return "Check Dex or wild identity" end
+  -- Missing-species hunts can encounter their next target on the way.
+  -- Keep explicit area selection, IV batches and return trips scoped.
+  local transit=control.hunt and control.travel and control.travel.hunt==control.hunt
+    and not control.areaPick and not control.batch and not control.returning and not control.targetPick
+    and not control.ev and not control.rift and control.wildScene==scene and u.ready and not u.owned[id]
   if not priority then
     if control.travel and control.travel.inspect then
       if rare then return "Rare on Center trip. Review manually." end
       return
     end
-    if control.hunt and (not control.farm or control.returning or
+    if control.hunt and not transit and (not control.farm or control.returning or
         control.batch and control.batch.target and control.batch.target~=id) then
       if rare then return "Rare outside hunt target. Review manually." end
       return
@@ -3928,7 +3966,8 @@ function control.collectWild(scene,foe,rare)
       end
     end
   end
-  if not priority and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
+  if transit and control.dexDiag then control.dexDiag("wild_in_transit",id) end
+  if not priority and not transit and control.hunt and control.hunt.id and cap.zone~=control.hunt.id then
     control.capture=nil
     return "Outside hunt zone. Check location"
   end
@@ -4778,6 +4817,7 @@ local function chestBlocked()
     end
     return false
 end
+control.dexBlocked=chestBlocked
 local function rewardButton()
     local c=getCanvas()
     local d=c and c:FindFirstChild("Dialog")
@@ -6411,6 +6451,16 @@ do
           h.ivSeen[k]=true
           control.showIV(r,false)
           h:event("encounter_stats",r)
+          if control.learnWild and r.mode=="wild" and h.mode~="trainer" and control.wildScene==scene
+            and control.farm and control.hunt and h.zone==control.hunt.id and not control.returning
+            and not alpha and not shiny and r.foe then
+            for species in pairs(control.unmapped) do
+              if Data.Species[species] and Data.Species[species].name==r.foe then
+                local rec={species=species,zone=h.zone,area=control.hunt.area,mode="wild",placeVersion=game.PlaceVersion}
+                if control.learnWild(rec) then h:event("dex_wild_source",rec) end
+              end
+            end
+          end
         end
       end
     end
@@ -6664,7 +6714,10 @@ do
     local i=1
     while i<=#q do
       local id=q[i] i=i+1
-      for _,v in ipairs(edges(id,maps[id])) do
+      -- Shared crafting room returns to the entering Center. Its static
+      -- Konoha exit is not a link between Centers. Allow entry as a goal.
+      local outgoing=(id=="sala_crafting" and id~=start) and {} or edges(id,maps[id])
+      for _,v in ipairs(outgoing) do
         local to=v.to
         if maps[to] and origins[to] and not dist[to] and not (skip and skip[id.."/"..to]) then
           dist[to]=dist[id]+1 first[to]=first[id] or to q[#q+1]=to
@@ -6782,7 +6835,10 @@ do
   end
   function control.stopTravel(msg)
     if not control.travel then return end
-    if control.travel.hunt then control.stopHunt() end
+    if control.travel.hunt then
+      if control.dexDiag then control.dexDiag("travel_stop",msg) end
+      control.stopHunt()
+    end
     control.travel=nil
     if control.paintRaidPage then control.paintRaidPage() end
     control.travelBtn.Text="Zone Travel" control.travelBtn.TextColor3=mint
@@ -6815,6 +6871,19 @@ do
     center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
     center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
   }
+  -- Only the two verified Dangai cracks can be crossed with Shunpo.
+  function control.dangaiStep(md,z,north)
+    if not md or md.w~=12 or md.h~=60 or type(md.solid)~="string" or #md.solid~=720 then return end
+    for _,wall in ipairs(north and {33,27} or {27,33}) do
+      if ((north and z>wall) or (not north and z<wall)) and md.solid:sub(wall*12+1,wall*12+12)=="111111111111" then
+        local x=wall==33 and 8 or 3
+        local i=wall*12+x+1
+        if md.solid:sub(i-12,i-12)=="0" and md.solid:sub(i+12,i+12)=="0" then
+          return x,wall+(north and 1 or -1),wall
+        end
+      end
+    end
+  end
   function control.huntGridBlocks(maps,start,blocked)
     -- Only exclude through-travel when the current grid actually separates
     -- the southern entry from the northern exit. Keep manual travel available.
@@ -6822,7 +6891,8 @@ do
     if start~="dangai" and gate and gate.w==12 and gate.h==60 and type(gate.solid)=="string"
       and #gate.solid==720 and not (blocked and blocked["dangai/rukongai"]) then
       for y=2,56 do
-        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" then
+        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" and
+          not ((y==27 or y==33) and gate.name=="dangai" and control.dangaiStep(gate,y+1,true)) then
           local copy={}
           for k,v in pairs(blocked or {}) do copy[k]=v end
           copy["dangai/rukongai"]=true
@@ -7026,6 +7096,36 @@ do
     local x,y=math.floor(pos.X/4),math.floor(pos.Z/4)
     local best
     t.edge=id.."/"..dest
+    if id=="dangai" and (dest=="rukongai" or dest=="campo_treino") then
+      local north=dest=="rukongai"
+      local dx,dy,wall=control.dangaiStep(md,y,north)
+      if wall then
+        local dir=north and Enum.KeyCode.W or Enum.KeyCode.S
+        local function atGap()
+          if not allowed() or not onMap(id) or chestBlocked() then return false end
+          local p=root.Position-origins[id]
+          return math.floor(p.X/4)==dx and math.floor(p.Z/4)==dy
+        end
+        report("Dangai / Shunpo at "..wall)
+        local ok,why=walk(id,tile(id,dx,dy),dir)
+        if not ok then return why or "Interrupted" end
+        if not atGap() then return "Interrupted" end
+        local up=control.key(dir)
+        local worked,pressed=pcall(function()
+          task.wait(.12)
+          return atGap() and key(Enum.KeyCode.F,.1,atGap)
+        end)
+        up()
+        if not worked or not pressed then return "Interrupted" end
+        for _=1,20 do
+          if not allowed() or not onMap(id) or chestBlocked() then return "Interrupted" end
+          local row=math.floor((root.Position-origins[id]).Z/4)
+          if (north and row<wall) or (not north and row>wall) then return "Shunpo crossed" end
+          task.wait(.1)
+        end
+        return "Shunpo unavailable"
+      end
+    end
     for _,v in ipairs(edges(id,md)) do
       if v.to==dest then
         for _,d in ipairs(dirs) do
@@ -7097,6 +7197,14 @@ do
         task.wait(.1)
       end
     elseif cross(id,dest,best.key,best.span) then return "entered"
+    elseif id=="sala_crafting" and not onMap(id) then
+      for name in pairs(maps) do
+        if name:match("^center_") and origins[name] and onMap(name) then
+          t.edge=id.."/"..name
+          return "entered"
+        end
+      end
+      return "Interrupted"
     elseif t.hunt and best.need and allowed() and onMap(id) then
       local c=getCanvas()
       local d=c and c:FindFirstChild("Dialog")
@@ -7225,6 +7333,8 @@ do
           control.stopHunt() enable(false) show("Refresh Caught before hunting")
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
+      elseif msg=="Shunpo crossed" then
+        t.fail=0 t.at=os.clock()+1.5
       elseif msg=="entered" then
         t.steps=t.steps+1 t.fail=0 t.edge=nil t.campAttempts=nil t.campAt=nil
         if t.steps>80 then
@@ -7514,7 +7624,24 @@ control.sources={
   rimuru="Wiki / Dagoba gift or Mayuri trade",tomioka="Wiki / Arc 5 story gift Lv70",
   enel="Wiki / Hashira raid after Shinobu"
 }
+control.unmapped={}
+for id in ("allmight android18 aoitodo doflamingo garou jinbe kaido mahoraga mikasa garp ace toshiro choso tokoyami gloxinia gotenks nelliel uraume roblucci juvia gajeel shino page_one frost mimosa"):gmatch("%S+") do
+  control.unmapped[id]=true
+  control.sources[id]="Wiki pending / watching wild battles"
+end
+function control.learnWild(v)
+  if v.mode~="wild" or v.placeVersion~=game.PlaceVersion or not control.unmapped[v.species]
+    or type(v.zone)~="string" or type(v.area)~="string" or v.zone=="hosu" then return end
+  local k=v.zone.."/"..v.area
+  control.seenWild=control.seenWild or {}
+  control.seenWild[k]=control.seenWild[k] or {}
+  if control.seenWild[k][v.species] then return end
+  control.seenWild[k][v.species]=true
+  control.huntCache=nil
+  return true
+end
 function control.bonusWild(zone,area,add)
+  for id in pairs(control.seenWild and control.seenWild[zone.."/"..area] or {}) do add(id,"Observed") end
   local fixed={menos_fundo="broly",menos_2="grimmjow",bosque_bruxas="hanami"}
   local research={sab_mangue="luffy",route02="naruto",route05="goku"}
   if fixed[zone] then add(fixed[zone],"Alpha") end
@@ -7639,6 +7766,9 @@ function control.huntRank(index,owned,dist,skip)
     end
     z.chance=missing/z.total
     z.score=z.n and (z.chance>0 and z.chance or z.bonus and .01 or 0)/(1+.08*z.n) or 0
+    -- Night Karakura may be available only during the story. Finish its
+    -- exclusive target before leaving for a higher-rate daytime species.
+    if z.id=="karakura_noite" and z.n==0 and z.weights.kashimo and not owned.kashimo then z.score=2 end
     if z.score>0 and
       (not best or z.score>best.score or (z.score==best.score and z.id..z.area<best.id..best.area)) then best=z end
   end
@@ -7651,6 +7781,9 @@ function control.huntRank(index,owned,dist,skip)
           and (rate>spot.rate or (rate==spot.rate and z.n and z.n<spot.n))) then
           spot={title=z.title,n=z.n,rate=rate,area=z.area,method=z.extra and z.extra[id]}
         end
+      end
+      if id=="kashimo" and spot and not spot.n then
+        spot.title="Night Karakura (story)"
       end
       table.insert(list,{name=item.name,id=id,spot=spot,source=item.source,sighting=item.sighting})
     end
@@ -7710,6 +7843,7 @@ function control.onCaught(cap)
   log(("Box batch %d/%d / %s"):format(#b.catches,b.limit,cap.unique))
 end
 function control.stopHunt()
+  if control.hunt and control.dexDiag then control.dexDiag("hunt_stop") end
   control.hunt=nil
   if control.batch then control.lastBatch=control.batch control.batch=nil end
   if control.beforeHunt~=nil then
@@ -7743,11 +7877,13 @@ end
 function control.syncAndHunt()
   if control.dexScanning then enable(false) return end
   if control.travel or control.farm or control.rift or control.sorting or control.moving or questBusy or chestBusy or control.capture or matchup.history.active or chestBlocked() then
+    if control.dexDiag then control.dexDiag("sync_blocked","active mode, battle or menu") end
     show("Finish the battle or close game menus first") return
   end
   if not enabled then enable(true) end
   local token=epoch
   control.dexScanning=true
+  if control.dexDiag then control.dexDiag("sync_start") end
   local function check()
     assert(alive and enabled and token==epoch and not control.purchaseHold and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen,"Scan interrupted")
   end
@@ -7815,6 +7951,7 @@ function control.syncAndHunt()
     if not alive then return end
     frame.Visible=was
     if epoch~=token or not enabled then return end
+    if control.dexDiag then control.dexDiag(ok and "sync_ok" or "sync_failed",not ok and tostring(err):sub(-46) or nil) end
     if not ok then enable(false) show("Dex / "..tostring(err):sub(-46)) log(tostring(err)) return end
     local pick=control.areaPick
     if pick then
@@ -7836,11 +7973,15 @@ function control.beginHunt(auto,skipped)
   local ok,spot=pcall(control.huntData,skipped)
   if ok and control.areaPick then
     spot=control.areaPick
-    if not spot.n or skipped then enable(false) show("Selected area route blocked") return end
+    if not spot.n or skipped then
+      if control.dexDiag then control.dexDiag("unreachable",spot.id.."/"..spot.area) end
+      enable(false) show("Selected area route blocked") return
+    end
     if spot.chance==0 and not spot.bonus and not control.targetPick and not control.batchLimit then enable(false) show("Area complete. Choose another or IV hunt.") return end
   end
   if not ok or not spot then
     if auto then control.setFarm(false) end enable(false)
+    if control.dexDiag then control.dexDiag("no_target",ok and "no reachable missing species" or "map unavailable") end
     show(ok and "No reachable missing wild species" or "Map unavailable") return
   end
   control.huntSkip=skipped or {}
@@ -7858,6 +7999,7 @@ function control.beginHunt(auto,skipped)
     control.batch={limit=control.batchLimit or 1,target=control.targetPick,catches={}}
     control.batchLimit=nil
   end
+  if control.dexDiag then control.dexDiag("hunt_start") end
   log(("Hunt %s / area %s / %.1f%% missing"):format(spot.title,spot.area,spot.chance*100))
   control.refreshDex(false)
 end
@@ -8406,6 +8548,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.8","Dex travel and diagnostics","Dex avoids crafting loops and tries Shunpo in Dangai. Share the dated -dex.jsonl file from your battle folder."},
       {"8.2.7","Dex routing and logs","Dex checks blocked crossings. Catch results include orb, HP and attempt number. History skips map snapshots on startup."},
       {"8.2.6","Dex and travel","Dex adds five wiki leads. Garganta travel selects Urahara's camp on the camp route."},
       {"8.2.5","Orb fallback","Auto Catch rechecks the bag and reuses suitable orbs when Patience runs out. Supreme remains excluded."},
@@ -10164,6 +10307,10 @@ function control.recoverHunt(n)
   return false
 end
 function control.watchdog(c,now)
+  if control.hunt and control.dexDiag and now>=(control.nextDexTrace or 0) then
+    control.nextDexTrace=now+15
+    control.dexDiag("heartbeat",status.Text:sub(1,100))
+  end
   if not enabled or prefs.watchdog==false or not c or control.purchaseHold or control.pointerBusy()
     or UIS:GetFocusedTextBox() or control.pillar or control.capture or control.ev or advice.Visible then
     control.stall=nil return
@@ -10190,6 +10337,7 @@ function control.watchdog(c,now)
   if idleHunt then key=key.."/patrol" end
   local n=control.checkStall(w,key,now,idleHunt and 12 or 60)
   if not n then return end
+  if control.hunt and control.dexDiag then control.dexDiag("stalled",mode) end
   if idleHunt and control.recoverHunt(n) then return end
   local reason=mode.." / "..tostring(status.Text)
   if mode=="grass" and control.hunt then
@@ -10237,6 +10385,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
     if enabled then
       local ok,err=pcall(control.watchdog,getCanvas(),os.clock())
       if not ok then
+        if control.hunt and control.dexDiag then control.dexDiag("watchdog_error",tostring(err):sub(-100)) end
         enable(false) show("Watchdog error. See Activity.") log(tostring(err))
       end
     end

@@ -110,6 +110,16 @@ do
           h.ivSeen[k]=true
           control.showIV(r,false)
           h:event("encounter_stats",r)
+          if control.learnWild and r.mode=="wild" and h.mode~="trainer" and control.wildScene==scene
+            and control.farm and control.hunt and h.zone==control.hunt.id and not control.returning
+            and not alpha and not shiny and r.foe then
+            for species in pairs(control.unmapped) do
+              if Data.Species[species] and Data.Species[species].name==r.foe then
+                local rec={species=species,zone=h.zone,area=control.hunt.area,mode="wild",placeVersion=game.PlaceVersion}
+                if control.learnWild(rec) then h:event("dex_wild_source",rec) end
+              end
+            end
+          end
         end
       end
     end

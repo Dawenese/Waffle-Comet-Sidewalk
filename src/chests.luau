@@ -108,6 +108,7 @@ local function chestBlocked()
     end
     return false
 end
+control.dexBlocked=chestBlocked
 local function rewardButton()
     local c=getCanvas()
     local d=c and c:FindFirstChild("Dialog")

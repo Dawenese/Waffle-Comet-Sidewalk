@@ -54,7 +54,10 @@ do
     local i=1
     while i<=#q do
       local id=q[i] i=i+1
-      for _,v in ipairs(edges(id,maps[id])) do
+      -- Shared crafting room returns to the entering Center. Its static
+      -- Konoha exit is not a link between Centers. Allow entry as a goal.
+      local outgoing=(id=="sala_crafting" and id~=start) and {} or edges(id,maps[id])
+      for _,v in ipairs(outgoing) do
         local to=v.to
         if maps[to] and origins[to] and not dist[to] and not (skip and skip[id.."/"..to]) then
           dist[to]=dist[id]+1 first[to]=first[id] or to q[#q+1]=to
@@ -172,7 +175,10 @@ do
   end
   function control.stopTravel(msg)
     if not control.travel then return end
-    if control.travel.hunt then control.stopHunt() end
+    if control.travel.hunt then
+      if control.dexDiag then control.dexDiag("travel_stop",msg) end
+      control.stopHunt()
+    end
     control.travel=nil
     if control.paintRaidPage then control.paintRaidPage() end
     control.travelBtn.Text="Zone Travel" control.travelBtn.TextColor3=mint
@@ -205,6 +211,19 @@ do
     center_karakura="127:67,461:67,27:94,461:67,169:94,49:94,27:94,461:67,244:67,14:94,75:94,1:94",
     center_glicinias="283:67,164:94,38:94,187:94,485:67,27:94,164:94,461:67,270:67,164:94,180:94,180:94,461:67,198:94,485:67"
   }
+  -- Only the two verified Dangai cracks can be crossed with Shunpo.
+  function control.dangaiStep(md,z,north)
+    if not md or md.w~=12 or md.h~=60 or type(md.solid)~="string" or #md.solid~=720 then return end
+    for _,wall in ipairs(north and {33,27} or {27,33}) do
+      if ((north and z>wall) or (not north and z<wall)) and md.solid:sub(wall*12+1,wall*12+12)=="111111111111" then
+        local x=wall==33 and 8 or 3
+        local i=wall*12+x+1
+        if md.solid:sub(i-12,i-12)=="0" and md.solid:sub(i+12,i+12)=="0" then
+          return x,wall+(north and 1 or -1),wall
+        end
+      end
+    end
+  end
   function control.huntGridBlocks(maps,start,blocked)
     -- Only exclude through-travel when the current grid actually separates
     -- the southern entry from the northern exit. Keep manual travel available.
@@ -212,7 +231,8 @@ do
     if start~="dangai" and gate and gate.w==12 and gate.h==60 and type(gate.solid)=="string"
       and #gate.solid==720 and not (blocked and blocked["dangai/rukongai"]) then
       for y=2,56 do
-        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" then
+        if gate.solid:sub(y*12+1,y*12+12)=="111111111111" and
+          not ((y==27 or y==33) and gate.name=="dangai" and control.dangaiStep(gate,y+1,true)) then
           local copy={}
           for k,v in pairs(blocked or {}) do copy[k]=v end
           copy["dangai/rukongai"]=true
@@ -416,6 +436,36 @@ do
     local x,y=math.floor(pos.X/4),math.floor(pos.Z/4)
     local best
     t.edge=id.."/"..dest
+    if id=="dangai" and (dest=="rukongai" or dest=="campo_treino") then
+      local north=dest=="rukongai"
+      local dx,dy,wall=control.dangaiStep(md,y,north)
+      if wall then
+        local dir=north and Enum.KeyCode.W or Enum.KeyCode.S
+        local function atGap()
+          if not allowed() or not onMap(id) or chestBlocked() then return false end
+          local p=root.Position-origins[id]
+          return math.floor(p.X/4)==dx and math.floor(p.Z/4)==dy
+        end
+        report("Dangai / Shunpo at "..wall)
+        local ok,why=walk(id,tile(id,dx,dy),dir)
+        if not ok then return why or "Interrupted" end
+        if not atGap() then return "Interrupted" end
+        local up=control.key(dir)
+        local worked,pressed=pcall(function()
+          task.wait(.12)
+          return atGap() and key(Enum.KeyCode.F,.1,atGap)
+        end)
+        up()
+        if not worked or not pressed then return "Interrupted" end
+        for _=1,20 do
+          if not allowed() or not onMap(id) or chestBlocked() then return "Interrupted" end
+          local row=math.floor((root.Position-origins[id]).Z/4)
+          if (north and row<wall) or (not north and row>wall) then return "Shunpo crossed" end
+          task.wait(.1)
+        end
+        return "Shunpo unavailable"
+      end
+    end
     for _,v in ipairs(edges(id,md)) do
       if v.to==dest then
         for _,d in ipairs(dirs) do
@@ -487,6 +537,14 @@ do
         task.wait(.1)
       end
     elseif cross(id,dest,best.key,best.span) then return "entered"
+    elseif id=="sala_crafting" and not onMap(id) then
+      for name in pairs(maps) do
+        if name:match("^center_") and origins[name] and onMap(name) then
+          t.edge=id.."/"..name
+          return "entered"
+        end
+      end
+      return "Interrupted"
     elseif t.hunt and best.need and allowed() and onMap(id) then
       local c=getCanvas()
       local d=c and c:FindFirstChild("Dialog")
@@ -615,6 +673,8 @@ do
           control.stopHunt() enable(false) show("Refresh Caught before hunting")
         end
         if t.raid and control.raidTarget.name==t.raid then control.setRift(true) end
+      elseif msg=="Shunpo crossed" then
+        t.fail=0 t.at=os.clock()+1.5
       elseif msg=="entered" then
         t.steps=t.steps+1 t.fail=0 t.edge=nil t.campAttempts=nil t.campAt=nil
         if t.steps>80 then
