@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.13
+-- Animemon Auto Battle v8.2.14
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end

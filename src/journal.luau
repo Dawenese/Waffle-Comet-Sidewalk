@@ -1292,6 +1292,9 @@ do
     matchup.readEffect(t,text,event)
     if event or #text>=6 then
       local reason
+      if event=="opponent_ko" and control.trials and control.trials.fighting then
+        control.trials.kos=control.trials.kos+1
+      end
       if event=="opponent_ko" and t then
         reason=t.recorded and "full HP finish" or t.capture and "capture" or t.duo and "double"
           or not self.enabled and "learning off" or not t.foe and "unknown foe"

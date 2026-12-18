@@ -1,10 +1,71 @@
 do
-  local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Raids={},Catch={},Intel={},NPC={},Activity={}}
+  local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Trials={},Raids={},Catch={},Intel={},NPC={},Activity={}}
   local tabs={}
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
     table.insert(pages[page],obj)
     return obj
+  end
+  do
+    control.trialTarget="Sanemi"
+    local choices={}
+    local hints={Sanemi="Endless opponents, no items",Obanai="Six opponents, weekly rule",Gyomei="Team challenge",Uzui="Three battles with borrowed heroes"}
+    local selector=put("Trials",button(body,"TrialSelector",14,49,340,36,"",rail))
+    -- Sibling ordering uses the selector's layer for its entire subtree.
+    selector.ZIndex=10
+    local tip,stats,detail
+    local function expand(on)
+      local showInfo=prefs.page=="Trials" and not on
+      tip.Visible=showInfo stats.Visible=showInfo detail.Visible=showInfo
+      for name,v in pairs(choices) do v.Visible=on and prefs.page=="Trials" end
+    end
+    control.closeTrials=function() expand(false) end
+    selector.MouseButton1Click:Connect(function()
+      if not control.trials then expand(not choices.Sanemi.Visible) end
+    end)
+    for i,name in ipairs({"Sanemi","Obanai","Gyomei","Uzui"}) do
+      local v=button(selector,"Choose"..name,0,36+(i-1)*39,340,39,name.."   /   "..hints[name],rail)
+      v.TextSize=12 v.Visible=false v.ZIndex=20
+      choices[name]=v
+      v.MouseButton1Click:Connect(function()
+        if not control.trials then
+          control.trialTarget=name control.lastTrial=nil
+          expand(false) control.paintTrials("Ready")
+        end
+      end)
+    end
+    tip=put("Trials",label(body,"TrialTip",14,91,340,50,"Hashira training field  /  Mizunoto. Walk to Goto and repeat after each defeat. No items.",13,muted))
+    tip.TextWrapped=true
+    stats=put("Trials",label(body,"TrialStats",14,155,340,56,"",15,ink,bold))
+    detail=put("Trials",label(body,"TrialDetail",14,222,340,64,"Ready",14,accent))
+    detail.TextWrapped=true
+    local start=put("Trials",button(body,"AutoTrials",14,300,340,44,"Start Trials",mint))
+    function control.paintTrials(note)
+      local r=control.trials or control.lastTrial or {}
+      selector.Text=control.trialTarget.."   /   Mizunoto"..(control.trials and "   /   Running" or "      v")
+      tip.Text=hints[control.trialTarget]..". Return to Goto after battle. Stop repeating to change trials."
+      if control.trials then expand(false) end
+      stats.Text=string.format("Runs   %d      /      Defeated this run   %d\nLast run   %d      /      Best   %d",r.runs or 0,r.kos or 0,r.last or 0,r.best or 0)
+      if note then detail.Text=tostring(note) end
+      start.Text=control.trials and "Stop repeating Trials" or "Start Trials"
+      start.TextColor3=control.trials and ink or dark
+      start.BackgroundColor3=control.trials and rail or mint
+    end
+    function control.setTrials(on)
+      if on then
+        if control.travel then control.stopTravel() end
+        if control.rift then control.setRift(false) end
+        if control.farm then control.setFarm(false) end
+        if questOn then setQuest(false) end
+        control.trials={target=control.trialTarget,runs=0,best=0,kos=0,retry=0,attempts=0}
+        if not enabled then enable(true) end
+      else
+        control.lastTrial=control.trials control.trials=nil
+      end
+      control.paintTrials(on and "Finding Goto" or "Repeat off")
+    end
+    start.MouseButton1Click:Connect(function() control.setTrials(not control.trials) end)
+    control.paintTrials()
   end
   local function line(page,y,title,desc)
     put(page,label(body,page.."Title",16,y,336,23,title,16,ink,bold))
@@ -36,7 +97,7 @@ do
   local tab=(function()
   local groups={
     {"Home","Overview",{"Home"}},
-    {"Combat","Battle",{"Battle","Raids","Intel"}},
+    {"Combat","Battle",{"Battle","Raids","Trials","Intel"}},
     {"Explore","Explore",{"Explore"}},
     {"Collection","Collection",{"Catch","Dex"}},
     {"Shops","Shops",{"Store","NPC"}},
@@ -44,6 +105,7 @@ do
   }
   local section,nav={},{}
   local function tab(page)
+    control.closeTrials()
     closeList()
     if not pages[page] then page="Home" end
     control.resetHelp()
@@ -72,7 +134,7 @@ do
     local sidebar=box(body,"Navigation",-146,0,143,432,card)
     label(sidebar,"Caption",16,12,110,20,"WORKSPACE",11,muted,Enum.Font.Code)
     box(body,"TabRule",14,39,340,1,rail)
-    local names={Intel="Enemy intel",Catch="Catching",Dex="Dex Hunter",NPC="Vendors",Stats="Overview",Activity="Activity",Store="Orb store",Home="Dashboard",Explore="Travel & farming"}
+    local names={Intel="Intel",Catch="Catching",Dex="Dex Hunter",NPC="Vendors",Stats="Overview",Activity="Activity",Store="Orb store",Home="Dashboard",Explore="Travel & farming"}
     for i,group in ipairs(groups) do
       local y=42+(i-1)*49
       local b=button(sidebar,"Section"..i,8,y,127,41,"",card)
@@ -597,6 +659,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},
       {"8.2.13","Trials and story progress","Compare live reserves and predict rising enemy levels in Trials. Improved quest movement and dialogue."},
       {"8.2.12","Farm PP and story routes","Move spent attackers back and return from the Center. Follow the north forest gate to Konoha."},
       {"8.2.11","New sidebar and farm areas","Explore now lists wild areas by level. Pick a destination and press F6 to travel and farm, or keep Current grass."},

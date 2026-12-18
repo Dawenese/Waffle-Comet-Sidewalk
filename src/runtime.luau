@@ -1,4 +1,121 @@
 do
+  function control.trialWalk(ok,report,maps,origins,root,onMap,plan,walk,tile,key)
+    local zone="hashira_campo"
+    if not onMap(zone) then return false,"Go to Hashira training field" end
+    for _,npc in ipairs(maps[zone].npcs or {}) do
+      if npc.id=="ht_goto" then
+        local reached,reason=walk(zone,tile(zone,npc.x-1,npc.y))
+        if not reached then return false,reason end
+        local function safe() return onMap(zone) and not chestBlocked() end
+        if key(Enum.KeyCode.D,.12,safe) and safe() then return key(Enum.KeyCode.E,.09,safe) end
+      end
+    end
+    return false,"Check Goto"
+  end
+  function control.trialStep(c)
+    local r=control.trials
+    if not r or not c then return end
+    if control.travel or control.farm or questOn or control.rift then control.setTrials(false) return end
+    local battle=c:FindFirstChild("Battle")
+    if visible(battle and battle:FindFirstChild("Batalha")) or matchup.history.active then
+      r.fighting=true r.retry=os.clock()+2 r.attempts=0
+      control.paintTrials("In battle")
+      return false
+    end
+    if r.fighting then
+      r.fighting=false r.runs=r.runs+1 r.best=math.max(r.best,r.kos) r.last=r.kos r.kos=0
+      matchup.history:event("trial_complete",{trial=r.target,runs=r.runs,defeated=r.last,best=r.best})
+      r.retry=os.clock()+2
+    end
+    if os.clock()<r.retry then return true end
+    r.retry=os.clock()+.35
+    local d=c:FindFirstChild("Dialog")
+    local choices=d and d:FindFirstChild("Escolha")
+    local menu=choices and choices:FindFirstChild("Menu")
+    local dia=d and d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local function press(btn,note)
+      control.paintTrials(note)
+      if btn and ready(btn) and btn.Active then
+        r.retry=os.clock()+.85
+        r.attempts=0
+        if firesignal then firesignal(btn.Activated,nil,1)
+        else
+          local xy=btn.AbsolutePosition+btn.AbsoluteSize*.5+GuiService:GetGuiInset()
+          task.delay(.07,control.mouse(xy.X,xy.Y,false,nil,btn))
+        end
+      end
+      return true
+    end
+    local trials=d and d:FindFirstChild("ProvasTreino")
+    if visible(trials) then
+      local row=trials:FindFirstChild("Prova_"..r.target:lower(),true)
+      if not row then control.paintTrials(r.target.." unavailable") return true end
+      r.selected=true
+      return press(row:FindFirstChild("Jogar"),"Starting "..r.target)
+    end
+    local panel=d and d:FindFirstChild("TREINOHASHIRA")
+    if visible(panel) then
+      local list=buttons(panel:FindFirstChild("Painel"))
+      for _,v in ipairs(list) do
+        if letters(panel):sub(1,25)=="218:67,1:67,166:67,127:67" and letters(v):find("153:67,164:94,101:94,49:94,1:94,14:94,187:94,14:94",1,true)==1 then
+          r.entering=os.clock()
+          return press(v,"Mizunoto / "..r.target)
+        end
+        if battleName(letters(v))=="trials" then return press(v,"Opening Trials") end
+      end
+      return true
+    end
+    if visible(menu) or visible(box) then
+      local text={}
+      for token in letters(box):gmatch("[^,]+") do
+        text[#text+1]=battleGlyph[token] or (token=="297:94" and "" or "_")
+      end
+      local line=table.concat(text)
+      local speaker=line:find(r.target:lower(),1,true)==1
+      if visible(menu) then
+        for _,v in ipairs(buttons(menu)) do
+          if speaker and (line=="sanemireadyrookie?norunningawayonceitstarts." or
+            (r.entering and os.clock()-r.entering<45 and (line:find("ready",1,true) or line:find("startthetrial",1,true))
+              and not line:find("cost",1,true) and not line:find("spend",1,true))) and battleName(letters(v))=="yes" then
+            r.entering=os.clock()
+            return press(v,"Confirm "..r.target)
+          end
+          if line=="gotolightanotherone?" and battleName(letters(v))=="no" then return press(v,"Skip incense") end
+        end
+      elseif speaker then
+        return press(box:FindFirstChildOfClass("TextButton"),r.target.." dialogue")
+      elseif line and line:sub(1,4)=="goto" then
+        if r.selected or line:find("sanemi'sanimon",1,true) or line:find("readytotrain",1,true) or line:find("incenseburnedout",1,true) then
+          return press(box:FindFirstChildOfClass("TextButton"),"Talking to Goto")
+        end
+        control.paintTrials(line:sub(-55))
+        return true
+      end
+      control.paintTrials("Review prompt / "..(line or ""):sub(-38))
+      return true
+    end
+    if r.entering and os.clock()-r.entering<15 then return true end
+    if not workspace:FindFirstChild("Mapa3D_hashira_campo") then control.paintTrials("Go to Hashira training field") return true end
+    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+8 control.paintTrials("Waiting for Goto") return true end
+    r.selected=nil r.entering=nil
+    r.attempts=r.attempts+1
+    local token=epoch
+    local function ok() return alive and enabled and epoch==token and control.trials==r end
+    questBusy=true
+    control.paintTrials("Walking to Goto")
+    task.spawn(function()
+      local success,result,why=pcall(nurseTrip,ok,control.paintTrials,control.trialWalk)
+      questBusy=false
+      if ok() then
+        control.paintTrials(success and (result and "Speaking to Goto" or why or "Retrying") or tostring(result))
+        r.retry=os.clock()+.7
+      end
+    end)
+    return true
+  end
+end
+do
 local focusConn=RunService.RenderStepped and RunService.RenderStepped:Connect(function()
   if alive and enabled then control.updateRaidFocus() end
 end)
@@ -135,13 +252,14 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not control.guard() then return end
   if control.storeCatch(canvas) then return end
   if control.dismissInvite() then return end
+  if control.trials and not questBusy and control.trialStep(canvas) then return end
   if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)
     if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end
     if handled then return end
   end
   if questBusy or watchBattle() then return end
-  if not control.rift and (matchup.history.mode~="raid" or not matchup.history.active) then
+  if not control.trials and not control.rift and (matchup.history.mode~="raid" or not matchup.history.active) then
     if control.travel and control.runTravel() then return end
     if control.runFarm() then return end
     if handleQuest() then return end

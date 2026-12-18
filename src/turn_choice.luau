@@ -189,7 +189,7 @@ local function choose(d)
       turn.slots=slots
       turn.level=level turn.cap=cap
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
-      if not team and not control.capture and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
+      if not team and not control.capture and (not control.trials or control.trials.target=="Sanemi") and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
         turn.trial=matchup.trialWave(matchup.history,turn.enemyLevel)
       end
       if not team then
