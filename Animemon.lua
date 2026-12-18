@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.15
+-- Animemon Auto Battle v8.2.16
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.15"
+  local version="8.2.16"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -3232,7 +3232,7 @@ do
       end
       self.result="caught" event="captured"
     elseif has("brokefree") or has("escapedfrom") or has("appearedtobecaught") then control.collectionResult(control.capture,false) event="capture_failed"
-    elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
+    elseif (control.trials and control.trials.target=="Obanai" and text=="obanai:...notbad.") or has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
     elseif has("outofusableanimon") or has("outofusablehero") or has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
       self.result="loss" event="loss"
     elseif has("gotawaysafely") then self.result="fled" event="fled"
@@ -5150,7 +5150,7 @@ end
 local function chestBlocked()
     if control.purchaseHold then return true end
     local c=getCanvas()
-    if not c or (UIS:GetFocusedTextBox() and not control.farm) then return true end
+    if not c or (UIS:GetFocusedTextBox() and not control.farm and not control.trials) then return true end
     local d=c:FindFirstChild("Dialog")
     local battle=c:FindFirstChild("Battle")
     if control.raid(battle) then return true end
@@ -8911,6 +8911,7 @@ end
 do
   local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Trials={},Raids={},Catch={},Intel={},NPC={},Activity={}}
   local tabs={}
+  local dropdown,closeList
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
     table.insert(pages[page],obj)
@@ -8918,6 +8919,13 @@ do
   end
   do
     control.trialTarget="Sanemi"
+    control.trialRank="Mizunoto"
+    local ranks={{nome="Mizunoto",nv=82},{nome="Mizunoe",nv=85}}
+    pcall(function()
+      local data=require(game.ReplicatedStorage.AventuraAnime.TreinoHashiraData)
+      if type(data.RANKS)=="table" and #data.RANKS>0 then ranks=data.RANKS end
+    end)
+    local rank=put("Trials",button(body,"RankSelector",14,91,340,35,"",rail))
     local choices={}
     local hints={Sanemi="Endless opponents, no items",Obanai="Six opponents, weekly rule",Gyomei="Team challenge",Uzui="Three battles with borrowed heroes"}
     local selector=put("Trials",button(body,"TrialSelector",14,49,340,36,"",rail))
@@ -8925,13 +8933,14 @@ do
     selector.ZIndex=10
     local tip,stats,detail
     local function expand(on)
+      rank.Visible=prefs.page=="Trials" and not on
       local showInfo=prefs.page=="Trials" and not on
       tip.Visible=showInfo stats.Visible=showInfo detail.Visible=showInfo
       for name,v in pairs(choices) do v.Visible=on and prefs.page=="Trials" end
     end
     control.closeTrials=function() expand(false) end
     selector.MouseButton1Click:Connect(function()
-      if not control.trials then expand(not choices.Sanemi.Visible) end
+      if not control.trials then closeList() expand(not choices.Sanemi.Visible) end
     end)
     for i,name in ipairs({"Sanemi","Obanai","Gyomei","Uzui"}) do
       local v=button(selector,"Choose"..name,0,36+(i-1)*39,340,39,name.."   /   "..hints[name],rail)
@@ -8944,19 +8953,36 @@ do
         end
       end)
     end
-    tip=put("Trials",label(body,"TrialTip",14,91,340,50,"Hashira training field  /  Mizunoto. Walk to Goto and repeat after each defeat. No items.",13,muted))
+    rank.MouseButton1Click:Connect(function()
+      if control.trials then return end
+      local rows={}
+      for _,r in ipairs(ranks) do
+        rows[#rows+1]={r.nome.."   /   Lv "..r.nv,r.nome,r.nome==control.trialRank}
+      end
+      dropdown(rank,rows,function(name)
+        control.trialRank=name control.lastTrial=nil control.paintTrials("Only unlocked ranks can start.")
+      end)
+    end)
+    tip=put("Trials",label(body,"TrialTip",14,130,340,48,"Hashira training field  /  Mizunoto. Walk to Goto and repeat after each defeat. No items.",13,muted))
     tip.TextWrapped=true
-    stats=put("Trials",label(body,"TrialStats",14,155,340,56,"",15,ink,bold))
-    detail=put("Trials",label(body,"TrialDetail",14,222,340,64,"Ready",14,accent))
+    stats=put("Trials",label(body,"TrialStats",14,180,340,56,"",15,ink,bold))
+    detail=put("Trials",label(body,"TrialDetail",14,237,340,54,"Ready",14,accent))
     detail.TextWrapped=true
     local start=put("Trials",button(body,"AutoTrials",14,300,340,44,"Start Trials",mint))
     function control.paintTrials(note)
       local r=control.trials or control.lastTrial or {}
-      selector.Text=control.trialTarget.."   /   Mizunoto"..(control.trials and "   /   Running" or "      v")
+      rank.Text="Rank   /   "..control.trialRank..(control.trials and "" or "      v")
+      selector.Text=control.trialTarget..(control.trials and "   /   Running" or "      v")
       tip.Text=hints[control.trialTarget]..". Return to Goto after battle. Stop repeating to change trials."
       if control.trials then expand(false) end
       stats.Text=string.format("Runs   %d      /      Defeated this run   %d\nLast run   %d      /      Best   %d",r.runs or 0,r.kos or 0,r.last or 0,r.best or 0)
-      if note then detail.Text=tostring(note) end
+      if note then
+        detail.Text=tostring(note)
+        if control.trials and enabled and note~="In battle" then
+          show("Trials / "..detail.Text)
+          r.stage=detail.Text
+        end
+      end
       start.Text=control.trials and "Stop repeating Trials" or "Start Trials"
       start.TextColor3=control.trials and ink or dark
       start.BackgroundColor3=control.trials and rail or mint
@@ -8967,7 +8993,8 @@ do
         if control.rift then control.setRift(false) end
         if control.farm then control.setFarm(false) end
         if questOn then setQuest(false) end
-        control.trials={target=control.trialTarget,runs=0,best=0,kos=0,retry=0,attempts=0}
+        closeList()
+        control.trials={rank=control.trialRank,target=control.trialTarget,runs=0,best=0,kos=0,retry=0,attempts=0}
         if not enabled then enable(true) end
       else
         control.lastTrial=control.trials control.trials=nil
@@ -8983,10 +9010,10 @@ do
     hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
   end
   local popup
-  local function closeList()
+  closeList=function()
     if popup then popup:Destroy() popup=nil end
   end
-  local function dropdown(anchor,choices,onPick)
+  dropdown=function(anchor,choices,onPick)
     if popup then closeList() return end
     if #choices==0 then show("No options available") return end
     local h=math.min(224,#choices*37+4)
@@ -9569,6 +9596,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
       {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},
       {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},
       {"8.2.13","Trials and story progress","Compare live reserves and predict rising enemy levels in Trials. Improved quest movement and dialogue."},
@@ -11551,12 +11579,16 @@ do
     if control.travel or control.farm or questOn or control.rift then control.setTrials(false) return end
     local battle=c:FindFirstChild("Battle")
     if visible(battle and battle:FindFirstChild("Batalha")) or matchup.history.active then
+      r.returnAt=nil
       r.fighting=true r.retry=os.clock()+2 r.attempts=0
       control.paintTrials("In battle")
       return false
     end
     if r.fighting then
+      r.entering=nil r.selected=nil r.attempts=0
       r.fighting=false r.runs=r.runs+1 r.best=math.max(r.best,r.kos) r.last=r.kos r.kos=0
+      control.paintTrials("Returning to Goto")
+      r.returnAt=os.clock()
       matchup.history:event("trial_complete",{trial=r.target,runs=r.runs,defeated=r.last,best=r.best})
       r.retry=os.clock()+2
     end
@@ -11591,12 +11623,19 @@ do
     if visible(panel) then
       local list=buttons(panel:FindFirstChild("Painel"))
       for _,v in ipairs(list) do
-        if letters(panel):sub(1,25)=="218:67,1:67,166:67,127:67" and letters(v):find("153:67,164:94,101:94,49:94,1:94,14:94,187:94,14:94",1,true)==1 then
+        local prefix={}
+        for token in letters(v):gmatch("[^,]+") do
+          local ch=battleGlyph[token]
+          if not ch or not ch:match("%a") then break end
+          prefix[#prefix+1]=ch
+        end
+        if letters(panel):sub(1,25)=="218:67,1:67,166:67,127:67" and table.concat(prefix)==r.rank:lower() then
           r.entering=os.clock()
-          return press(v,"Mizunoto / "..r.target)
+          return press(v,r.rank.." / "..r.target)
         end
         if battleName(letters(v))=="trials" then return press(v,"Opening Trials") end
       end
+      control.paintTrials(r.rank.." unavailable / stop to change rank")
       return true
     end
     if visible(menu) or visible(box) then
@@ -11641,7 +11680,24 @@ do
       local success,result,why=pcall(nurseTrip,ok,control.paintTrials,control.trialWalk)
       questBusy=false
       if ok() then
-        control.paintTrials(success and (result and "Speaking to Goto" or why or "Retrying") or tostring(result))
+        local note=success and (result and "Speaking to Goto" or why or "Retrying") or tostring(result)
+        if note=="Interrupted" or note=="Path obstructed" then
+          if UIS:GetFocusedTextBox() then note="Close chat to interact"
+          elseif GuiService.MenuIsOpen then note="Close settings to interact"
+          elseif control.purchaseHold then note="Waiting for purchase prompt"
+          else
+            local m=c:FindFirstChild("Menu")
+            if visible(m) then
+              for _,x in ipairs(m:GetChildren()) do
+                if x:IsA("GuiObject") and visible(x) and x.Name~="Objetivo" and not passiveScoreboard(x) then
+                  note="Close "..x.Name break
+                end
+              end
+            end
+          end
+        end
+        control.paintTrials(note)
+        r.walkResult=note
         r.retry=os.clock()+.7
       end
     end)
@@ -11757,6 +11813,14 @@ local loopConn=RunService.Heartbeat:Connect(function()
     return
   end
   local canvas=getCanvas()
+  local trial=control.trials
+  if trial and trial.returnAt and os.clock()-trial.returnAt>15 and os.clock()>=(trial.traceAt or 0) then
+    trial.traceAt=os.clock()+30
+    local info={trial=trial.target,rank=trial.rank,stage=trial.stage,walk=trial.walkResult,
+      attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
+      focused=control.focused(),typing=UIS:GetFocusedTextBox()~=nil,settings=GuiService.MenuIsOpen}
+    task.defer(function() pcall(matchup.history.event,matchup.history,"trial_return_wait",info) end)
+  end
   if control.pauseAfterCatch and not visible(control.pauseAfterCatch) and not control.justCaught then
     control.pauseAfterCatch=nil enable(false) show("Single encounter finished") return
   end
@@ -11803,7 +11867,18 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not control.guard() then return end
   if control.storeCatch(canvas) then return end
   if control.dismissInvite() then return end
-  if control.trials and not questBusy and control.trialStep(canvas) then return end
+  if control.trials and not questBusy then
+    local r=control.trials
+    busy=true
+    local ok,handled=pcall(control.trialStep,canvas)
+    busy=false
+    if not ok then
+      r.retry=os.clock()+3
+      control.paintTrials("Retrying / "..tostring(handled):sub(-52))
+      return
+    end
+    if handled or not enabled or control.trials~=r then return end
+  end
   if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)
     if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end

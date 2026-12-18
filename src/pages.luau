@@ -1,6 +1,7 @@
 do
   local pages={Store={},Dex={},Stats={},Home={},Battle={},Explore={},Trials={},Raids={},Catch={},Intel={},NPC={},Activity={}}
   local tabs={}
+  local dropdown,closeList
   local function put(page,obj,x,y,w,h)
     if x then obj.Position=UDim2.fromOffset(x,y) obj.Size=UDim2.fromOffset(w,h) end
     table.insert(pages[page],obj)
@@ -8,6 +9,13 @@ do
   end
   do
     control.trialTarget="Sanemi"
+    control.trialRank="Mizunoto"
+    local ranks={{nome="Mizunoto",nv=82},{nome="Mizunoe",nv=85}}
+    pcall(function()
+      local data=require(game.ReplicatedStorage.AventuraAnime.TreinoHashiraData)
+      if type(data.RANKS)=="table" and #data.RANKS>0 then ranks=data.RANKS end
+    end)
+    local rank=put("Trials",button(body,"RankSelector",14,91,340,35,"",rail))
     local choices={}
     local hints={Sanemi="Endless opponents, no items",Obanai="Six opponents, weekly rule",Gyomei="Team challenge",Uzui="Three battles with borrowed heroes"}
     local selector=put("Trials",button(body,"TrialSelector",14,49,340,36,"",rail))
@@ -15,13 +23,14 @@ do
     selector.ZIndex=10
     local tip,stats,detail
     local function expand(on)
+      rank.Visible=prefs.page=="Trials" and not on
       local showInfo=prefs.page=="Trials" and not on
       tip.Visible=showInfo stats.Visible=showInfo detail.Visible=showInfo
       for name,v in pairs(choices) do v.Visible=on and prefs.page=="Trials" end
     end
     control.closeTrials=function() expand(false) end
     selector.MouseButton1Click:Connect(function()
-      if not control.trials then expand(not choices.Sanemi.Visible) end
+      if not control.trials then closeList() expand(not choices.Sanemi.Visible) end
     end)
     for i,name in ipairs({"Sanemi","Obanai","Gyomei","Uzui"}) do
       local v=button(selector,"Choose"..name,0,36+(i-1)*39,340,39,name.."   /   "..hints[name],rail)
@@ -34,19 +43,36 @@ do
         end
       end)
     end
-    tip=put("Trials",label(body,"TrialTip",14,91,340,50,"Hashira training field  /  Mizunoto. Walk to Goto and repeat after each defeat. No items.",13,muted))
+    rank.MouseButton1Click:Connect(function()
+      if control.trials then return end
+      local rows={}
+      for _,r in ipairs(ranks) do
+        rows[#rows+1]={r.nome.."   /   Lv "..r.nv,r.nome,r.nome==control.trialRank}
+      end
+      dropdown(rank,rows,function(name)
+        control.trialRank=name control.lastTrial=nil control.paintTrials("Only unlocked ranks can start.")
+      end)
+    end)
+    tip=put("Trials",label(body,"TrialTip",14,130,340,48,"Hashira training field  /  Mizunoto. Walk to Goto and repeat after each defeat. No items.",13,muted))
     tip.TextWrapped=true
-    stats=put("Trials",label(body,"TrialStats",14,155,340,56,"",15,ink,bold))
-    detail=put("Trials",label(body,"TrialDetail",14,222,340,64,"Ready",14,accent))
+    stats=put("Trials",label(body,"TrialStats",14,180,340,56,"",15,ink,bold))
+    detail=put("Trials",label(body,"TrialDetail",14,237,340,54,"Ready",14,accent))
     detail.TextWrapped=true
     local start=put("Trials",button(body,"AutoTrials",14,300,340,44,"Start Trials",mint))
     function control.paintTrials(note)
       local r=control.trials or control.lastTrial or {}
-      selector.Text=control.trialTarget.."   /   Mizunoto"..(control.trials and "   /   Running" or "      v")
+      rank.Text="Rank   /   "..control.trialRank..(control.trials and "" or "      v")
+      selector.Text=control.trialTarget..(control.trials and "   /   Running" or "      v")
       tip.Text=hints[control.trialTarget]..". Return to Goto after battle. Stop repeating to change trials."
       if control.trials then expand(false) end
       stats.Text=string.format("Runs   %d      /      Defeated this run   %d\nLast run   %d      /      Best   %d",r.runs or 0,r.kos or 0,r.last or 0,r.best or 0)
-      if note then detail.Text=tostring(note) end
+      if note then
+        detail.Text=tostring(note)
+        if control.trials and enabled and note~="In battle" then
+          show("Trials / "..detail.Text)
+          r.stage=detail.Text
+        end
+      end
       start.Text=control.trials and "Stop repeating Trials" or "Start Trials"
       start.TextColor3=control.trials and ink or dark
       start.BackgroundColor3=control.trials and rail or mint
@@ -57,7 +83,8 @@ do
         if control.rift then control.setRift(false) end
         if control.farm then control.setFarm(false) end
         if questOn then setQuest(false) end
-        control.trials={target=control.trialTarget,runs=0,best=0,kos=0,retry=0,attempts=0}
+        closeList()
+        control.trials={rank=control.trialRank,target=control.trialTarget,runs=0,best=0,kos=0,retry=0,attempts=0}
         if not enabled then enable(true) end
       else
         control.lastTrial=control.trials control.trials=nil
@@ -73,10 +100,10 @@ do
     hint.TextWrapped=true hint.TextYAlignment=Enum.TextYAlignment.Top
   end
   local popup
-  local function closeList()
+  closeList=function()
     if popup then popup:Destroy() popup=nil end
   end
-  local function dropdown(anchor,choices,onPick)
+  dropdown=function(anchor,choices,onPick)
     if popup then closeList() return end
     if #choices==0 then show("No options available") return end
     local h=math.min(224,#choices*37+4)
@@ -659,6 +686,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
       {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},
       {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},
       {"8.2.13","Trials and story progress","Compare live reserves and predict rising enemy levels in Trials. Improved quest movement and dialogue."},

@@ -1303,7 +1303,7 @@ do
       end
       self.result="caught" event="captured"
     elseif has("brokefree") or has("escapedfrom") or has("appearedtobecaught") then control.collectionResult(control.capture,false) event="capture_failed"
-    elseif has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
+    elseif (control.trials and control.trials.target=="Obanai" and text=="obanai:...notbad.") or has("coinsforwinning") or has("youwon") or has("youdefeated") or has("youwerevictorious") then self.result="win" event="win"
     elseif has("outofusableanimon") or has("outofusablehero") or has("youlostthebattle") or has("youweredefeated") or has("youblackedout") or has("youwhitedout") then
       self.result="loss" event="loss"
     elseif has("gotawaysafely") then self.result="fled" event="fled"

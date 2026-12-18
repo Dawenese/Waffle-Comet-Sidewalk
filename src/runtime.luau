@@ -18,12 +18,16 @@ do
     if control.travel or control.farm or questOn or control.rift then control.setTrials(false) return end
     local battle=c:FindFirstChild("Battle")
     if visible(battle and battle:FindFirstChild("Batalha")) or matchup.history.active then
+      r.returnAt=nil
       r.fighting=true r.retry=os.clock()+2 r.attempts=0
       control.paintTrials("In battle")
       return false
     end
     if r.fighting then
+      r.entering=nil r.selected=nil r.attempts=0
       r.fighting=false r.runs=r.runs+1 r.best=math.max(r.best,r.kos) r.last=r.kos r.kos=0
+      control.paintTrials("Returning to Goto")
+      r.returnAt=os.clock()
       matchup.history:event("trial_complete",{trial=r.target,runs=r.runs,defeated=r.last,best=r.best})
       r.retry=os.clock()+2
     end
@@ -58,12 +62,19 @@ do
     if visible(panel) then
       local list=buttons(panel:FindFirstChild("Painel"))
       for _,v in ipairs(list) do
-        if letters(panel):sub(1,25)=="218:67,1:67,166:67,127:67" and letters(v):find("153:67,164:94,101:94,49:94,1:94,14:94,187:94,14:94",1,true)==1 then
+        local prefix={}
+        for token in letters(v):gmatch("[^,]+") do
+          local ch=battleGlyph[token]
+          if not ch or not ch:match("%a") then break end
+          prefix[#prefix+1]=ch
+        end
+        if letters(panel):sub(1,25)=="218:67,1:67,166:67,127:67" and table.concat(prefix)==r.rank:lower() then
           r.entering=os.clock()
-          return press(v,"Mizunoto / "..r.target)
+          return press(v,r.rank.." / "..r.target)
         end
         if battleName(letters(v))=="trials" then return press(v,"Opening Trials") end
       end
+      control.paintTrials(r.rank.." unavailable / stop to change rank")
       return true
     end
     if visible(menu) or visible(box) then
@@ -108,7 +119,24 @@ do
       local success,result,why=pcall(nurseTrip,ok,control.paintTrials,control.trialWalk)
       questBusy=false
       if ok() then
-        control.paintTrials(success and (result and "Speaking to Goto" or why or "Retrying") or tostring(result))
+        local note=success and (result and "Speaking to Goto" or why or "Retrying") or tostring(result)
+        if note=="Interrupted" or note=="Path obstructed" then
+          if UIS:GetFocusedTextBox() then note="Close chat to interact"
+          elseif GuiService.MenuIsOpen then note="Close settings to interact"
+          elseif control.purchaseHold then note="Waiting for purchase prompt"
+          else
+            local m=c:FindFirstChild("Menu")
+            if visible(m) then
+              for _,x in ipairs(m:GetChildren()) do
+                if x:IsA("GuiObject") and visible(x) and x.Name~="Objetivo" and not passiveScoreboard(x) then
+                  note="Close "..x.Name break
+                end
+              end
+            end
+          end
+        end
+        control.paintTrials(note)
+        r.walkResult=note
         r.retry=os.clock()+.7
       end
     end)
@@ -224,6 +252,14 @@ local loopConn=RunService.Heartbeat:Connect(function()
     return
   end
   local canvas=getCanvas()
+  local trial=control.trials
+  if trial and trial.returnAt and os.clock()-trial.returnAt>15 and os.clock()>=(trial.traceAt or 0) then
+    trial.traceAt=os.clock()+30
+    local info={trial=trial.target,rank=trial.rank,stage=trial.stage,walk=trial.walkResult,
+      attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
+      focused=control.focused(),typing=UIS:GetFocusedTextBox()~=nil,settings=GuiService.MenuIsOpen}
+    task.defer(function() pcall(matchup.history.event,matchup.history,"trial_return_wait",info) end)
+  end
   if control.pauseAfterCatch and not visible(control.pauseAfterCatch) and not control.justCaught then
     control.pauseAfterCatch=nil enable(false) show("Single encounter finished") return
   end
@@ -270,7 +306,18 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if not control.guard() then return end
   if control.storeCatch(canvas) then return end
   if control.dismissInvite() then return end
-  if control.trials and not questBusy and control.trialStep(canvas) then return end
+  if control.trials and not questBusy then
+    local r=control.trials
+    busy=true
+    local ok,handled=pcall(control.trialStep,canvas)
+    busy=false
+    if not ok then
+      r.retry=os.clock()+3
+      control.paintTrials("Retrying / "..tostring(handled):sub(-52))
+      return
+    end
+    if handled or not enabled or control.trials~=r then return end
+  end
   if control.rift and not questBusy then
     local ok,handled=pcall(control.riftStep,canvas)
     if not ok then control.setRift(false) log("Raid stopped: "..tostring(handled)) return end
