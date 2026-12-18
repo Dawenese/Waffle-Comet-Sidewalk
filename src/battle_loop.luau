@@ -102,7 +102,6 @@ local function step()
   if comparison then key=msg.."|"..comparison end
   local raidText=kind=="text" and msg=="Advance raid text"
   if kind=="text" then
-    if UIS:GetFocusedTextBox() then pending=nil return end
     control.interval=.035
     key=raidText and matchup.history.raidSig or control.dialogueKey(b)
   end
@@ -277,6 +276,7 @@ local function step()
 end
 
 function control.cancel()
+  control.pauseAfterCatch=nil control.farmFallback=nil
   if control.ev then control.ev.check=true control.ev.waiting=nil end
   control.restoreRaidFocus()
   if control.travel then control.stopTravel() end

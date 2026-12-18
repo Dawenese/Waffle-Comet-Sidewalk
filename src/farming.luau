@@ -113,7 +113,7 @@ function matchup.farmResult(h)
     elseif h.result=="win" then control.dryBattles=(control.dryBattles or 0)+1 end
   end
   if h.result=="loss" then
-    area.dry=nil area.checkPP=nil area.ppFails=nil
+    area.dry=nil area.checkPP=nil area.ppFails=nil area.confirmedDry=nil area.resetAt=nil area.resetChar=nil area.healPP=nil
     control.returning=true control.capture=nil control.rescue=nil matchup.party=nil matchup.empty={} matchup.boosts={}
     control.retryAt=os.clock()+2
   end
@@ -174,7 +174,7 @@ function control.reviewLead(token,lane)
   local function valid()
     local b=c:FindFirstChild("Battle")
     return alive and enabled and epoch==token and control.farm and control.lane==lane and not control.capture
-      and not visible(b and b:FindFirstChild("Batalha")) and not control.raid(b) and not UIS:GetFocusedTextBox()
+      and not visible(b and b:FindFirstChild("Batalha")) and not control.raid(b)
   end
   local function tap(b)
     if not valid() or not ready(b) then return false end
@@ -220,7 +220,7 @@ function control.reviewLead(token,lane)
     if pp then
       slot,dest,action=control.ppOrder(order,matchup.party,pp)
       if action=="heal" or action=="done" then
-        lane.checkPP=nil lane.ppFails=nil lane.healPP=action=="heal"
+        lane.checkPP=nil lane.ppFails=nil lane.healPP=action=="heal" lane.confirmedDry=lane.healPP
         return
       end
     else
@@ -450,7 +450,7 @@ function control.runFarm()
   local token,char=epoch,LP.Character
   if not char then return true end
   local function allowed()
-    return alive and enabled and control.farm and token==epoch and LP.Character==char and not UIS:GetFocusedTextBox()
+    return alive and enabled and control.farm and token==epoch and LP.Character==char
   end
   control.moving=true
   task.spawn(function()
@@ -471,6 +471,19 @@ function control.runFarm()
     end
     if not e and lane and lane.healPP and not control.returning then
       control.moving=false
+      local hum=char:FindFirstChildOfClass("Humanoid")
+      if lane.confirmedDry and not lane.resetAt and hum and hum.Health>0 and allowed() and not matchup.history.active then
+        lane.resetAt=os.clock() lane.resetChar=char
+        log("All living attackers out of PP / reset and return")
+        control.retryAt=os.clock()+6
+        hum.Health=0
+        return
+      end
+      if lane.resetAt and char~=lane.resetChar and lane.resetChar then
+        lane.dry=nil lane.healPP=nil lane.confirmedDry=nil lane.resetAt=nil lane.resetChar=nil
+        matchup.empty={} matchup.party=nil control.returning=true
+        return
+      end
       local ok,rows=pcall(control.zoneList,true)
       local center=ok and control.nearestCenter(rows)
       if not center then enable(false) show("PP empty / no reachable Center") return end
@@ -483,8 +496,8 @@ function control.runFarm()
       lane.review=false
       local fine=pcall(control.reviewLead,token,lane)
       if lane.checkPP and (lane.ppFails or 0)>=3 and allowed() then
-        lane.checkPP=nil lane.healPP=true
-        log("PP swap unconfirmed / recovering at Center")
+        lane.checkPP=nil lane.healPP=nil
+        log("PP check uncertain / continuing farm")
       end
       if not fine and allowed() then log("Farm lead review skipped") end
       control.moving=false

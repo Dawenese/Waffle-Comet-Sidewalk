@@ -171,7 +171,7 @@ do
     end
     if visible(battle and battle:FindFirstChild("Batalha")) then return false end
     if r.fighting then r.fighting=false r.lastClosed=os.clock() r.at=r.lastClosed+.12 end
-    if os.clock()<r.at or UIS:GetFocusedTextBox() or chestBusy or control.moving then return true end
+    if os.clock()<r.at or chestBusy or control.moving then return true end
     r.at=os.clock()+.12
     local m=c:FindFirstChild("Menu")
     r.boss=r.boss or zoneBoss()

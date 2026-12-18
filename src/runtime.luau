@@ -207,8 +207,26 @@ local loopConn=RunService.Heartbeat:Connect(function()
       if visible(scene) then matchup.observeHP(scene:FindFirstChild("HUD")) end
     end
   end
-  if not enabled then return end
+  if not enabled then
+    local c=getCanvas()
+    local battle=c and c:FindFirstChild("Battle")
+    local scene=battle and battle:FindFirstChild("Batalha")
+    if not visible(scene) then control.observedWild=nil
+    elseif control.observedWild~=scene then
+      local d=c:FindFirstChild("Dialog")
+      local dia=d and d:FindFirstChild("Dialogo")
+      local box=dia and dia:FindFirstChild("Caixa")
+      if visible(box) then
+        local sig=letters(box)
+        if sig:match("^1:67,75:94,164:94,180:94,127:94,") or sig:match("^244:67,151:94,485:67,75:94,164:94,180:94,127:94,") then control.observedWild=scene end
+      end
+    end
+    return
+  end
   local canvas=getCanvas()
+  if control.pauseAfterCatch and not visible(control.pauseAfterCatch) and not control.justCaught then
+    control.pauseAfterCatch=nil enable(false) show("Single encounter finished") return
+  end
   if control.storyTutorial(canvas) then return end
   if (control.travel or control.farm or questOn or control.rift or chestOn) and not busy and not questBusy and not control.moving
     and os.clock()>=(control.mountAt or 0) and LP.Character and LP.Character.FindFirstChild and Enum.KeyCode.B

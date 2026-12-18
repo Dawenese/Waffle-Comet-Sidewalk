@@ -659,6 +659,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},
       {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},
       {"8.2.13","Trials and story progress","Compare live reserves and predict rising enemy levels in Trials. Improved quest movement and dialogue."},
       {"8.2.12","Farm PP and story routes","Move spent attackers back and return from the Center. Follow the north forest gate to Konoha."},
@@ -963,6 +964,9 @@ do
   end)
   local note=put("Catch",label(body,"CatchNote",16,307,336,36,"Open Bag > Orbs to refresh. Supreme Orbs are always excluded.",12,muted))
   note.TextWrapped=true
+  local once=put("Catch",button(body,"CatchOnce",14,264,340,38,"Catch this wild opponent",mint))
+  once.TextColor3=dark
+  once.MouseButton1Click:Connect(function() control.catchOnce() end)
   local unique=put("Catch",button(body,"Unique",14,346,340,34,"",rail))
   local info=put("Catch",label(body,"CollectionInfo",16,130,336,166,"",14,ink))
   info.TextWrapped=true
@@ -973,7 +977,7 @@ do
       if v.Name=="CatchTitle" or v.Name=="CatchTip" then v.Visible=unique.Visible and not u.active end
     end
     info.Position=UDim2.fromOffset(16,56)
-    info.Size=UDim2.fromOffset(336,242)
+    info.Size=UDim2.fromOffset(336,202)
     info.Visible=unique.Visible and u.active
     info.Text="One of each species\n\nFirst throw: Lightning Orb\nLow levels: Academy Orb\nWater: Marine  /  Caves: Moon\nThen Haki and Patience\n\n"..(prefs.autoCatch and "Auto Catch includes owned Alphas, Shinies and Shiny Alphas, even during travel." or "Owned rares pause for review. Enable Auto Catch before hunting to catch them.")
     unique.Text="Collect missing: "..(u.active and "On" or "Off").."  /  "..(u.ready and (u.count.." caught species") or (u.scanned.."/"..(u.total or "?").." Dex entries"))

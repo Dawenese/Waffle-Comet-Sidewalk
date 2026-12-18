@@ -219,6 +219,21 @@ local function choose(d)
       end
     else
       local check=not control.ev and not team and (control.spentPlan(turn,slots) or control.resistedPlan(turn,slots,pick))
+      local fallback=control.farm and control.farmFallback
+      if fallback and fallback.hud==hud and fallback.id==turn.key and foe and fallback.foe==(foe.origin or foe) then
+        check=nil
+        if not pick or (pick.rank or 0)<=0 then
+          for _,o in ipairs(slots) do
+            if o.ready and not o.cursed and o.pp and o.pp>0 and o.m and not o.m.selfKO then
+              if not pick or o.m.cat~="sta" then pick=o end
+            end
+          end
+          if pick then
+            turn.id,turn.pp,turn.damage=pick.id,pick.pp,false
+            return pick.button,"Farm fallback / "..pick.label,"move",table.concat(rows," / "),.3,turn
+          end
+        end
+      end
       if check then
         for _,b in ipairs(buttons(g)) do
           if ready(b) and b:FindFirstChild("ui_back",true) then

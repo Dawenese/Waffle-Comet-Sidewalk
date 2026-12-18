@@ -60,6 +60,9 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               or (md.name=="tsukimi_b2f" and o.id=="kabuto_gate")) then story=true end
             -- Tazuna escort: the guards move aside, but both original tiles remain listed.
             if mission and mission==control.storyRoute then
+              -- Sabaody's south story trigger spans all four Shipyards approach lanes.
+              if md.name=="sabaody" and group=="triggers" and o.id=="barreira_sul"
+                and gx>=20 and gx<=23 and (gz==32 or gz==33) then story=true end
               if md.name=="konoha" and ((gx<=1 and (gz==17 or gz==18)) or (sx<=3 and (sz==17 or sz==18)))
                 and (o.id=="ondas_portao" or o.id=="izumo" or o.id=="kotetsu") then story=true end
               if md.name=="costa_ondas" and group=="triggers" and gx>=12

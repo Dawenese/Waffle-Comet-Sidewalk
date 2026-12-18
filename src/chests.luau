@@ -88,7 +88,7 @@ end
 local function chestBlocked()
     if control.purchaseHold then return true end
     local c=getCanvas()
-    if not c or UIS:GetFocusedTextBox() then return true end
+    if not c or (UIS:GetFocusedTextBox() and not control.farm) then return true end
     local d=c:FindFirstChild("Dialog")
     local battle=c:FindFirstChild("Battle")
     if control.raid(battle) then return true end

@@ -124,7 +124,7 @@ function control.collectionOrb(cap,rows)
   local academy=cap.level and cap.level<=20 and "orbe_academia"
   local marine=(cap.water or cap.underwater) and "orbe_marinha"
   local moon=cap.cave and "orbe_lunar"
-  local preferred=cap.priority and prefs.orb
+  local preferred=cap.priority and not cap.manual and prefs.orb
   if n==0 and available("orbe_relampago") then return "orbe_relampago" end
   local pick=fresh(academy) or fresh(marine) or fresh(moon)
     or (preferred~="orbe_relampago" and preferred~="orbe_paciencia" and fresh(preferred))
@@ -222,11 +222,31 @@ function control.storeCatch(c)
   end
   if not control.capture then return true end
 end
-function control.collectWild(scene,foe,rare)
+function control.catchOnce()
+  local c=getCanvas()
+  local battle=c and c:FindFirstChild("Battle")
+  local scene=battle and battle:FindFirstChild("Batalha")
+  local h=matchup.history
+  if not visible(scene) or control.rift or control.trials or control.raid(battle) or (h.scene==scene and h.mode=="trainer") then
+    show("Catch requires a wild battle") return
+  end
+  if control.wildScene~=scene and control.observedWild~=scene and not (h.scene==scene and h.wild) then
+    show("Wild encounter unconfirmed") return
+  end
+  local _,foe,hud,team=matchup.read()
+  if team or not foe or not hud or hud~=scene:FindFirstChild("HUD") or control.rescue then show("Wait for a single opponent") return end
+  if control.capture and control.capture.awaiting then show("Waiting for throw result") return end
+  control.wildScene=scene
+  local reason=control.collectWild(scene,foe,"Manual",true)
+  if reason or not control.capture then show(reason or "Check wild opponent") return end
+  if not enabled then control.pauseAfterCatch=scene enable(true) end
+  show("Catching this opponent only")
+end
+function control.collectWild(scene,foe,rare,manual)
   if matchup.history and matchup.history.scene==scene and matchup.history.mode=="trainer" then return end
   local u=control.collection
   local id=control.collectID(foe)
-  local priority=rare and prefs.autoCatch and not control.rift
+  local priority=manual or rare and prefs.autoCatch and not control.rift
   if not id or (not u.ready and not priority) then return "Check Dex or wild identity" end
   -- Missing-species hunts can encounter their next target on the way.
   -- Keep explicit area selection, IV batches and return trips scoped.
@@ -255,6 +275,7 @@ function control.collectWild(scene,foe,rare)
   control.capture={scene=scene,rare=rare or "New species",unique=id,wild=true,water=water}
   local hud=scene and scene.FindFirstChild and scene:FindFirstChild("HUD")
   local cap=control.capture
+  cap.manual=manual
   cap.priority=not not priority
   cap.batch=not not batch
   cap.level=hud and matchup.stats(hud:FindFirstChild("foeBox"))
@@ -289,7 +310,9 @@ function control.catchHP(scene)
   if cap and cap.unique then
     local _,foe,actual,team=matchup.read()
     if cap.scene~=scene or not cap.wild or team or actual~=hud or control.collectID(foe)~=cap.unique then return end
-    if cap.priority then
+    if cap.manual then
+      if control.wildScene~=scene or (matchup.history.scene==scene and matchup.history.mode=="trainer") then return end
+    elseif cap.priority then
       if not prefs.autoCatch or not (shiny or alpha) or control.wildScene~=scene or control.rift
         or (matchup.history.scene==scene and matchup.history.mode=="trainer") then return end
     elseif not control.collection.active or not control.collection.ready or (control.collection.owned[cap.unique] and not cap.batch) then return end
@@ -523,6 +546,11 @@ end
 function control.spentPlan(t,slots)
   if control.capture or control.ev or t.duo or not t.hud or t.hud.Name=="RaidHUD" or not t.key
     or not t.enemyLevel or not t.enemy or not t.foe or #slots~=4 then return end
+  if control.farm and control.lane and control.lane.dry then
+    for _,o in ipairs(slots) do
+      if o.m and o.m.cat~="sta" and o.pp and o.pp>0 then control.lane.dry[t.key]=nil break end
+    end
+  end
   local spent,blocked=false,false
   for _,o in ipairs(slots) do
     if o.pp==0 then spent=true

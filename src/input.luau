@@ -3,6 +3,9 @@
 -- Do not inject a new virtual key or mouse event into an unfocused window.
 -- A held input must still be released if focus changes mid-press.
 control.windowActive=true
+function control.background()
+  return UIS:GetFocusedTextBox() or GuiService.MenuIsOpen or not control.focused()
+end
 function control.focused()
   local check=isrbxactive or isgameactive
   if type(check)=="function" then
@@ -16,7 +19,7 @@ do
   local keys,buttons={},{}
   VIM={
     SendKeyEvent=function(_,down,key,...)
-      if down and not control.focused() then
+      if down and not control.focused() and not tostring(key.Name):match('^DPad') then
         if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return end
         local name=key.Name
         if not ({W=true,A=true,S=true,D=true,E=true,B=true,F=true,X=true})[name] then return end
@@ -38,7 +41,7 @@ end
 -- Dispatch only a verified game button. Never replay a click on another signal.
 function control.buttonAction(b)
   if type(getconnections)~="function" or not b or not b:IsA("GuiButton") or not b.Active
-    or not b:IsDescendantOf(PlayerGui) or b:IsDescendantOf(frame) or GuiService.MenuIsOpen or UIS:GetFocusedTextBox() then return false end
+    or not b:IsDescendantOf(PlayerGui) or b:IsDescendantOf(frame) then return false end
   local obj=b
   while obj and obj~=PlayerGui do
     if obj:IsA("GuiObject") and not obj.Visible or obj:IsA("ScreenGui") and not obj.Enabled then return false end
@@ -51,7 +54,7 @@ function control.buttonAction(b)
       local fired=false
       for _,conn in ipairs(handlers) do
         if conn.Enabled~=false and type(conn.Fire)=="function" then
-          if pcall(function() conn:Fire() end) then fired=true end
+          if pcall(function() conn:Fire(nil,1) end) then fired=true end
         end
       end
       if fired then return true end
@@ -137,6 +140,12 @@ function control.press(id,send)
   return release
 end
 function control.key(code)
+  local dir=({W="DPadUp",A="DPadLeft",S="DPadDown",D="DPadRight"})[code.Name]
+  if dir and control.background() and Enum.KeyCode[dir] then
+    local pad=Enum.KeyCode[dir]
+    return control.press(code,function(down) VIM:SendKeyEvent(down,pad,false,game) end)
+  end
+  if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return function() end end
   return control.press(code,function(down) VIM:SendKeyEvent(down,code,false,game) end)
 end
 -- While the panel owns the pointer, use the game's keyboard activation path.
@@ -173,7 +182,7 @@ function control.mouse(x,y,checkedText,kind,b,covered)
     return function() end
   end
   if b and control.buttonAction(b) then return function() end end
-  if not control.focused() then return function() end end
+  if control.background() then return function() end end
   if control.pointerBusy() or covered then return control.keyboardTap(b) end
   return control.press("mouse",function(down) VIM:SendMouseButtonEvent(x,y,0,down,game,0) end)
 end

@@ -222,6 +222,16 @@ do
     elseif v.event=="zone_nurse" and v.confirmed==true and k:match("^center_") then
       bank.nurses=bank.nurses or {}
       bank.nurses[k]=true
+    elseif v.event=="zone_walk" and type(v.points)=="table" and #v.points<=60 and #v.points>0 then
+      for _,pt in ipairs(v.points) do
+        if type(pt)~="table" then return end
+        for i=1,3 do if type(pt[i])~="number" or pt[i]%1~=0 or pt[i]<0 or pt[i]>4096 then return end end
+      end
+      bank.walks=bank.walks or {}
+      local paths=bank.walks[k] or {}
+      bank.walks[k]=paths
+      if #paths>=64 then table.remove(paths,1) end
+      paths[#paths+1]=v.points
     elseif v.event=="zone_visit" then
       bank.visited=bank.visited or {}
       if not bank.visited[k] then bank.visited[k]=true bank.visitCount=(bank.visitCount or 0)+1 end
@@ -235,8 +245,10 @@ do
   end
   function h:zoneLabel(k)
     if self.nurses and self.nurses[k] then return "Nurse confirmed" end
+    if self.walks and self.walks[k] then return "Walk recorded" end
     if self.visited and self.visited[k] then return "Visited" end
     local p=prefs.shared~=false and self.shared
+    if p and p.walks and p.walks[k] then return "Friend route" end
     if p and p.visited and p.visited[k] then return "Friend visited" end
     return "Map only"
   end
@@ -280,10 +292,19 @@ do
       end
     end
     local day,last,previous,seen
+    local trail,started={},0
+    local function flush(reason,to)
+      if last and #trail>0 then
+        local rec={event="zone_walk",zoneSchema=1,zone=last,points=trail,reason=reason,to=to,placeVersion=game.PlaceVersion}
+        self:zoneRecord(self,rec)
+        self:event("zone_walk",rec)
+      end
+      trail={} started=os.clock()
+    end
     while alive and self.path and not self.failed do
       local today=os.date("!%Y-%m-%d")
       if day~=today then
-        day=today last=nil previous=nil seen=nil
+        flush('day') day=today last=nil previous=nil seen=nil
         if self.zoneDay~=today then
           self.zoneDay=today
           task.spawn(function()
@@ -306,6 +327,7 @@ do
       end
       if k and k==seen then
         if k~=last then
+          flush('transition',k)
           local visit={zoneSchema=1,zone=k,x=x,y=y,from=last,goal=control.travel and control.travel.goal}
           self:zoneRecord(self,{event="zone_visit",zoneSchema=1,zone=k})
           self.zone=k
@@ -323,10 +345,21 @@ do
                 x=best.x,y=best.y,approachX=previous.x,approachY=previous.y,entryX=x,entryY=y,bus=best.bus,need=best.need}
               self:zoneRecord(self,rec)
               self:event("zone_cross",rec)
+            else
+              self:event("zone_transition_observed",{zoneSchema=1,zone=k,from=last,approachX=previous.x,approachY=previous.y,entryX=x,entryY=y,confirmed=false})
             end
           end
           last=k
         end
+        local prev=trail[#trail]
+        if prev and (previous.char~=LP.Character or math.abs(prev[1]-x)+math.abs(prev[2]-y)>7 or os.clock()-previous.at>2) then
+          flush("gap") prev=nil
+        end
+        if not prev or x~=prev[1] or y~=prev[2] then
+          if not prev then started=os.clock() end
+          trail[#trail+1]={x,y,math.floor((os.clock()-started)*100)}
+        end
+        if #trail>=60 or (#trail>0 and os.clock()-started>=10) then flush("sample") end
         previous={x=x,y=y,at=os.clock(),char=LP.Character}
       end
       seen=k

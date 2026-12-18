@@ -332,7 +332,7 @@ local function pickReserve(c,team)
   local pr=team:FindFirstChild("Prancha")
   local detail=pr and pr:FindFirstChild("Detalhe")
   local selected=detail and detail:FindFirstChild("Escolhido")
-  if visible(selected) then matchup.scanGear(team) end
+  local scanned=visible(selected) and matchup.scanGear(team)
   if not hud or not visible(selected) then
     if control.rescue and os.clock()-control.rescue.at>5 then enable(false) show("Review team selection") end
     return
@@ -351,6 +351,33 @@ local function pickReserve(c,team)
   local function back()
     if not rescue or os.clock()-rescue.at<.85 then return end
     if rescue.spent then
+      if control.farm and control.lane then
+        local lane=control.lane
+        local cards=buttons(pr:FindFirstChild("Equipe"))
+        if scanned and #scanned>0 and #scanned==#cards and lane.dry and lane.dry[rescue.id] and not lane.resetAt then
+          local _,_,action=control.ppOrder(scanned,matchup.party,lane.dry)
+          if action=="heal" and not rescue.blocked and not control.capture and not control.trials then
+            local char=LP.Character
+            local hum=char and char:FindFirstChildOfClass("Humanoid")
+            if hum and hum.Health>0 then
+              lane.resetAt=os.clock() lane.resetChar=char lane.healPP=true
+              control.rescue=nil control.switchCheck=nil control.retryAt=os.clock()+6
+              log("Team verified out of attack PP / return after reset")
+              hum.Health=0
+              return
+            end
+          end
+        end
+        local close=pr:FindFirstChild("Fechar",true)
+        if close and ready(close) then
+          control.farmFallback={hud=hud,id=rescue.id,foe=rescue.foe.origin or rescue.foe}
+          control.rescue=nil control.switchCheck=nil
+          local xy=close.AbsolutePosition+close.AbsoluteSize*.5+GuiService:GetGuiInset()
+          task.delay(.06,control.mouse(xy.X,xy.Y,false,nil,close))
+          log("No fresh reserve / retry live moves")
+          return
+        end
+      end
       control.rescue=nil enable(false) gui.Enabled=true
       show("No available attacker / check Team") log("No usable damage. Check Team.")
       return
@@ -463,6 +490,9 @@ local function pickReserve(c,team)
           if not value or team or not matchup.party or not matchup.party[id] then value=0 end
         elseif rescue and rescue.catch then
           value,reason=control.gentleReserve(who,id,remembered,level,rescue,hints)
+        end
+        if rescue and rescue.spent and control.farm and (value<=1 or reason=="no known damage") then
+          value=1.01+hp*.0001 reason="Verify live moves"
         end
         ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",rawScore or value)
           ..(rawScore and (" / "..hp.." HP / "..(reason or "unknown")) or "")
