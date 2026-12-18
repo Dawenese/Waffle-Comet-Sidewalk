@@ -60,7 +60,21 @@ local function destination(c)
   local signature={}
   for _,v in ipairs(objective:GetDescendants()) do
     if v.Name=="Miolo" and visible(v) then
-      local s=word(v,digits) or ""
+      local s=word(v,digits)
+      -- Decode punctuation and accents on destination lines only.
+      if not s then
+        local chars={}
+        for _,im in ipairs(v:GetChildren()) do
+          if im:IsA("ImageLabel") and im.Visible then
+            local o=im.ImageRectOffset
+            local ch=glyphMap[o.X] or digits[o.X] or ({[568]="'",[660]="é"})[o.X]
+            if o.Y~=0 or not ch then chars={} break end
+            chars[#chars+1]=ch
+          end
+        end
+        local line=table.concat(chars)
+        s=line:match("^next:") and line or ""
+      end
       if s=="track:on" then track=true end
       local nextMap=s:match("^next:(.+)")
       if nextMap then nextName=nextMap
@@ -88,6 +102,42 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   if not zone then return "Waiting for map" end
   local c=getCanvas()
+  local mirrors=zone=="ponte_ondas" and workspace:FindFirstChild("AA_EspelhosGelo")
+  if mirrors and #mirrors:GetChildren()==8 then
+    local function safe()
+      return allowed() and mirrors.Parent==workspace and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+    end
+    while safe() do
+      local target
+      for _,v in ipairs(mirrors:GetChildren()) do
+        if v.Name:match("^Espelho[1-8]$") and v:IsA("BasePart") and v.Transparency<.24 and v.Color.B-v.Color.R>.45 then
+          target=v break
+        end
+      end
+      if not target then task.wait(.04)
+      else
+        if control.lastMirror~=target then
+          control.lastMirror=target
+          report("Ice mirrors / "..target.Name:sub(8))
+          matchup.history:event("quest_action",{zone=zone,action="follow_blue_mirror",mirror=target.Name})
+        end
+        local delta=target.Position-root.Position
+        local horizontal=math.abs(delta.X)>math.abs(delta.Z)
+        local distance=horizontal and delta.X or delta.Z
+        local direction=horizontal and (distance<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (distance<0 and Enum.KeyCode.W or Enum.KeyCode.S)
+        if math.abs(distance)>1.6 then
+          key(direction,.38,function()
+            if not safe() or target.Parent~=mirrors or target.Transparency>=.28 then return false end
+            local d=target.Position-root.Position
+            return (horizontal and d.X or d.Z)*math.sign(distance)>1.15
+          end,true)
+        else task.wait(.04) end
+      end
+      if #mirrors:GetChildren()~=8 then break end
+    end
+    control.lastMirror=nil
+    return "Interrupted"
+  end
   local dest,objective=destination(c)
   local marker=questMarker()
   if dest==nil then return "Waiting for objective tracking" end
@@ -254,10 +304,18 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     end
   end
   -- Both gatehouses share a title. The Konoha objective travels north.
-  local northLink
+  local storyLink
+  if objective=="41,417,316,394,285,362,285,464,433,409,332,324,346,440,409,95,433,499,151,339,346,421,417,308,417,499" and not marker then
+    storyLink=({tsukimi_1f="tsukimi_b1f",tsukimi_b1f="tsukimi_b2f",tsukimi_b2f="route05"})[zone]
+    if storyLink then hops={[storyLink]=0} end
+  end
+  if objective=="135,300,448,324,332,433,386,285,293,421,433,324,433,409,300,57,324,421,285,440,300,499" then
+    storyLink=({ponte_ondas="costa_ondas",costa_ondas="estrada_ondas",estrada_ondas="konoha"})[zone]
+    if storyLink then hops={[storyLink]=0} end
+  end
   if objective=="17,332,324,339,339,433,409,300,175,417,339,433,300,332,417,285,41,324,332,300,339,433,433,324,79,324,316,324,409,285,499" then
-    northLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
-    if northLink then hops={[northLink]=0} end
+    storyLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
+    if storyLink then hops={[storyLink]=0} end
   end
   for _,list in ipairs({md.exits or {},md.warps or {}}) do
     for _,link in ipairs(list) do
@@ -284,7 +342,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
                 x,z=x-dir[1],z-dir[2]
               end
             end
-            if (marked and not northLink) or hops[link.to] then
+            if (marked and not storyLink) or hops[link.to] then
               local priority=(hops[link.to] or 0)*10000
               local ax,az=link.x-dir[1],link.y-dir[2]
               local k=az*md.w+ax+1
@@ -299,6 +357,17 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
         end
       end
     end
+  end
+  if zone=="center_konoha" and objective=="57,300,285,428,464,324,346,332,433,300,285,308,285,433,433,409,300,79,324,316,324,409,285,1,316,417,308,324,316,17,300,316,433,300,332,499" then
+    transfer="Konoha nurse" best=nil
+    for _,desk in ipairs(md.signs or {}) do
+      if desk.id=="heal" then
+        for _,dir in ipairs(dirs) do
+          if dir[3]=="up" then consider(desk.x,desk.y,dir,nil,desk.x==6 and 0 or 10) end
+        end
+      end
+    end
+    if best then mx,mz=best.x,best.z end
   end
   if zone=="center_glicinias" and objective:find("151,285,421,300,433,409,300,417,316,293,300,316,339,300,433,324,103",1,true)==1 then
     for _,npc in ipairs(md.npcs or {}) do
@@ -333,7 +402,8 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if marker and not best then
     for _,trigger in ipairs(md.triggers or {}) do
       local id=trigger.id or ""
-      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true))
+      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true)
+        or (zone=="ponte_ondas" and id:match("^ond_")))
         and not id:find("portal",1,true) and md.solid and md.solid:sub(mz*md.w+mx+1,mz*md.w+mx+1)=="0" then
         for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
         if best then best.gate=true end
@@ -473,7 +543,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   local function sameTarget()
     local m=questMarker()
-    if transfer then return transfer=='Nurse Aoi' or not m end
+    if transfer then return transfer=='Nurse Aoi' or transfer=='Konoha nurse' or not m end
     if not m then return false end
     local x,z=grid(m.Position)
     return x==mx and z==mz
@@ -530,6 +600,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   return "Checking quest progress"
 end
+control.storyRoute=routeQuest
 function control.storyTutorial(c)
   if not questOn or not c or not PlayerGui.FindFirstChild then return false end
   local screen=PlayerGui:FindFirstChild("AA_Tutorial")
@@ -575,6 +646,19 @@ local function handleQuest()
   if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
+  local resin=menu and menu:FindFirstChild("ResinaMinigame")
+  if visible(resin) then
+    local field=resin:FindFirstChild("Campo",true)
+    local gold=field and field:FindFirstChild("Dourada")
+    if gold and gold:IsA("ImageButton") and ready(gold) and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen
+      and control.resinButton~=gold and control.buttonAction(gold) then
+      control.resinButton=gold
+      repeats=0 recheck=0
+      matchup.history:event("quest_action",{action="tap_gold_resin"})
+      show("Catching golden resin bubble")
+    end
+    return true
+  end
   local starter=menu and menu:FindFirstChild("EscolhaInicial")
   if visible(starter) and workspace:FindFirstChild("Mapa3D_lab") then
     if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return true end
@@ -614,7 +698,7 @@ local function handleQuest()
     local ok,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then questReport(msg) end end,routeQuest)
     questBusy=false
     if not allowed() then return end
-    local moving=ok and (msg=="Following quest arrow" or msg=="Approaching Hosu officer"
+    local moving=ok and (msg=="Interrupted" or msg=="Following quest arrow" or msg=="Approaching Hosu officer"
       or msg=="Checking objective" or msg=="Objective moved" or (type(msg)=="string" and msg:match("^Entered ")))
     questAt=os.clock()+(moving and 0 or 1.2)
     if moving then nextTick=0 end
@@ -648,6 +732,57 @@ function control.hosuTrain(d)
   if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then return opts[1] end
 end
 local function festivalReady(d)
+  if questOn and workspace:FindFirstChild("Mapa3D_sab_semlei") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    -- Match the stop title and full free ride prompt. Earlier speaker glyphs may remain.
+    local ride="14:67,179:67,166:67,27:67,92:67,1:67,218:67,105:67,231:67,244:67,179:67,192:67,218:67,164:94,127:94,485:67,187:94,151:94,485:67,14:67,14:94,1:94,27:67,151:94,461:67,27:94,164:94,461:67,474:67,27:94,14:94,38:94,38:94,187:94,151:94,485:67,75:94,461:67,187:94,485:67,27:94,309:94"
+    if goal and goal~=""
+      and visible(box) and visible(menu) and letters(box):sub(-#ride)==ride then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="sab_semlei",action="bon_chari_crossing"})
+        return opts[1]
+      end
+    end
+    return
+  end
+  -- Duval's mirror request at East Mangrove, only during the Flying Fish Riders objective.
+  if questOn and workspace:FindFirstChild("Mapa3D_sab_mangue") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    if goal=="41,324,428,428,324,362,433,409,300,41,428,464,417,316,440,41,417,339,409,135,417,394,300,332,339,433,324,433,409,300,33,285,339,433,95,285,316,440,332,324,354,300,499"
+      and visible(box) and visible(menu) and letters(box)=="40:67,49:94,62:94,461:67,180:94,79:67,485:67,187:94,40:67,49:94,62:94,461:67,180:94,461:67,498:67,164:94,27:94,27:94,14:94,27:94,309:94" then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="sab_mangue",action="accept_duval_mirror"})
+        return opts[1]
+      end
+    end
+    return
+  end
+  if questOn and workspace:FindFirstChild("Mapa3D_gym_konoha") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    if goal=="17,409,285,428,428,300,316,440,300,79,285,421,285,339,409,417,285,433,433,409,300,87,300,285,402,1,332,300,316,285,499"
+      and visible(box) and visible(menu) and letters(box)=="127:67,461:67,169:94,461:67,38:94,151:94,164:94,218:67,485:67,461:67,127:94,237:94,309:94" then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="gym_konoha",action="kakashi_ready"})
+        return opts[1]
+      end
+    end
+    return
+  end
   if not questOn or not workspace:FindFirstChild("Mapa3D_estadio_fora") or UIS:GetFocusedTextBox() then return end
   local dia=d:FindFirstChild("Dialogo")
   local box=dia and dia:FindFirstChild("Caixa")

@@ -14,6 +14,33 @@ local loopConn=RunService.Heartbeat:Connect(function()
     control.dailyAt=os.clock()+.5
     local c=getCanvas()
     local menu=c and c:FindFirstChild("Menu")
+    local welcome=menu and menu:FindFirstChild("BoasVindas")
+    local board=welcome and welcome:FindFirstChild("Prancha")
+    local pane=board and board:FindFirstChild("Painel")
+    local content=pane and pane:FindFirstChild("Conteudo")
+    local daily=content and content:FindFirstChild("PegarDia")
+    if visible(welcome) and visible(content) and visible(content:FindFirstChild('Dia1')) then
+      if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen or control.purchaseHold then return end
+      local sig=visible(daily) and letters(daily) or ''
+      local claimable=sig=="27:67,140:67,1:67,105:67,153:67"
+      local tries=control.welcomeTries or 0
+      if claimable and ready(daily) and tries<2 then
+        control.welcomeTries=tries+1
+        control.dailyAt=os.clock()+2.5
+        local v=game:GetService("VirtualInputManager")
+        v:SendKeyEvent(true,Enum.KeyCode.Z,false,game)
+        task.delay(.075,function() v:SendKeyEvent(false,Enum.KeyCode.Z,false,game) end)
+        matchup.history:event("daily_attempt",{source="welcome",attempt=tries+1})
+      elseif (tries>0 or enabled) and ready(pane:FindFirstChild("Fechar")) then
+        if claimable then log("Daily reward unconfirmed / check Rewards") end
+        matchup.history:event("daily_dismiss",{source="welcome",unconfirmed=claimable,glyph=sig})
+        control.dailyAt=os.clock()+2
+        local v=game:GetService("VirtualInputManager")
+        v:SendKeyEvent(true,Enum.KeyCode.X,false,game)
+        task.delay(.075,function() v:SendKeyEvent(false,Enum.KeyCode.X,false,game) end)
+      end
+      return
+    elseif not visible(welcome) then control.welcomeTries=nil end
     local bonus=menu and menu:FindFirstChild("BonusDiario")
     local panel=bonus and bonus:FindFirstChild("Painel")
     local claim=panel and panel:FindFirstChild("Botao")

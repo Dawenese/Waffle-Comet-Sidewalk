@@ -980,6 +980,7 @@ do
     self.foeNames={} self.trainerName=nil
     self:finish("changed")
     self.formClue=nil self.farmFoe=nil self.farmLevel=nil self.rareFarm=nil self.lostHero=nil
+    self.trial=nil
     self.scene=scene self.count=self.count+1 self.active=self.count self.turns=0
     self.started=os.clock() self.mode=control.raid(b) and "raid" or "unknown" self.switchTo=nil
     if self.mode=="raid" then

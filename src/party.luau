@@ -55,9 +55,9 @@ function matchup.previewBook(who,key,level,cap)
   end
   return agreed,empty
 end
-function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap)
+function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap,trial,incumbent)
   local hero=matchup.member(who,actual or key)
-  if not hero or not hero.base then return hp,"HP estimate" end
+  if not hero or not hero.base then return trial and 1 or hp,"HP estimate" end
   if not foe or not foe.base then return hp,"HP estimate" end
   local form=matchup.reserveForm(foe,hints,matchup.hints and matchup.hints.types==hints and matchup.hints.coarse)
   local opponent=form or foe
@@ -118,8 +118,8 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   for _,id in pairs(book or {}) do
     local m=Moves[id]
     if m then count=count+1 end
-    if m and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
-      local o={id=id,preview=true,entry=true,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
+    if m and not (trial and (m.selfKO or m.ohko or m.charge or (incumbent and m.fakeOut))) and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
+      local o={id=id,m=trial and m or nil,preview=true,entry=not incumbent,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
         rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m,o.effective)
@@ -137,6 +137,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           coverage=math.max(coverage,rank*(.4*level+2)*level)
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
+        if trial and (m.recoil or m.hpCost or m.recharge) then dmg=dmg*.65 end
         if m.fakeOut then
           if not us and not o.dodge and matchup.openingAllowed(m,o.effective,opponent,enemyHP) then opening=math.max(opening,dmg) end
         elseif dmg>best then
@@ -158,7 +159,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     (follow>0 and (endurance<=1 or speed*enemyLevel>(a.spe or 60)*level or
       (follow<foeLife and opening+follow>=foeLife*1.08))))) then opening=0 end
   if opening>0 and best>0 then label="Opening Strike + "..(label or "follow-up") end
-  if count<4 and best==0 then best=20 label="partial data" end
+  if not trial and count<4 and best==0 then best=20 label="partial data" end
   if best<=0 and opening<=0 then return hp*.001,"no known damage" end
   if excluded and label then label=label.." | matching movesets" end
   if form and label then label=label.." | form from HUD" end
@@ -169,6 +170,16 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     local healing=theirs.regen*((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)
     turns=1+(foeLife-opening-best)/math.max(1,best-healing)
     label=(label or "opener").." | regen"
+  end
+  if trial then
+    first=fast or priority>=foeLife*1.2
+    turns=math.max(2,math.ceil(turns*1.10))
+    if best+opening>=foeLife*1.20 then turns=1 end
+    local hits=turns-(first and 1 or 0)
+    local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
+    if hits==0 then score=score+110
+    elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
+    return score,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
   local margin=endurance-turns+(first and 1 or 0)
   local value=(first and 1 or 0)+endurance
@@ -383,11 +394,13 @@ local function pickReserve(c,team)
   local _,foe,_,team=matchup.read()
   if rescue and rescue.trainer then
     local row=matchup.party and matchup.party[rescue.id]
-    if not row or not row.hp or row.hp<=0 or team then return back() end
+    if not row or not row.hp or row.hp<=0 or not row.cap or row.cap<=0 or team then return back() end
     local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true)
-    if not row.cap or row.cap<=0 then return back() end
     rescue.lowHP=row.hp/row.cap<=.30
-    if not live and not rescue.lowHP then return back() end
+    if rescue.trial then
+      rescue.score=matchup.reserve(row.who,row.hp,rescue.foe,matchup.lookup(row.who,row.level,row.cap),row.level,rescue.level,1,nil,rescue.id,row.cap,true,true)
+    end
+    if not live and not rescue.lowHP and not rescue.trial then return back() end
     rescue.baseline=live and math.max(1,live) or nil
   end
   local enemyBox=hud:FindFirstChild("foeBox")
@@ -417,9 +430,12 @@ local function pickReserve(c,team)
       local id=matchup.identity(who,level,cap)
       if who and hp and hp>0 and not out and not active[id or who]
         and not (rescue and rescue.spent and control.farm and control.lane and control.lane.dry and control.lane.dry[id])
-        and (not rescue or (id and cap and cap>0 and (rescue.spent or hp/cap>=.5) and not active[who])) then
+        and (not rescue or (id and cap and cap>0 and (rescue.spent or rescue.trial or hp/cap>=.5) and not active[who])) then
         local remembered=matchup.lookup(who,level,cap)
-        local value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap)
+        local value,reason,coverage,endurance,rawScore
+        if not (rescue and rescue.trainer) then
+          value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap,not rescue and not team and matchup.history.trial)
+        end
         if rescue and not rescue.spent and not rescue.trainer and not rescue.catch and not rescue.resisted and
           (team or not endurance or endurance<1.25 or not coverage or coverage<=0) then
           value=0 reason="Unsafe switch"
@@ -443,12 +459,13 @@ local function pickReserve(c,team)
           end
         end
         if rescue and rescue.trainer then
-          value,reason=matchup.trainerBetter(rescue,who,id,remembered,level,hp,cap)
+          value,reason,rawScore=matchup.trainerBetter(rescue,who,id,remembered,level,hp,cap)
           if not value or team or not matchup.party or not matchup.party[id] then value=0 end
         elseif rescue and rescue.catch then
           value,reason=control.gentleReserve(who,id,remembered,level,rescue,hints)
         end
-        ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",value)
+        ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",rawScore or value)
+          ..(rawScore and (" / "..hp.." HP / "..(reason or "unknown")) or "")
         if (not rescue or (value>1 and reason~="no known damage")) and (not merit or value>merit) then
           chosenId=id
           best,high,name,hpSig,merit,why,chosenLevel=card,hp,who,sig,value,reason,level
@@ -456,7 +473,13 @@ local function pickReserve(c,team)
       end
     end
   end
-  if not best then return back() end
+  if not best then
+    if rescue and rescue.trial and not rescue.logged and os.clock()-rescue.at>=.85 then
+      rescue.logged=true
+      matchup.history:event("trial_keep",{hero=rescue.id,foe=rescue.foe.name,level=rescue.level,score=rescue.score,ratings=ratings})
+    end
+    return back()
+  end
   local sameName,sameHP=false,false
   for _,layer in ipairs(selected:GetDescendants()) do
     if layer.Name=="Miolo" and visible(layer) then
@@ -502,7 +525,7 @@ local function pickReserve(c,team)
   if target==send and matchup.history.active then
     matchup.history.switchTo=chosenId
     matchup.history:event(rescue and rescue.trainer and "trainer_switch_attempt" or rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name,identity=chosenId,
-        level=chosenLevel,hp=high,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
+        level=chosenLevel,hp=high,enemyLevel=foeLevel,activeScore=rescue and rescue.score,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
   end
   if target==send and rescue and rescue.trainer then
     control.declined=rescue.choice

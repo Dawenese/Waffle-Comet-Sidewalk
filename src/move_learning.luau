@@ -310,10 +310,11 @@ local function autoLearn(ag,cf)
   end
   local center=target.AbsolutePosition+target.AbsoluteSize*.5
   local hits=PlayerGui:GetGuiObjectsAtPosition(center.X,center.Y)
-  local hit=false
+  local hit,covered=false,false
   for _,x in ipairs(hits) do
     if x==target or x:IsDescendantOf(target) then hit=true break end
-    if x.Active then break end
+    if x==gui or x:IsDescendantOf(gui) then covered=true
+    elseif x.Active then break end
   end
   if not hit then show("Learning button covered") return end
   local point=center+GuiService:GetGuiInset()
@@ -338,7 +339,7 @@ local function autoLearn(ag,cf)
   learnAttempt.count=learnAttempt.count+1
   show(action)
   log((confirming and "Confirming: " or "Selecting: ")..action)
-  local release=control.mouse(point.X,point.Y,false,nil,target)
+  local release=control.mouse(point.X,point.Y,false,nil,target,covered)
   task.wait(.08)
   release()
 end

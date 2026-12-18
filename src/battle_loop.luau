@@ -53,12 +53,18 @@ local function step()
     pending=nil
     local dia=d:FindFirstChild("Dialogo")
     local box=dia and dia:FindFirstChild("Caixa")
-    if not choice and visible(box) and visible(box:FindFirstChild("Seta",true))
+    local arrow=visible(box) and box:FindFirstChild("Seta",true)
+    local fastTalk=(questOn or control.travel) and arrow and not control.purchaseHold and not visible(d:FindFirstChild("Confirmar"))
+    if not choice and not visible(d:FindFirstChild('Confirmar')) and visible(box) and (visible(arrow) or (questOn and fastTalk and letters(box)~=''))
       and not UIS:GetFocusedTextBox() and ((control.travel and not control.purchaseHold) or questOn or control.training() or control.returnCenter() or (control.farm and control.lane and visible(box:FindFirstChild("Nome",true))) or rewardButton() or (chestOn and chestInterrupted and visible(box:FindFirstChild("Nome",true)))) then
-      if control.travel then control.interval=.12 end
+      if fastTalk then
+        control.interval=.04
+        if not visible(arrow) and os.clock()<(control.textSkipAt or 0) then return end
+        control.textSkipAt=os.clock()+.18
+      elseif control.travel then control.interval=.12 end
       show("Advancing dialogue")
       local release=control.key(Enum.KeyCode.E)
-      task.wait(.08)
+      task.wait(fastTalk and .035 or .08)
       release()
       return
     end
@@ -73,7 +79,7 @@ local function step()
   if train then
     b,msg,kind=train,"Board train to Hosu","train"
   elseif festival then
-    b,msg,kind=festival,"Enter Sports Festival","festival"
+    b,msg,kind=festival,workspace:FindFirstChild("Mapa3D_sab_semlei") and "Ride Bon Chari" or workspace:FindFirstChild("Mapa3D_sab_mangue") and "Accept Duval mirror request" or workspace:FindFirstChild("Mapa3D_gym_konoha") and "Challenge Kakashi" or "Enter Sports Festival","festival"
   elseif choice then
     b,msg,kind,comparison,delay,turn=trainerChoice(c,d)
     if not b then pending=nil show("Waiting for manual choice") return end

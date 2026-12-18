@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.12
+-- Animemon Auto Battle v8.2.13
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.12"
+  local version="8.2.13"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -1066,10 +1066,11 @@ local function autoLearn(ag,cf)
   end
   local center=target.AbsolutePosition+target.AbsoluteSize*.5
   local hits=PlayerGui:GetGuiObjectsAtPosition(center.X,center.Y)
-  local hit=false
+  local hit,covered=false,false
   for _,x in ipairs(hits) do
     if x==target or x:IsDescendantOf(target) then hit=true break end
-    if x.Active then break end
+    if x==gui or x:IsDescendantOf(gui) then covered=true
+    elseif x.Active then break end
   end
   if not hit then show("Learning button covered") return end
   local point=center+GuiService:GetGuiInset()
@@ -1094,7 +1095,7 @@ local function autoLearn(ag,cf)
   learnAttempt.count=learnAttempt.count+1
   show(action)
   log((confirming and "Confirming: " or "Selecting: ")..action)
-  local release=control.mouse(point.X,point.Y,false,nil,target)
+  local release=control.mouse(point.X,point.Y,false,nil,target,covered)
   task.wait(.08)
   release()
 end
@@ -2899,6 +2900,7 @@ do
     self.foeNames={} self.trainerName=nil
     self:finish("changed")
     self.formClue=nil self.farmFoe=nil self.farmLevel=nil self.rareFarm=nil self.lostHero=nil
+    self.trial=nil
     self.scene=scene self.count=self.count+1 self.active=self.count self.turns=0
     self.started=os.clock() self.mode=control.raid(b) and "raid" or "unknown" self.switchTo=nil
     if self.mode=="raid" then
@@ -4682,6 +4684,9 @@ local function choose(d)
       turn.slots=slots
       turn.level=level turn.cap=cap
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
+      if not team and not control.capture and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
+        turn.trial=matchup.trialWave(matchup.history,turn.enemyLevel)
+      end
       if not team then
         pick=matchup.applyGear(turn,options,pick)
         if control.capture and turn.item=="selo_amaldicoado" and matchup.boosts[turn.key]==nil and turn.hp and turn.hp<=1/3 then
@@ -4735,6 +4740,7 @@ local function choose(d)
           spare.reason=(spare.reason or "").." | "..why
           pick=spare
         end
+        if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
       end
     end
     if pick then
@@ -4832,6 +4838,40 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
   if active and known<4 then return end
   if peak>0 or (active and known==4) then return peak,label end
 end
+function matchup.trialMove(best,options,t)
+  if not best or not best.m or not t.level or not t.enemyLevel or not t.foe or not t.foe.base or not t.enemy or t.enemy<=0 then return best end
+  local life=((2*(t.foe.base.hp or 75)+30)*t.enemyLevel/100+t.enemyLevel+10)*t.enemy
+  local finish,backup
+  for _,o in ipairs(options) do
+    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" then
+      if not backup or o.rank>backup.rank then backup=o end
+      local hit=math.min(o.rank,o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/t.enemyLevel
+      if hit>=1.25*life and matchup.hitAccuracy(o.m)>=.99 and (o.dodge or 0)==0
+        and not (t.previous==o.id and t.dealt and t.dealt<t.enemy)
+        and matchup.priority(o)>=math.max(0,matchup.priority(best))
+        and (not finish or matchup.priority(o)>matchup.priority(finish)
+          or (matchup.priority(o)==matchup.priority(finish) and o.pp>finish.pp)) then finish=o end
+    end
+  end
+  if finish and finish~=best then
+    finish.reason=(finish.reason or "").." | Trials projected KO"
+    return finish
+  end
+  if backup and (best.m.selfKO or ((best.m.recoil or best.m.recharge or best.m.hpCost or best.m.charge)
+    and backup.rank>=(best.rank or 0)*.85)) then
+    backup.reason=(backup.reason or "").." | Trials conserve HP and turns"
+    return backup
+  end
+  return best
+end
+function matchup.trialWave(h,level)
+  if not level or level<=0 or h.mode=="wild" or h.mode=="raid" then h.trial=nil return end
+  local last=h.trial
+  if not last or last.level~=level then
+    h.trial={level=level,step=last and level==last.level+3 and 3 or 0}
+  end
+  return h.trial
+end
 function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
   local row
   if audit and id~=plan.id then
@@ -4839,8 +4879,13 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
     audit.candidates[#audit.candidates+1]=row
     if hp and cap and cap>0 and hp/cap<.5 then row.reason="low HP" end
   end
-  if not id or id==plan.id or not level or not hp or not cap or cap<=0 or hp/cap<.5 then return end
+  if not id or id==plan.id or not level or not hp or not cap or cap<=0 or hp<=0 or (not plan.trial and hp/cap<.5) then return end
   if matchup.party and matchup.party[id]==false then return end
+  if plan.trial then
+    local score,reason,_,durability=matchup.reserve(who,hp,plan.foe,key,level,plan.level,1,nil,id,cap,true)
+    if durability and plan.score and score>plan.score*1.06 then return score,reason,score end
+    return nil,reason,score
+  end
   local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false)
   if row then
     row.estimate=dmg row.move=label row.reason=dmg and "below threshold" or "no usable estimate"
@@ -4885,11 +4930,18 @@ function matchup.trainerPlan(raw,choice,audit,opened)
     audit.hero=id audit.hp=hp audit.maxHP=cap audit.move=move audit.baseline=base audit.reason="uncertain active hero"
   end
   local lowHP=hp/cap<=.30
-  if (not base and not lowHP) or not id or (matchup.party and matchup.party[id]==false) then return end
+  local wave=matchup.history.trial
+  if (not base and not lowHP and not wave) or not id or (matchup.party and matchup.party[id]==false) then return end
   if base then base=math.max(1,base) end
   -- Estimate durability using the trainer's last level only when the new one is not shown.
   local plan={trainer=true,choice=choice,hud=hud,id=id,who=who,foe=incoming,enemy=1,baseline=base,lowHP=lowHP,
     level=matchup.stats(hud:FindFirstChild("foeBox")) or level,raw=raw}
+  if wave then
+    plan.trial=true
+    plan.level=math.max(matchup.stats(hud:FindFirstChild("foeBox")) or 0,wave.level+wave.step)
+    if audit then audit.source="Trials live party" audit.projectedLevel=plan.level end
+    return plan
+  end
   local party=matchup.party
   if audit then
     audit.source=party and party[id] and "party" or "historical book"
@@ -5178,6 +5230,20 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               or (md.name=="konoha" and o.id=="konoha_leste")
               or (md.name=="glicinias" and (o.id=="glic_portao" or o.id=="ondas_portao"))
               or (md.name=="tsukimi_b2f" and o.id=="kabuto_gate")) then story=true end
+            -- Tazuna escort: the guards move aside, but both original tiles remain listed.
+            if mission and mission==control.storyRoute then
+              if md.name=="konoha" and ((gx<=1 and (gz==17 or gz==18)) or (sx<=3 and (sz==17 or sz==18)))
+                and (o.id=="ondas_portao" or o.id=="izumo" or o.id=="kotetsu") then story=true end
+              if md.name=="costa_ondas" and group=="triggers" and gx>=12
+                and (o.id=="ond_cabeceira" or o.id=="ond_chegada_costa") then story=true end
+              -- Kabuto leaves after the conversation. Only pass his old tile on the outbound leg.
+              if md.name=="tsukimi_b2f" and sx>=23 and gx>=30 and gz==20 and o.id=="kabuto_npc" then story=true end
+              if md.name=="tsukimi_b2f" and group=="triggers" and o.id=="kabuto_gate" and gx>=23 then story=true end
+              if md.name=="ponte_ondas" and group=="triggers" and
+                (o.id=="ond_nevoa" or o.id=="ond_espelhos" or o.id=="ond_arena_saida" or o.id=="ond_andaime") then story=true end
+              if md.name=="estrada_ondas" and group=="triggers" and
+                (o.id=="ond_poca" or o.id=="ond_clareira" or o.id=="ond_saida_norte") then story=true end
+            end
             -- Westbound Great Bridge quest crosses the bridgehead story strip.
             if mission and mission~=control.patrol and md.name=="costa_ondas" and group=="triggers"
               and o.id=="ond_cabeceira" and sx>=12 and gx<=1 then story=true end
@@ -5246,7 +5312,7 @@ local root=LP.Character.HumanoidRootPart
 local function onMap(name)
     return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
 end
-local function key(k,time,check)
+local function key(k,time,check,continuous)
     if not allowed() or not check() then return false end
     local release=control.key(k)
     local ok,err=pcall(function()
@@ -5255,7 +5321,7 @@ local function key(k,time,check)
     end)
     release()
     if not ok then error(err) end
-    task.wait(mission and mission~=control.patrol and time>=.24 and .045 or .11)
+    if not continuous then task.wait(mission and mission~=control.patrol and time>=.24 and .045 or .11) end
     return allowed()
 end
 local function walk(name,target,exitKey)
@@ -5276,7 +5342,7 @@ local function walk(name,target,exitKey)
         local gx,gz=target.X,target.Z
         if #path>0 then
             local v=path[1]
-            for j=2,math.min(riding and math.max(1,#path-3) or #path,questWalk and 12 or 4) do
+            for j=2,math.min(#path,questWalk and 48 or 4) do
                 if path[j].x~=x and path[j].z~=z then break end
                 v=path[j]
             end
@@ -5299,13 +5365,15 @@ local function walk(name,target,exitKey)
         local k=horiz and (amount<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (amount<0 and Enum.KeyCode.W or Enum.KeyCode.S)
         if questWalk and #path>0 and math.abs(amount)>2 then
             local sign=amount<0 and -1 or 1
+            local progressAt,last=os.clock(),math.abs(amount)
             local function moving()
                 if not idle() then return false end
                 local here=root.Position
                 local remaining=sign*(horiz and (gx-here.X) or (gz-here.Z))
-                return remaining>.65
+                if remaining<last-.35 then progressAt,last=os.clock(),remaining end
+                return remaining>(riding and .88 or .65) and os.clock()-progressAt<.55
             end
-            if not key(k,math.min(3.4,math.abs(amount)/14+.12),moving) then return false,"Interrupted" end
+            if not key(k,math.min(18,math.abs(amount)/9+.4),moving,true) then return false,"Interrupted" end
         elseif not key(k,math.min(.95,math.abs(amount)/16),idle) then return false,"Stopped" end
         if not allowed() or not idle() then return false,"Interrupted" end
         if (root.Position-pos).Magnitude<.45 then
@@ -5547,9 +5615,9 @@ function matchup.previewBook(who,key,level,cap)
   end
   return agreed,empty
 end
-function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap)
+function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,cap,trial,incumbent)
   local hero=matchup.member(who,actual or key)
-  if not hero or not hero.base then return hp,"HP estimate" end
+  if not hero or not hero.base then return trial and 1 or hp,"HP estimate" end
   if not foe or not foe.base then return hp,"HP estimate" end
   local form=matchup.reserveForm(foe,hints,matchup.hints and matchup.hints.types==hints and matchup.hints.coarse)
   local opponent=form or foe
@@ -5610,8 +5678,8 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   for _,id in pairs(book or {}) do
     local m=Moves[id]
     if m then count=count+1 end
-    if m and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
-      local o={id=id,preview=true,entry=true,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
+    if m and not (trial and (m.selfKO or m.ohko or m.charge or (incumbent and m.fakeOut))) and not (excluded and excluded[id]) and not (matchup.empty[key] and matchup.empty[key][id]) then
+      local o={id=id,m=trial and m or nil,preview=true,entry=not incumbent,actor=us,targetState=them,hp=cap and cap>0 and hp/cap or nil,factor=hints and hints[m.type]}
       local rank=matchup.rank(o,m,hero,opponent)
       if rank and rank>0 then
         rank=rank*matchup.itemFactor(gearKey,cap and cap>0 and hp/cap or nil,m,o.effective)
@@ -5629,6 +5697,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           coverage=math.max(coverage,rank*(.4*level+2)*level)
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
+        if trial and (m.recoil or m.hpCost or m.recharge) then dmg=dmg*.65 end
         if m.fakeOut then
           if not us and not o.dodge and matchup.openingAllowed(m,o.effective,opponent,enemyHP) then opening=math.max(opening,dmg) end
         elseif dmg>best then
@@ -5650,7 +5719,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     (follow>0 and (endurance<=1 or speed*enemyLevel>(a.spe or 60)*level or
       (follow<foeLife and opening+follow>=foeLife*1.08))))) then opening=0 end
   if opening>0 and best>0 then label="Opening Strike + "..(label or "follow-up") end
-  if count<4 and best==0 then best=20 label="partial data" end
+  if not trial and count<4 and best==0 then best=20 label="partial data" end
   if best<=0 and opening<=0 then return hp*.001,"no known damage" end
   if excluded and label then label=label.." | matching movesets" end
   if form and label then label=label.." | form from HUD" end
@@ -5661,6 +5730,16 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     local healing=theirs.regen*((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)
     turns=1+(foeLife-opening-best)/math.max(1,best-healing)
     label=(label or "opener").." | regen"
+  end
+  if trial then
+    first=fast or priority>=foeLife*1.2
+    turns=math.max(2,math.ceil(turns*1.10))
+    if best+opening>=foeLife*1.20 then turns=1 end
+    local hits=turns-(first and 1 or 0)
+    local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
+    if hits==0 then score=score+110
+    elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
+    return score,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
   local margin=endurance-turns+(first and 1 or 0)
   local value=(first and 1 or 0)+endurance
@@ -5875,11 +5954,13 @@ local function pickReserve(c,team)
   local _,foe,_,team=matchup.read()
   if rescue and rescue.trainer then
     local row=matchup.party and matchup.party[rescue.id]
-    if not row or not row.hp or row.hp<=0 or team then return back() end
+    if not row or not row.hp or row.hp<=0 or not row.cap or row.cap<=0 or team then return back() end
     local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true)
-    if not row.cap or row.cap<=0 then return back() end
     rescue.lowHP=row.hp/row.cap<=.30
-    if not live and not rescue.lowHP then return back() end
+    if rescue.trial then
+      rescue.score=matchup.reserve(row.who,row.hp,rescue.foe,matchup.lookup(row.who,row.level,row.cap),row.level,rescue.level,1,nil,rescue.id,row.cap,true,true)
+    end
+    if not live and not rescue.lowHP and not rescue.trial then return back() end
     rescue.baseline=live and math.max(1,live) or nil
   end
   local enemyBox=hud:FindFirstChild("foeBox")
@@ -5909,9 +5990,12 @@ local function pickReserve(c,team)
       local id=matchup.identity(who,level,cap)
       if who and hp and hp>0 and not out and not active[id or who]
         and not (rescue and rescue.spent and control.farm and control.lane and control.lane.dry and control.lane.dry[id])
-        and (not rescue or (id and cap and cap>0 and (rescue.spent or hp/cap>=.5) and not active[who])) then
+        and (not rescue or (id and cap and cap>0 and (rescue.spent or rescue.trial or hp/cap>=.5) and not active[who])) then
         local remembered=matchup.lookup(who,level,cap)
-        local value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap)
+        local value,reason,coverage,endurance,rawScore
+        if not (rescue and rescue.trainer) then
+          value,reason,coverage,endurance=matchup.reserve(who,hp,foe,remembered,level,foeLevel,foeHP,hints,id,cap,not rescue and not team and matchup.history.trial)
+        end
         if rescue and not rescue.spent and not rescue.trainer and not rescue.catch and not rescue.resisted and
           (team or not endurance or endurance<1.25 or not coverage or coverage<=0) then
           value=0 reason="Unsafe switch"
@@ -5935,12 +6019,13 @@ local function pickReserve(c,team)
           end
         end
         if rescue and rescue.trainer then
-          value,reason=matchup.trainerBetter(rescue,who,id,remembered,level,hp,cap)
+          value,reason,rawScore=matchup.trainerBetter(rescue,who,id,remembered,level,hp,cap)
           if not value or team or not matchup.party or not matchup.party[id] then value=0 end
         elseif rescue and rescue.catch then
           value,reason=control.gentleReserve(who,id,remembered,level,rescue,hints)
         end
-        ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",value)
+        ratings[#ratings+1]=string.format("%s Lv%s %.0f",who,level or "?",rawScore or value)
+          ..(rawScore and (" / "..hp.." HP / "..(reason or "unknown")) or "")
         if (not rescue or (value>1 and reason~="no known damage")) and (not merit or value>merit) then
           chosenId=id
           best,high,name,hpSig,merit,why,chosenLevel=card,hp,who,sig,value,reason,level
@@ -5948,7 +6033,13 @@ local function pickReserve(c,team)
       end
     end
   end
-  if not best then return back() end
+  if not best then
+    if rescue and rescue.trial and not rescue.logged and os.clock()-rescue.at>=.85 then
+      rescue.logged=true
+      matchup.history:event("trial_keep",{hero=rescue.id,foe=rescue.foe.name,level=rescue.level,score=rescue.score,ratings=ratings})
+    end
+    return back()
+  end
   local sameName,sameHP=false,false
   for _,layer in ipairs(selected:GetDescendants()) do
     if layer.Name=="Miolo" and visible(layer) then
@@ -5994,7 +6085,7 @@ local function pickReserve(c,team)
   if target==send and matchup.history.active then
     matchup.history.switchTo=chosenId
     matchup.history:event(rescue and rescue.trainer and "trainer_switch_attempt" or rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name,identity=chosenId,
-        level=chosenLevel,hp=high,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
+        level=chosenLevel,hp=high,enemyLevel=foeLevel,activeScore=rescue and rescue.score,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
   end
   if target==send and rescue and rescue.trainer then
     control.declined=rescue.choice
@@ -6076,7 +6167,21 @@ local function destination(c)
   local signature={}
   for _,v in ipairs(objective:GetDescendants()) do
     if v.Name=="Miolo" and visible(v) then
-      local s=word(v,digits) or ""
+      local s=word(v,digits)
+      -- Decode punctuation and accents on destination lines only.
+      if not s then
+        local chars={}
+        for _,im in ipairs(v:GetChildren()) do
+          if im:IsA("ImageLabel") and im.Visible then
+            local o=im.ImageRectOffset
+            local ch=glyphMap[o.X] or digits[o.X] or ({[568]="'",[660]="é"})[o.X]
+            if o.Y~=0 or not ch then chars={} break end
+            chars[#chars+1]=ch
+          end
+        end
+        local line=table.concat(chars)
+        s=line:match("^next:") and line or ""
+      end
       if s=="track:on" then track=true end
       local nextMap=s:match("^next:(.+)")
       if nextMap then nextName=nextMap
@@ -6104,6 +6209,42 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   if not zone then return "Waiting for map" end
   local c=getCanvas()
+  local mirrors=zone=="ponte_ondas" and workspace:FindFirstChild("AA_EspelhosGelo")
+  if mirrors and #mirrors:GetChildren()==8 then
+    local function safe()
+      return allowed() and mirrors.Parent==workspace and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+    end
+    while safe() do
+      local target
+      for _,v in ipairs(mirrors:GetChildren()) do
+        if v.Name:match("^Espelho[1-8]$") and v:IsA("BasePart") and v.Transparency<.24 and v.Color.B-v.Color.R>.45 then
+          target=v break
+        end
+      end
+      if not target then task.wait(.04)
+      else
+        if control.lastMirror~=target then
+          control.lastMirror=target
+          report("Ice mirrors / "..target.Name:sub(8))
+          matchup.history:event("quest_action",{zone=zone,action="follow_blue_mirror",mirror=target.Name})
+        end
+        local delta=target.Position-root.Position
+        local horizontal=math.abs(delta.X)>math.abs(delta.Z)
+        local distance=horizontal and delta.X or delta.Z
+        local direction=horizontal and (distance<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (distance<0 and Enum.KeyCode.W or Enum.KeyCode.S)
+        if math.abs(distance)>1.6 then
+          key(direction,.38,function()
+            if not safe() or target.Parent~=mirrors or target.Transparency>=.28 then return false end
+            local d=target.Position-root.Position
+            return (horizontal and d.X or d.Z)*math.sign(distance)>1.15
+          end,true)
+        else task.wait(.04) end
+      end
+      if #mirrors:GetChildren()~=8 then break end
+    end
+    control.lastMirror=nil
+    return "Interrupted"
+  end
   local dest,objective=destination(c)
   local marker=questMarker()
   if dest==nil then return "Waiting for objective tracking" end
@@ -6270,10 +6411,18 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     end
   end
   -- Both gatehouses share a title. The Konoha objective travels north.
-  local northLink
+  local storyLink
+  if objective=="41,417,316,394,285,362,285,464,433,409,332,324,346,440,409,95,433,499,151,339,346,421,417,308,417,499" and not marker then
+    storyLink=({tsukimi_1f="tsukimi_b1f",tsukimi_b1f="tsukimi_b2f",tsukimi_b2f="route05"})[zone]
+    if storyLink then hops={[storyLink]=0} end
+  end
+  if objective=="135,300,448,324,332,433,386,285,293,421,433,324,433,409,300,57,324,421,285,440,300,499" then
+    storyLink=({ponte_ondas="costa_ondas",costa_ondas="estrada_ondas",estrada_ondas="konoha"})[zone]
+    if storyLink then hops={[storyLink]=0} end
+  end
   if objective=="17,332,324,339,339,433,409,300,175,417,339,433,300,332,417,285,41,324,332,300,339,433,433,324,79,324,316,324,409,285,499" then
-    northLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
-    if northLink then hops={[northLink]=0} end
+    storyLink=({gate_bosque_s="route02",route02="gate_bosque_n",gate_bosque_n="route02n"})[zone]
+    if storyLink then hops={[storyLink]=0} end
   end
   for _,list in ipairs({md.exits or {},md.warps or {}}) do
     for _,link in ipairs(list) do
@@ -6300,7 +6449,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
                 x,z=x-dir[1],z-dir[2]
               end
             end
-            if (marked and not northLink) or hops[link.to] then
+            if (marked and not storyLink) or hops[link.to] then
               local priority=(hops[link.to] or 0)*10000
               local ax,az=link.x-dir[1],link.y-dir[2]
               local k=az*md.w+ax+1
@@ -6315,6 +6464,17 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
         end
       end
     end
+  end
+  if zone=="center_konoha" and objective=="57,300,285,428,464,324,346,332,433,300,285,308,285,433,433,409,300,79,324,316,324,409,285,1,316,417,308,324,316,17,300,316,433,300,332,499" then
+    transfer="Konoha nurse" best=nil
+    for _,desk in ipairs(md.signs or {}) do
+      if desk.id=="heal" then
+        for _,dir in ipairs(dirs) do
+          if dir[3]=="up" then consider(desk.x,desk.y,dir,nil,desk.x==6 and 0 or 10) end
+        end
+      end
+    end
+    if best then mx,mz=best.x,best.z end
   end
   if zone=="center_glicinias" and objective:find("151,285,421,300,433,409,300,417,316,293,300,316,339,300,433,324,103",1,true)==1 then
     for _,npc in ipairs(md.npcs or {}) do
@@ -6349,7 +6509,8 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if marker and not best then
     for _,trigger in ipairs(md.triggers or {}) do
       local id=trigger.id or ""
-      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true))
+      if trigger.x==mx and trigger.y==mz and (id:find("porta",1,true) or id:find("entrada",1,true)
+        or (zone=="ponte_ondas" and id:match("^ond_")))
         and not id:find("portal",1,true) and md.solid and md.solid:sub(mz*md.w+mx+1,mz*md.w+mx+1)=="0" then
         for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,0) end
         if best then best.gate=true end
@@ -6489,7 +6650,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   local function sameTarget()
     local m=questMarker()
-    if transfer then return transfer=='Nurse Aoi' or not m end
+    if transfer then return transfer=='Nurse Aoi' or transfer=='Konoha nurse' or not m end
     if not m then return false end
     local x,z=grid(m.Position)
     return x==mx and z==mz
@@ -6546,6 +6707,7 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   return "Checking quest progress"
 end
+control.storyRoute=routeQuest
 function control.storyTutorial(c)
   if not questOn or not c or not PlayerGui.FindFirstChild then return false end
   local screen=PlayerGui:FindFirstChild("AA_Tutorial")
@@ -6591,6 +6753,19 @@ local function handleQuest()
   if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
+  local resin=menu and menu:FindFirstChild("ResinaMinigame")
+  if visible(resin) then
+    local field=resin:FindFirstChild("Campo",true)
+    local gold=field and field:FindFirstChild("Dourada")
+    if gold and gold:IsA("ImageButton") and ready(gold) and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen
+      and control.resinButton~=gold and control.buttonAction(gold) then
+      control.resinButton=gold
+      repeats=0 recheck=0
+      matchup.history:event("quest_action",{action="tap_gold_resin"})
+      show("Catching golden resin bubble")
+    end
+    return true
+  end
   local starter=menu and menu:FindFirstChild("EscolhaInicial")
   if visible(starter) and workspace:FindFirstChild("Mapa3D_lab") then
     if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen then return true end
@@ -6630,7 +6805,7 @@ local function handleQuest()
     local ok,msg=pcall(nurseTrip,allowed,function(msg) if allowed() then questReport(msg) end end,routeQuest)
     questBusy=false
     if not allowed() then return end
-    local moving=ok and (msg=="Following quest arrow" or msg=="Approaching Hosu officer"
+    local moving=ok and (msg=="Interrupted" or msg=="Following quest arrow" or msg=="Approaching Hosu officer"
       or msg=="Checking objective" or msg=="Objective moved" or (type(msg)=="string" and msg:match("^Entered ")))
     questAt=os.clock()+(moving and 0 or 1.2)
     if moving then nextTick=0 end
@@ -6664,6 +6839,57 @@ function control.hosuTrain(d)
   if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then return opts[1] end
 end
 local function festivalReady(d)
+  if questOn and workspace:FindFirstChild("Mapa3D_sab_semlei") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    -- Match the stop title and full free ride prompt. Earlier speaker glyphs may remain.
+    local ride="14:67,179:67,166:67,27:67,92:67,1:67,218:67,105:67,231:67,244:67,179:67,192:67,218:67,164:94,127:94,485:67,187:94,151:94,485:67,14:67,14:94,1:94,27:67,151:94,461:67,27:94,164:94,461:67,474:67,27:94,14:94,38:94,38:94,187:94,151:94,485:67,75:94,461:67,187:94,485:67,27:94,309:94"
+    if goal and goal~=""
+      and visible(box) and visible(menu) and letters(box):sub(-#ride)==ride then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="sab_semlei",action="bon_chari_crossing"})
+        return opts[1]
+      end
+    end
+    return
+  end
+  -- Duval's mirror request at East Mangrove, only during the Flying Fish Riders objective.
+  if questOn and workspace:FindFirstChild("Mapa3D_sab_mangue") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    if goal=="41,324,428,428,324,362,433,409,300,41,428,464,417,316,440,41,417,339,409,135,417,394,300,332,339,433,324,433,409,300,33,285,339,433,95,285,316,440,332,324,354,300,499"
+      and visible(box) and visible(menu) and letters(box)=="40:67,49:94,62:94,461:67,180:94,79:67,485:67,187:94,40:67,49:94,62:94,461:67,180:94,461:67,498:67,164:94,27:94,27:94,14:94,27:94,309:94" then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="sab_mangue",action="accept_duval_mirror"})
+        return opts[1]
+      end
+    end
+    return
+  end
+  if questOn and workspace:FindFirstChild("Mapa3D_gym_konoha") and not UIS:GetFocusedTextBox() then
+    local _,goal=destination(getCanvas())
+    local dia=d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local pick=d:FindFirstChild("Escolha")
+    local menu=pick and pick:FindFirstChild("Menu")
+    if goal=="17,409,285,428,428,300,316,440,300,79,285,421,285,339,409,417,285,433,433,409,300,87,300,285,402,1,332,300,316,285,499"
+      and visible(box) and visible(menu) and letters(box)=="127:67,461:67,169:94,461:67,38:94,151:94,164:94,218:67,485:67,461:67,127:94,237:94,309:94" then
+      local opts=buttons(menu)
+      if #opts==2 and ready(opts[1]) and letters(opts[1])=="309:67,53:67,231:67" and letters(opts[2])=="166:67,179:67" then
+        matchup.history:event("quest_action",{zone="gym_konoha",action="kakashi_ready"})
+        return opts[1]
+      end
+    end
+    return
+  end
   if not questOn or not workspace:FindFirstChild("Mapa3D_estadio_fora") or UIS:GetFocusedTextBox() then return end
   local dia=d:FindFirstChild("Dialogo")
   local box=dia and dia:FindFirstChild("Caixa")
@@ -9160,6 +9386,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.13","Trials and story progress","Compare live reserves and predict rising enemy levels in Trials. Improved quest movement and dialogue."},
       {"8.2.12","Farm PP and story routes","Move spent attackers back and return from the Center. Follow the north forest gate to Konoha."},
       {"8.2.11","New sidebar and farm areas","Explore now lists wild areas by level. Pick a destination and press F6 to travel and farm, or keep Current grass."},
       {"8.2.10","Background travel and Box IVs","Walk with Roblox unfocused. Route 03 crossing, portrait matching, Summary checks and IV ranking improved."},
@@ -10637,12 +10864,18 @@ local function step()
     pending=nil
     local dia=d:FindFirstChild("Dialogo")
     local box=dia and dia:FindFirstChild("Caixa")
-    if not choice and visible(box) and visible(box:FindFirstChild("Seta",true))
+    local arrow=visible(box) and box:FindFirstChild("Seta",true)
+    local fastTalk=(questOn or control.travel) and arrow and not control.purchaseHold and not visible(d:FindFirstChild("Confirmar"))
+    if not choice and not visible(d:FindFirstChild('Confirmar')) and visible(box) and (visible(arrow) or (questOn and fastTalk and letters(box)~=''))
       and not UIS:GetFocusedTextBox() and ((control.travel and not control.purchaseHold) or questOn or control.training() or control.returnCenter() or (control.farm and control.lane and visible(box:FindFirstChild("Nome",true))) or rewardButton() or (chestOn and chestInterrupted and visible(box:FindFirstChild("Nome",true)))) then
-      if control.travel then control.interval=.12 end
+      if fastTalk then
+        control.interval=.04
+        if not visible(arrow) and os.clock()<(control.textSkipAt or 0) then return end
+        control.textSkipAt=os.clock()+.18
+      elseif control.travel then control.interval=.12 end
       show("Advancing dialogue")
       local release=control.key(Enum.KeyCode.E)
-      task.wait(.08)
+      task.wait(fastTalk and .035 or .08)
       release()
       return
     end
@@ -10657,7 +10890,7 @@ local function step()
   if train then
     b,msg,kind=train,"Board train to Hosu","train"
   elseif festival then
-    b,msg,kind=festival,"Enter Sports Festival","festival"
+    b,msg,kind=festival,workspace:FindFirstChild("Mapa3D_sab_semlei") and "Ride Bon Chari" or workspace:FindFirstChild("Mapa3D_sab_mangue") and "Accept Duval mirror request" or workspace:FindFirstChild("Mapa3D_gym_konoha") and "Challenge Kakashi" or "Enter Sports Festival","festival"
   elseif choice then
     b,msg,kind,comparison,delay,turn=trainerChoice(c,d)
     if not b then pending=nil show("Waiting for manual choice") return end
@@ -10938,11 +11171,11 @@ function control.purchaseStep()
   elseif x and now-control.purchaseSince>.25 and now>=(control.nextClose or 0) then
     control.nextClose=now+1
     local point=x.AbsolutePosition+x.AbsoluteSize*.5+GuiService:GetGuiInset()
-    if not control.movePointer(point.X,point.Y) then return end
+    if control.pointerBusy() then return end
     local valid,current=pcall(control.checkPurchase)
     if not valid or current~=x then return true end
     local release=control.press("purchaseClose",function(down)
-      VIM:SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
+      game:GetService("VirtualInputManager"):SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
     end)
     task.delay(.06,release)
   end
@@ -11113,6 +11346,33 @@ local loopConn=RunService.Heartbeat:Connect(function()
     control.dailyAt=os.clock()+.5
     local c=getCanvas()
     local menu=c and c:FindFirstChild("Menu")
+    local welcome=menu and menu:FindFirstChild("BoasVindas")
+    local board=welcome and welcome:FindFirstChild("Prancha")
+    local pane=board and board:FindFirstChild("Painel")
+    local content=pane and pane:FindFirstChild("Conteudo")
+    local daily=content and content:FindFirstChild("PegarDia")
+    if visible(welcome) and visible(content) and visible(content:FindFirstChild('Dia1')) then
+      if UIS:GetFocusedTextBox() or GuiService.MenuIsOpen or control.purchaseHold then return end
+      local sig=visible(daily) and letters(daily) or ''
+      local claimable=sig=="27:67,140:67,1:67,105:67,153:67"
+      local tries=control.welcomeTries or 0
+      if claimable and ready(daily) and tries<2 then
+        control.welcomeTries=tries+1
+        control.dailyAt=os.clock()+2.5
+        local v=game:GetService("VirtualInputManager")
+        v:SendKeyEvent(true,Enum.KeyCode.Z,false,game)
+        task.delay(.075,function() v:SendKeyEvent(false,Enum.KeyCode.Z,false,game) end)
+        matchup.history:event("daily_attempt",{source="welcome",attempt=tries+1})
+      elseif (tries>0 or enabled) and ready(pane:FindFirstChild("Fechar")) then
+        if claimable then log("Daily reward unconfirmed / check Rewards") end
+        matchup.history:event("daily_dismiss",{source="welcome",unconfirmed=claimable,glyph=sig})
+        control.dailyAt=os.clock()+2
+        local v=game:GetService("VirtualInputManager")
+        v:SendKeyEvent(true,Enum.KeyCode.X,false,game)
+        task.delay(.075,function() v:SendKeyEvent(false,Enum.KeyCode.X,false,game) end)
+      end
+      return
+    elseif not visible(welcome) then control.welcomeTries=nil end
     local bonus=menu and menu:FindFirstChild("BonusDiario")
     local panel=bonus and bonus:FindFirstChild("Painel")
     local claim=panel and panel:FindFirstChild("Botao")

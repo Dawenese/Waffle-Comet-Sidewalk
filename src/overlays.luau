@@ -59,11 +59,11 @@ function control.purchaseStep()
   elseif x and now-control.purchaseSince>.25 and now>=(control.nextClose or 0) then
     control.nextClose=now+1
     local point=x.AbsolutePosition+x.AbsoluteSize*.5+GuiService:GetGuiInset()
-    if not control.movePointer(point.X,point.Y) then return end
+    if control.pointerBusy() then return end
     local valid,current=pcall(control.checkPurchase)
     if not valid or current~=x then return true end
     local release=control.press("purchaseClose",function(down)
-      VIM:SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
+      game:GetService("VirtualInputManager"):SendMouseButtonEvent(point.X,point.Y,0,down,game,0)
     end)
     task.delay(.06,release)
   end

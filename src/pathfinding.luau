@@ -58,6 +58,20 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
               or (md.name=="konoha" and o.id=="konoha_leste")
               or (md.name=="glicinias" and (o.id=="glic_portao" or o.id=="ondas_portao"))
               or (md.name=="tsukimi_b2f" and o.id=="kabuto_gate")) then story=true end
+            -- Tazuna escort: the guards move aside, but both original tiles remain listed.
+            if mission and mission==control.storyRoute then
+              if md.name=="konoha" and ((gx<=1 and (gz==17 or gz==18)) or (sx<=3 and (sz==17 or sz==18)))
+                and (o.id=="ondas_portao" or o.id=="izumo" or o.id=="kotetsu") then story=true end
+              if md.name=="costa_ondas" and group=="triggers" and gx>=12
+                and (o.id=="ond_cabeceira" or o.id=="ond_chegada_costa") then story=true end
+              -- Kabuto leaves after the conversation. Only pass his old tile on the outbound leg.
+              if md.name=="tsukimi_b2f" and sx>=23 and gx>=30 and gz==20 and o.id=="kabuto_npc" then story=true end
+              if md.name=="tsukimi_b2f" and group=="triggers" and o.id=="kabuto_gate" and gx>=23 then story=true end
+              if md.name=="ponte_ondas" and group=="triggers" and
+                (o.id=="ond_nevoa" or o.id=="ond_espelhos" or o.id=="ond_arena_saida" or o.id=="ond_andaime") then story=true end
+              if md.name=="estrada_ondas" and group=="triggers" and
+                (o.id=="ond_poca" or o.id=="ond_clareira" or o.id=="ond_saida_norte") then story=true end
+            end
             -- Westbound Great Bridge quest crosses the bridgehead story strip.
             if mission and mission~=control.patrol and md.name=="costa_ondas" and group=="triggers"
               and o.id=="ond_cabeceira" and sx>=12 and gx<=1 then story=true end
@@ -126,7 +140,7 @@ local root=LP.Character.HumanoidRootPart
 local function onMap(name)
     return workspace:FindFirstChild("Mapa3D_"..name) and (root.Position-origins[name]).Magnitude<500
 end
-local function key(k,time,check)
+local function key(k,time,check,continuous)
     if not allowed() or not check() then return false end
     local release=control.key(k)
     local ok,err=pcall(function()
@@ -135,7 +149,7 @@ local function key(k,time,check)
     end)
     release()
     if not ok then error(err) end
-    task.wait(mission and mission~=control.patrol and time>=.24 and .045 or .11)
+    if not continuous then task.wait(mission and mission~=control.patrol and time>=.24 and .045 or .11) end
     return allowed()
 end
 local function walk(name,target,exitKey)
@@ -156,7 +170,7 @@ local function walk(name,target,exitKey)
         local gx,gz=target.X,target.Z
         if #path>0 then
             local v=path[1]
-            for j=2,math.min(riding and math.max(1,#path-3) or #path,questWalk and 12 or 4) do
+            for j=2,math.min(#path,questWalk and 48 or 4) do
                 if path[j].x~=x and path[j].z~=z then break end
                 v=path[j]
             end
@@ -179,13 +193,15 @@ local function walk(name,target,exitKey)
         local k=horiz and (amount<0 and Enum.KeyCode.A or Enum.KeyCode.D) or (amount<0 and Enum.KeyCode.W or Enum.KeyCode.S)
         if questWalk and #path>0 and math.abs(amount)>2 then
             local sign=amount<0 and -1 or 1
+            local progressAt,last=os.clock(),math.abs(amount)
             local function moving()
                 if not idle() then return false end
                 local here=root.Position
                 local remaining=sign*(horiz and (gx-here.X) or (gz-here.Z))
-                return remaining>.65
+                if remaining<last-.35 then progressAt,last=os.clock(),remaining end
+                return remaining>(riding and .88 or .65) and os.clock()-progressAt<.55
             end
-            if not key(k,math.min(3.4,math.abs(amount)/14+.12),moving) then return false,"Interrupted" end
+            if not key(k,math.min(18,math.abs(amount)/9+.4),moving,true) then return false,"Interrupted" end
         elseif not key(k,math.min(.95,math.abs(amount)/16),idle) then return false,"Stopped" end
         if not allowed() or not idle() then return false,"Interrupted" end
         if (root.Position-pos).Magnitude<.45 then

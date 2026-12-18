@@ -189,6 +189,9 @@ local function choose(d)
       turn.slots=slots
       turn.level=level turn.cap=cap
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
+      if not team and not control.capture and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
+        turn.trial=matchup.trialWave(matchup.history,turn.enemyLevel)
+      end
       if not team then
         pick=matchup.applyGear(turn,options,pick)
         if control.capture and turn.item=="selo_amaldicoado" and matchup.boosts[turn.key]==nil and turn.hp and turn.hp<=1/3 then
@@ -242,6 +245,7 @@ local function choose(d)
           spare.reason=(spare.reason or "").." | "..why
           pick=spare
         end
+        if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
       end
     end
     if pick then
@@ -339,6 +343,40 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
   if active and known<4 then return end
   if peak>0 or (active and known==4) then return peak,label end
 end
+function matchup.trialMove(best,options,t)
+  if not best or not best.m or not t.level or not t.enemyLevel or not t.foe or not t.foe.base or not t.enemy or t.enemy<=0 then return best end
+  local life=((2*(t.foe.base.hp or 75)+30)*t.enemyLevel/100+t.enemyLevel+10)*t.enemy
+  local finish,backup
+  for _,o in ipairs(options) do
+    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" then
+      if not backup or o.rank>backup.rank then backup=o end
+      local hit=math.min(o.rank,o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/t.enemyLevel
+      if hit>=1.25*life and matchup.hitAccuracy(o.m)>=.99 and (o.dodge or 0)==0
+        and not (t.previous==o.id and t.dealt and t.dealt<t.enemy)
+        and matchup.priority(o)>=math.max(0,matchup.priority(best))
+        and (not finish or matchup.priority(o)>matchup.priority(finish)
+          or (matchup.priority(o)==matchup.priority(finish) and o.pp>finish.pp)) then finish=o end
+    end
+  end
+  if finish and finish~=best then
+    finish.reason=(finish.reason or "").." | Trials projected KO"
+    return finish
+  end
+  if backup and (best.m.selfKO or ((best.m.recoil or best.m.recharge or best.m.hpCost or best.m.charge)
+    and backup.rank>=(best.rank or 0)*.85)) then
+    backup.reason=(backup.reason or "").." | Trials conserve HP and turns"
+    return backup
+  end
+  return best
+end
+function matchup.trialWave(h,level)
+  if not level or level<=0 or h.mode=="wild" or h.mode=="raid" then h.trial=nil return end
+  local last=h.trial
+  if not last or last.level~=level then
+    h.trial={level=level,step=last and level==last.level+3 and 3 or 0}
+  end
+  return h.trial
+end
 function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
   local row
   if audit and id~=plan.id then
@@ -346,8 +384,13 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
     audit.candidates[#audit.candidates+1]=row
     if hp and cap and cap>0 and hp/cap<.5 then row.reason="low HP" end
   end
-  if not id or id==plan.id or not level or not hp or not cap or cap<=0 or hp/cap<.5 then return end
+  if not id or id==plan.id or not level or not hp or not cap or cap<=0 or hp<=0 or (not plan.trial and hp/cap<.5) then return end
   if matchup.party and matchup.party[id]==false then return end
+  if plan.trial then
+    local score,reason,_,durability=matchup.reserve(who,hp,plan.foe,key,level,plan.level,1,nil,id,cap,true)
+    if durability and plan.score and score>plan.score*1.06 then return score,reason,score end
+    return nil,reason,score
+  end
   local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false)
   if row then
     row.estimate=dmg row.move=label row.reason=dmg and "below threshold" or "no usable estimate"
@@ -392,11 +435,18 @@ function matchup.trainerPlan(raw,choice,audit,opened)
     audit.hero=id audit.hp=hp audit.maxHP=cap audit.move=move audit.baseline=base audit.reason="uncertain active hero"
   end
   local lowHP=hp/cap<=.30
-  if (not base and not lowHP) or not id or (matchup.party and matchup.party[id]==false) then return end
+  local wave=matchup.history.trial
+  if (not base and not lowHP and not wave) or not id or (matchup.party and matchup.party[id]==false) then return end
   if base then base=math.max(1,base) end
   -- Estimate durability using the trainer's last level only when the new one is not shown.
   local plan={trainer=true,choice=choice,hud=hud,id=id,who=who,foe=incoming,enemy=1,baseline=base,lowHP=lowHP,
     level=matchup.stats(hud:FindFirstChild("foeBox")) or level,raw=raw}
+  if wave then
+    plan.trial=true
+    plan.level=math.max(matchup.stats(hud:FindFirstChild("foeBox")) or 0,wave.level+wave.step)
+    if audit then audit.source="Trials live party" audit.projectedLevel=plan.level end
+    return plan
+  end
   local party=matchup.party
   if audit then
     audit.source=party and party[id] and "party" or "historical book"
