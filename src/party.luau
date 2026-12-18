@@ -128,6 +128,10 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           local turn={key=key,level=level,foe=opponent,enemyLevel=enemyLevel,enemy=enemyHP}
           local ref=h:key(turn,o)
           local rate,n=h:finishRate(turn,o)
+          local sample=h.rows[ref]
+          if sample and sample.n>=3 and sample.mean then
+            rank=rank*(1+math.clamp((sample.mean-1)*sample.n/(sample.n+6),-.18,.18))
+          end
           if rate and n>=5 then rank=rank*(1+math.clamp((rate-.5)*.20,-.1,.1))
           elseif not h.rows[ref] and not h.finishes[ref] then
             rank=rank*(1+(h:sharedBoost(turn,o) or 0))
@@ -146,7 +150,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
         end
         if not m.fakeOut then
           if matchup.priority(o)>0 then priority=math.max(priority,dmg) end
-          local acc=matchup.hitAccuracy(m)
+          local acc=matchup.connectChance(o,m)
           if acc>=.85 and o.effective and not (m.selfKO or m.charge or m.recharge or m.fixedDamage or m.ohko) then
             follow=math.max(follow,dmg/acc)
             if acc>=.95 and dmg/acc>=foeLife*1.15 then lethalHit=true end
@@ -171,6 +175,16 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     turns=1+(foeLife-opening-best)/math.max(1,best-healing)
     label=(label or "opener").." | regen"
   end
+  local weight,note=1,""
+  if not control.capture then
+    weight,note=matchup.history:reserveFactor(gearKey,opponent.name)
+    local gap=(enemyLevel-level)/math.max(enemyLevel,1)
+    if gap>.15 and priority<foeLife and best+opening<foeLife and (not fast or endurance<1.2) then
+      weight=weight*math.max(.35,1-(gap-.15)*2)
+      note=note.." | level risk"
+    end
+  end
+  label=(label or "opener")..note
   if trial then
     first=fast or priority>=foeLife*1.2
     turns=math.max(2,math.ceil(turns*1.10))
@@ -179,7 +193,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
     if hits==0 then score=score+110
     elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
-    return score,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
+    return score*weight,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
   local margin=endurance-turns+(first and 1 or 0)
   local value=(first and 1 or 0)+endurance
@@ -191,7 +205,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   if not control.capture and matchup.history:resisted(who,foe) then
     value=value*1.08 label=(label or "opener").." | immune to observed move"
   end
-  return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance,count
+  return (100*value/turns+math.min(50,best*.15))*weight, (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance,count
 end
 function matchup.counter(s,level,hp)
   local best,high

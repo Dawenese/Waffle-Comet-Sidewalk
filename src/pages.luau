@@ -686,6 +686,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.17","Trial matchups","Use recorded damage, matchup outcomes and repeated opponent order to choose reserves. Account for dodge chances when finishing."},
       {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
       {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},
       {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},

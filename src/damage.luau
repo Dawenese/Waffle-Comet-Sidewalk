@@ -94,6 +94,11 @@ function matchup.hitAccuracy(m)
   local a=tonumber(m.acc) or 100
   return math.max(0,math.min(1,a>1 and a/100 or a))
 end
+function matchup.connectChance(o,move)
+  local m=move or o.m
+  if m.sureHit or m.acc==0 then return 1 end
+  return matchup.hitAccuracy(m)*(1-(o.dodge or 0))
+end
 function matchup.direct(o)
   local m=o.m
   return m and o.ready~=false and not o.cursed and (o.pp or 0)>0 and o.effective and o.effective>0
@@ -140,11 +145,10 @@ function matchup.accurateKO(best,options,t)
   if not h.enabled or control.capture or t.capture or t.duo or t.defense or t.noisy
     or t.enemy~=1 or not t.key or not t.foe or not t.foe.name or not t.enemyLevel
     or t.enemyLevel<=0 or not best or not best.m or best.m.fakeOut
-    or matchup.hitAccuracy(best.m)>=1 then return end
+    or matchup.connectChance(best)>=1 then return end
   local pick
   for _,o in ipairs(options) do
-    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.m.acc==100
-      and (o.dodge or 0)==0 and matchup.priority(o)>=matchup.priority(best)
+    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and matchup.connectChance(o)==1 and matchup.priority(o)>=matchup.priority(best)
       and not (t.previous==o.id and t.dealt and t.dealt<1) then
       local row=h.finishes[h:key(t,o)]
       if row and row.n>=3 and row.wins==row.n then
@@ -193,7 +197,7 @@ function matchup.cleanFinish(best,options,t)
     or not t.foe.base.hp or not t.level or not t.enemyLevel or t.enemyLevel<1
     or not best.m or best.m.fakeOut or not best.rank or best.rank<=0 then return end
   local risk=not best.effective or best.effective<1
-  local acc=matchup.hitAccuracy(best.m)
+  local acc=matchup.connectChance(best)
   if not risk and acc>=1 then return end
   local lv=t.enemyLevel
   local life=(2*t.foe.base.hp+30)*lv/100+lv+10
@@ -202,7 +206,7 @@ function matchup.cleanFinish(best,options,t)
   for _,o in ipairs(options) do
     if o~=best and matchup.direct(o) and o.effective>=1 and not o.previewOnly
       and matchup.priority(o)>=matchup.priority(best) then
-      local a=matchup.hitAccuracy(o.m)
+      local a=matchup.connectChance(o)
       local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/math.max(.01,a)+2)/life*(t.defense or 1)
       if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
       local rate=matchup.history:finishRate(t,o)
@@ -223,7 +227,7 @@ function matchup.reliable(best,options,t)
   local scale=(.4*t.level+2)/50*t.level/level
   local function assess(o)
     if not matchup.direct(o) then return end
-    local acc=matchup.hitAccuracy(o.m)
+    local acc=matchup.connectChance(o)
     if acc<=0 then return end
     local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/acc+2)/life*(t.defense or 1)
     if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
@@ -303,7 +307,7 @@ function matchup.entryChoice(options,t)
   local ko,follow=nil,0
   for _,o in ipairs(plainOptions) do
     if matchup.direct(o) then
-      local acc=matchup.hitAccuracy(o.m)*(1-(o.dodge or 0))
+      local acc=matchup.connectChance(o)
       local damage=hit(o)
       local rate,n=matchup.history:finishRate(t,o)
       if acc>=.85 then follow=math.max(follow,damage) end
@@ -377,18 +381,15 @@ function matchup.tactics(best,options,t)
     if not priority then return note(reliable,why) end
   end
   if finish then
-    local function accuracy(m)
-      local a=tonumber(m.acc) or 100
-      return a>1 and a/100 or a
-    end
+    local accuracy=matchup.connectChance
     local pick=best
     if t.previous and t.previous==best.id and t.dealt and t.dealt>0 then
-      local base=best.rank/math.max(.01,accuracy(best.m))
+      local base=best.rank/math.max(.01,accuracy(best))
       for _,o in ipairs(options) do
         if o.rank>0 and o.m and o.m.cat==best.m.cat and not (o.m.selfKO or o.m.hpCost or o.m.recoil or o.m.charge or o.m.fakeOut) then
-          local acc=accuracy(o.m)
+          local acc=accuracy(o)
           local estimate=t.dealt*(o.rank/math.max(.01,acc))/base
-          if estimate>=t.enemy*1.5 and (acc>accuracy(pick.m) or (acc==accuracy(pick.m) and o.rank>pick.rank)) then pick=o end
+          if estimate>=t.enemy*1.5 and (acc>accuracy(pick) or (acc==accuracy(pick) and o.rank>pick.rank)) then pick=o end
         end
       end
     end

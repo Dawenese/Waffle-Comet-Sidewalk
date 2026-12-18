@@ -393,6 +393,70 @@ do
     end)
     if not ok and not h.diagFailed then h.diagFailed=true log("Dex diagnostic write failed") end
   end
+  -- Replay only local single battles. A trial completion identifies its ruleset.
+  function h:trialRecord(v)
+    if v.zone~="hashira_campo" or not v.session then return end
+    local e=v.event
+    if e=="battle_start" then
+      self.runLog={session=v.session,battle=v.battle,pairs={},order={}}
+      return
+    end
+    local run=self.runLog
+    if not run or v.session~=run.session then return end
+    if e=="trial_complete" then
+      self.runLog=nil
+      if not run.closed or type(v.trial)~="string" or #run.order==0 then return end
+      self.trialBooks=self.trialBooks or {}
+      local book=self.trialBooks[v.trial] or {rows={},nextFoe={}}
+      self.trialBooks[v.trial]=book
+      for _,row in pairs(run.pairs) do
+        if row.result then
+          local a=book.rows[row.id] or {n=0,wins=0}
+          if a.n>=12 then a.n=a.n*.75 a.wins=a.wins*.75 end
+          a.n=a.n+1 a.wins=a.wins+(row.result=="win" and 1 or 0)
+          book.rows[row.id]=a
+        end
+      end
+      for i=2,#run.order do
+        local prev,foe=run.order[i-1],run.order[i]
+        local link=book.nextFoe[prev]
+        book.nextFoe[prev]={name=foe,n=link and link.name==foe and link.n+1 or 1}
+      end
+      return
+    end
+    if v.battle~=run.battle then return end
+    if e=="battle_end" then run.closed=true return end
+    if e=="move_attempt" then
+      run.last=nil
+      if v.capture or v.target or v.targets or type(v.hero)~="string" or type(v.foe)~="string" or v.foe=="?" then return end
+      if run.order[#run.order]~=v.foe then run.order[#run.order+1]=v.foe end
+      local id=v.hero.."/"..v.foe
+      run.last={turn=v.turn,id=id}
+      run.pairs[id]=run.last
+    elseif run.last and v.turn==run.last.turn and (e=="opponent_ko" or e=="knockout") then
+      run.last.result=e=="opponent_ko" and "win" or "loss"
+    end
+  end
+  function h:reserveFactor(hero,foe)
+    local r=control.trials
+    local book=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
+    if not book or not hero or not foe or control.capture then return 1,"" end
+    local row=book.rows[hero.."/"..foe]
+    local f,note=1,""
+    if row and row.n>=3 then
+      f=1+.30*(2*row.wins-row.n)/(row.n+4)
+      note=string.format(" | outcomes %+.0f%%",(f-1)*100)
+    end
+    local link=book.nextFoe[foe]
+    if link and link.n>=3 then
+      local nextRow=book.rows[hero.."/"..link.name]
+      if nextRow and nextRow.wins>=3 and nextRow.wins/nextRow.n>=.75 then
+        f=f*.78
+        note=note.." | save for "..link.name
+      end
+    end
+    return f,note
+  end
   function h:readCatch()
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
@@ -419,7 +483,7 @@ do
               if v.event~="zone_map" then self:zoneRecord(self,v) end
             end
             if v.event=="dex_reference" and v.build==control.build and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.catalogDay=os.date("!%Y-%m-%d") end
-            self:trackResult(self,v,false) self:observeCatch(v)
+            self:trialRecord(v) self:trackResult(self,v,false) self:observeCatch(v)
             if v.event=="raid_effectiveness" then self:addRaid(v) end
             if v.session and v.battle and type(v.glyphText)=="string" and v.glyphText:find("outofusableanimon",1,true) then
               losses[v.session.."/"..v.battle]=true
@@ -441,7 +505,7 @@ do
     if kind=="zone_route" or kind=="zone_visit" or kind=="captured" or kind=="capture_failed" or kind=="throw_attempt" then
       if control.hunt or control.dexScanning then control.dexDiag(kind,t.result) end
     end
-    self:trackResult(self,t,true)
+    self:trialRecord(t) self:trackResult(self,t,true)
     if not self.path then return end
     self.serial=self.serial+1 t.seq=self.serial
     self:observeCatch(t)

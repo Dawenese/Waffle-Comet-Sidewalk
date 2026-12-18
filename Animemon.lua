@@ -1,9 +1,9 @@
--- Animemon Auto Battle v8.2.16
+-- Animemon Auto Battle v8.2.17
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
   local acc=tonumber(m.acc) or 100
-  if acc>1 then acc=acc/100 end
+  if m.sureHit or acc==0 then acc=1 elseif acc>1 then acc=acc/100 end
   return tonumber(m.power)*math.min(1,math.max(0,acc))*(factor or 1)
 end
 
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.16"
+  local version="8.2.17"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -2322,6 +2322,70 @@ do
     end)
     if not ok and not h.diagFailed then h.diagFailed=true log("Dex diagnostic write failed") end
   end
+  -- Replay only local single battles. A trial completion identifies its ruleset.
+  function h:trialRecord(v)
+    if v.zone~="hashira_campo" or not v.session then return end
+    local e=v.event
+    if e=="battle_start" then
+      self.runLog={session=v.session,battle=v.battle,pairs={},order={}}
+      return
+    end
+    local run=self.runLog
+    if not run or v.session~=run.session then return end
+    if e=="trial_complete" then
+      self.runLog=nil
+      if not run.closed or type(v.trial)~="string" or #run.order==0 then return end
+      self.trialBooks=self.trialBooks or {}
+      local book=self.trialBooks[v.trial] or {rows={},nextFoe={}}
+      self.trialBooks[v.trial]=book
+      for _,row in pairs(run.pairs) do
+        if row.result then
+          local a=book.rows[row.id] or {n=0,wins=0}
+          if a.n>=12 then a.n=a.n*.75 a.wins=a.wins*.75 end
+          a.n=a.n+1 a.wins=a.wins+(row.result=="win" and 1 or 0)
+          book.rows[row.id]=a
+        end
+      end
+      for i=2,#run.order do
+        local prev,foe=run.order[i-1],run.order[i]
+        local link=book.nextFoe[prev]
+        book.nextFoe[prev]={name=foe,n=link and link.name==foe and link.n+1 or 1}
+      end
+      return
+    end
+    if v.battle~=run.battle then return end
+    if e=="battle_end" then run.closed=true return end
+    if e=="move_attempt" then
+      run.last=nil
+      if v.capture or v.target or v.targets or type(v.hero)~="string" or type(v.foe)~="string" or v.foe=="?" then return end
+      if run.order[#run.order]~=v.foe then run.order[#run.order+1]=v.foe end
+      local id=v.hero.."/"..v.foe
+      run.last={turn=v.turn,id=id}
+      run.pairs[id]=run.last
+    elseif run.last and v.turn==run.last.turn and (e=="opponent_ko" or e=="knockout") then
+      run.last.result=e=="opponent_ko" and "win" or "loss"
+    end
+  end
+  function h:reserveFactor(hero,foe)
+    local r=control.trials
+    local book=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
+    if not book or not hero or not foe or control.capture then return 1,"" end
+    local row=book.rows[hero.."/"..foe]
+    local f,note=1,""
+    if row and row.n>=3 then
+      f=1+.30*(2*row.wins-row.n)/(row.n+4)
+      note=string.format(" | outcomes %+.0f%%",(f-1)*100)
+    end
+    local link=book.nextFoe[foe]
+    if link and link.n>=3 then
+      local nextRow=book.rows[hero.."/"..link.name]
+      if nextRow and nextRow.wins>=3 and nextRow.wins/nextRow.n>=.75 then
+        f=f*.78
+        note=note.." | save for "..link.name
+      end
+    end
+    return f,note
+  end
   function h:readCatch()
     local losses={}
     if not self.path or type(listfiles)~="function" then return end
@@ -2348,7 +2412,7 @@ do
               if v.event~="zone_map" then self:zoneRecord(self,v) end
             end
             if v.event=="dex_reference" and v.build==control.build and file:sub(-16)==os.date("!%Y-%m-%d")..".jsonl" then self.catalogDay=os.date("!%Y-%m-%d") end
-            self:trackResult(self,v,false) self:observeCatch(v)
+            self:trialRecord(v) self:trackResult(self,v,false) self:observeCatch(v)
             if v.event=="raid_effectiveness" then self:addRaid(v) end
             if v.session and v.battle and type(v.glyphText)=="string" and v.glyphText:find("outofusableanimon",1,true) then
               losses[v.session.."/"..v.battle]=true
@@ -2370,7 +2434,7 @@ do
     if kind=="zone_route" or kind=="zone_visit" or kind=="captured" or kind=="capture_failed" or kind=="throw_attempt" then
       if control.hunt or control.dexScanning then control.dexDiag(kind,t.result) end
     end
-    self:trackResult(self,t,true)
+    self:trialRecord(t) self:trackResult(self,t,true)
     if not self.path then return end
     self.serial=self.serial+1 t.seq=self.serial
     self:observeCatch(t)
@@ -3391,6 +3455,11 @@ function matchup.hitAccuracy(m)
   local a=tonumber(m.acc) or 100
   return math.max(0,math.min(1,a>1 and a/100 or a))
 end
+function matchup.connectChance(o,move)
+  local m=move or o.m
+  if m.sureHit or m.acc==0 then return 1 end
+  return matchup.hitAccuracy(m)*(1-(o.dodge or 0))
+end
 function matchup.direct(o)
   local m=o.m
   return m and o.ready~=false and not o.cursed and (o.pp or 0)>0 and o.effective and o.effective>0
@@ -3437,11 +3506,10 @@ function matchup.accurateKO(best,options,t)
   if not h.enabled or control.capture or t.capture or t.duo or t.defense or t.noisy
     or t.enemy~=1 or not t.key or not t.foe or not t.foe.name or not t.enemyLevel
     or t.enemyLevel<=0 or not best or not best.m or best.m.fakeOut
-    or matchup.hitAccuracy(best.m)>=1 then return end
+    or matchup.connectChance(best)>=1 then return end
   local pick
   for _,o in ipairs(options) do
-    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.m.acc==100
-      and (o.dodge or 0)==0 and matchup.priority(o)>=matchup.priority(best)
+    if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and matchup.connectChance(o)==1 and matchup.priority(o)>=matchup.priority(best)
       and not (t.previous==o.id and t.dealt and t.dealt<1) then
       local row=h.finishes[h:key(t,o)]
       if row and row.n>=3 and row.wins==row.n then
@@ -3490,7 +3558,7 @@ function matchup.cleanFinish(best,options,t)
     or not t.foe.base.hp or not t.level or not t.enemyLevel or t.enemyLevel<1
     or not best.m or best.m.fakeOut or not best.rank or best.rank<=0 then return end
   local risk=not best.effective or best.effective<1
-  local acc=matchup.hitAccuracy(best.m)
+  local acc=matchup.connectChance(best)
   if not risk and acc>=1 then return end
   local lv=t.enemyLevel
   local life=(2*t.foe.base.hp+30)*lv/100+lv+10
@@ -3499,7 +3567,7 @@ function matchup.cleanFinish(best,options,t)
   for _,o in ipairs(options) do
     if o~=best and matchup.direct(o) and o.effective>=1 and not o.previewOnly
       and matchup.priority(o)>=matchup.priority(best) then
-      local a=matchup.hitAccuracy(o.m)
+      local a=matchup.connectChance(o)
       local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/math.max(.01,a)+2)/life*(t.defense or 1)
       if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
       local rate=matchup.history:finishRate(t,o)
@@ -3520,7 +3588,7 @@ function matchup.reliable(best,options,t)
   local scale=(.4*t.level+2)/50*t.level/level
   local function assess(o)
     if not matchup.direct(o) then return end
-    local acc=matchup.hitAccuracy(o.m)
+    local acc=matchup.connectChance(o)
     if acc<=0 then return end
     local hit=(math.min(o.rank,o.baseRank or o.rank)*scale/acc+2)/life*(t.defense or 1)
     if t.previous==o.id and t.dealt and t.dealt>0 then hit=math.min(hit,t.dealt) end
@@ -3600,7 +3668,7 @@ function matchup.entryChoice(options,t)
   local ko,follow=nil,0
   for _,o in ipairs(plainOptions) do
     if matchup.direct(o) then
-      local acc=matchup.hitAccuracy(o.m)*(1-(o.dodge or 0))
+      local acc=matchup.connectChance(o)
       local damage=hit(o)
       local rate,n=matchup.history:finishRate(t,o)
       if acc>=.85 then follow=math.max(follow,damage) end
@@ -3674,18 +3742,15 @@ function matchup.tactics(best,options,t)
     if not priority then return note(reliable,why) end
   end
   if finish then
-    local function accuracy(m)
-      local a=tonumber(m.acc) or 100
-      return a>1 and a/100 or a
-    end
+    local accuracy=matchup.connectChance
     local pick=best
     if t.previous and t.previous==best.id and t.dealt and t.dealt>0 then
-      local base=best.rank/math.max(.01,accuracy(best.m))
+      local base=best.rank/math.max(.01,accuracy(best))
       for _,o in ipairs(options) do
         if o.rank>0 and o.m and o.m.cat==best.m.cat and not (o.m.selfKO or o.m.hpCost or o.m.recoil or o.m.charge or o.m.fakeOut) then
-          local acc=accuracy(o.m)
+          local acc=accuracy(o)
           local estimate=t.dealt*(o.rank/math.max(.01,acc))/base
-          if estimate>=t.enemy*1.5 and (acc>accuracy(pick.m) or (acc==accuracy(pick.m) and o.rank>pick.rank)) then pick=o end
+          if estimate>=t.enemy*1.5 and (acc>accuracy(pick) or (acc==accuracy(pick) and o.rank>pick.rank)) then pick=o end
         end
       end
     end
@@ -4757,8 +4822,9 @@ local function choose(d)
       turn.slots=slots
       turn.level=level turn.cap=cap
       turn.enemyLevel=matchup.stats(hud:FindFirstChild("foeBox"))
-      if not team and not control.capture and (not control.trials or control.trials.target=="Sanemi") and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
+      if not team and not control.capture and workspace and workspace.FindFirstChild and workspace:FindFirstChild("Mapa3D_hashira_campo") then
         turn.trial=matchup.trialWave(matchup.history,turn.enemyLevel)
+        if turn.trial and control.trials and control.trials.target~="Sanemi" then turn.trial.step=0 end
       end
       if not team then
         pick=matchup.applyGear(turn,options,pick)
@@ -5779,6 +5845,10 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
           local turn={key=key,level=level,foe=opponent,enemyLevel=enemyLevel,enemy=enemyHP}
           local ref=h:key(turn,o)
           local rate,n=h:finishRate(turn,o)
+          local sample=h.rows[ref]
+          if sample and sample.n>=3 and sample.mean then
+            rank=rank*(1+math.clamp((sample.mean-1)*sample.n/(sample.n+6),-.18,.18))
+          end
           if rate and n>=5 then rank=rank*(1+math.clamp((rate-.5)*.20,-.1,.1))
           elseif not h.rows[ref] and not h.finishes[ref] then
             rank=rank*(1+(h:sharedBoost(turn,o) or 0))
@@ -5797,7 +5867,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
         end
         if not m.fakeOut then
           if matchup.priority(o)>0 then priority=math.max(priority,dmg) end
-          local acc=matchup.hitAccuracy(m)
+          local acc=matchup.connectChance(o,m)
           if acc>=.85 and o.effective and not (m.selfKO or m.charge or m.recharge or m.fixedDamage or m.ohko) then
             follow=math.max(follow,dmg/acc)
             if acc>=.95 and dmg/acc>=foeLife*1.15 then lethalHit=true end
@@ -5822,6 +5892,16 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     turns=1+(foeLife-opening-best)/math.max(1,best-healing)
     label=(label or "opener").." | regen"
   end
+  local weight,note=1,""
+  if not control.capture then
+    weight,note=matchup.history:reserveFactor(gearKey,opponent.name)
+    local gap=(enemyLevel-level)/math.max(enemyLevel,1)
+    if gap>.15 and priority<foeLife and best+opening<foeLife and (not fast or endurance<1.2) then
+      weight=weight*math.max(.35,1-(gap-.15)*2)
+      note=note.." | level risk"
+    end
+  end
+  label=(label or "opener")..note
   if trial then
     first=fast or priority>=foeLife*1.2
     turns=math.max(2,math.ceil(turns*1.10))
@@ -5830,7 +5910,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
     local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
     if hits==0 then score=score+110
     elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
-    return score,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
+    return score*weight,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
   local margin=endurance-turns+(first and 1 or 0)
   local value=(first and 1 or 0)+endurance
@@ -5842,7 +5922,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   if not control.capture and matchup.history:resisted(who,foe) then
     value=value*1.08 label=(label or "opener").." | immune to observed move"
   end
-  return 100*value/turns+math.min(50,best*.15), (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance,count
+  return (100*value/turns+math.min(50,best*.15))*weight, (label or "opener")..(count<4 and " | estimate" or margin>0 and " | favored" or " | at risk"),coverage,endurance,count
 end
 function matchup.counter(s,level,hp)
   local best,high
@@ -9596,6 +9676,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.17","Trial matchups","Use recorded damage, matchup outcomes and repeated opponent order to choose reserves. Account for dodge chances when finishing."},
       {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
       {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},
       {"8.2.14","AFK Trials","Choose a trial under Combat. Repeat from Goto at Mizunoto rank and track knockouts. Sanemi tested live."},
