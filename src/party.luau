@@ -112,6 +112,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
   local lethalHit,follow=false,0
+  local proven,proofLabel=0,nil
   local coverage=0
   local count=0
   local book,excluded=matchup.previewBook(who,key,level,cap)
@@ -142,6 +143,14 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
         if trial and (m.recoil or m.hpCost or m.recharge) then dmg=dmg*.65 end
+        if enemyHP==1 and not (m.fakeOut or m.selfKO or m.charge or m.ohko or m.recharge or m.hpCost or m.recoil or m.fixedDamage) then
+          local rate,n=matchup.history:shotProof(gearKey,opponent.name,id,enemyLevel)
+          local chance=rate and rate*matchup.connectChance(o,m)
+          if chance and chance>=.70 and chance>proven and (fast or endurance>1.10 or matchup.priority(o)>0) then
+            proven=chance
+            proofLabel=string.format("%s | full HP KOs %.0f%% (%d)",names[id] or id,rate*100,n)
+          end
+        end
         if m.fakeOut then
           if not us and not o.dodge and matchup.openingAllowed(m,o.effective,opponent,enemyHP) then opening=math.max(opening,dmg) end
         elseif dmg>best then
@@ -184,14 +193,20 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
       note=note.." | level risk"
     end
   end
+  if proven>0 then
+    label=proofLabel
+    turns=1
+    weight=weight*(1+.40*proven)
+  end
   label=(label or "opener")..note
   if trial then
     first=fast or priority>=foeLife*1.2
     turns=math.max(2,math.ceil(turns*1.10))
-    if best+opening>=foeLife*1.20 then turns=1 end
+    if proven>0 or best+opening>=foeLife*1.20 then turns=1 end
     local hits=turns-(first and 1 or 0)
     local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
     if hits==0 then score=score+110
+    elseif proven>0 then score=score+65*proven
     elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
     return score*weight,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
@@ -436,7 +451,7 @@ local function pickReserve(c,team)
   if rescue and rescue.trainer then
     local row=matchup.party and matchup.party[rescue.id]
     if not row or not row.hp or row.hp<=0 or not row.cap or row.cap<=0 or team then return back() end
-    local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true)
+    local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true,rescue.level)
     rescue.lowHP=row.hp/row.cap<=.30
     if rescue.trial then
       rescue.score=matchup.reserve(row.who,row.hp,rescue.foe,matchup.lookup(row.who,row.level,row.cap),row.level,rescue.level,1,nil,rescue.id,row.cap,true,true)

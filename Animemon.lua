@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.17
+-- Animemon Auto Battle v8.2.18
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.17"
+  local version="8.2.18"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -2324,8 +2324,24 @@ do
   end
   -- Replay only local single battles. A trial completion identifies its ruleset.
   function h:trialRecord(v)
-    if v.zone~="hashira_campo" or not v.session then return end
+    if not v.session then return end
     local e=v.event
+    -- Store confirmed full-health results separately from cleanup KOs.
+    if v.zone~="hashira_campo" then
+      if e=="move_attempt" then
+        self.soloShot=nil
+        if not v.capture and not v.targets and not v.target and v.mode~="raid" and v.enemyHP==1 then
+          self.soloShot={session=v.session,battle=v.battle,turn=v.turn,hero=v.hero,foe=v.foe,level=v.level,move=v.move}
+        end
+      elseif e=="full_hp_result" then
+        local a=self.soloShot
+        if a and a.session==v.session and a.battle==v.battle and a.turn==v.turn and a.move==v.move then
+          self.soloShot=nil
+          self:addShot(self,a,v.oneShot)
+        end
+      end
+      return
+    end
     if e=="battle_start" then
       self.runLog={session=v.session,battle=v.battle,pairs={},order={}}
       return
@@ -2339,6 +2355,7 @@ do
       local book=self.trialBooks[v.trial] or {rows={},nextFoe={}}
       self.trialBooks[v.trial]=book
       for _,row in pairs(run.pairs) do
+        if row.shot~=nil then self:addShot(book,row,row.shot) end
         if row.result then
           local a=book.rows[row.id] or {n=0,wins=0}
           if a.n>=12 then a.n=a.n*.75 a.wins=a.wins*.75 end
@@ -2360,13 +2377,51 @@ do
       if v.capture or v.target or v.targets or type(v.hero)~="string" or type(v.foe)~="string" or v.foe=="?" then return end
       if run.order[#run.order]~=v.foe then run.order[#run.order+1]=v.foe end
       local id=v.hero.."/"..v.foe
-      run.last={turn=v.turn,id=id}
-      run.pairs[id]=run.last
+      run.last={turn=v.turn,id=id,hero=v.hero,foe=v.foe,level=v.level,move=v.move,full=v.enemyHP==1}
+      run.pairs[#run.pairs+1]=run.last
+    elseif e=="full_hp_result" and run.last and run.last.full and run.last.turn==v.turn and run.last.move==v.move then
+      run.last.shot=v.oneShot
     elseif run.last and v.turn==run.last.turn and (e=="opponent_ko" or e=="knockout") then
       run.last.result=e=="opponent_ko" and "win" or "loss"
     end
   end
+  function h:addShot(bank,a,won)
+    if type(a.hero)~="string" or type(a.foe)~="string" or type(a.move)~="string"
+      or type(a.level)~="number" or type(won)~="boolean" then return end
+    bank.shots=bank.shots or {}
+    local key=a.hero.."/"..a.foe.."/"..a.move
+    local levels=bank.shots[key] or {}
+    bank.shots[key]=levels
+    local r=levels[a.level] or {n=0,w=0}
+    levels[a.level]=r
+    if r.n>=16 then r.n=r.n*.75 r.w=r.w*.75 end
+    r.n=r.n+1 r.w=r.w+(won and 1 or 0)
+  end
+  function h:knownFoe(foe)
+    if not foe or foe:find("@",1,true) then return foe end
+    local r=control.trials
+    local b=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
+    local order=self.runLog and self.runLog.order
+    local link=b and order and b.nextFoe[order[#order]]
+    if link and link.n>=3 and link.name:match("^[^@]+")==foe then return link.name end
+    return foe
+  end
+  function h:shotProof(hero,foe,id,level)
+    if not self.enabled or control.capture or not hero or not foe or not level then return end
+    local r=control.trials
+    local bank=not r and self or self.trialBooks and self.trialBooks[r.target]
+    if not bank or not bank.shots then return end
+    local levels=bank.shots[hero.."/"..self:knownFoe(foe).."/"..id]
+    if not levels then return end
+    local n,w=0,0
+    for lv=level-1,level+1 do
+      local a=levels[lv]
+      if a then n=n+a.n w=w+a.w end
+    end
+    if n>=3 and w/n>=.8 then return w/n,math.floor(n) end
+  end
   function h:reserveFactor(hero,foe)
+    foe=self:knownFoe(foe)
     local r=control.trials
     local book=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
     if not book or not hero or not foe or control.capture then return 1,"" end
@@ -4895,6 +4950,21 @@ local function choose(d)
           pick=spare
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
+        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
+          local proven,high=nil,0
+          for _,o in ipairs(options) do
+            if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id
+              and matchup.priority(o)>=matchup.priority(pick) then
+              local rate=matchup.history:shotProof(turn.key,turn.foe.name,o.id,turn.enemyLevel)
+              local p=rate and rate*matchup.connectChance(o)
+              if p and p>=.80 and (p>high or (p==high and o==pick)) then proven,high=o,p end
+            end
+          end
+          if proven and proven~=pick then
+            pick=proven
+            pick.reason=(pick.reason or "").." | proven full HP KO"
+          end
+        end
       end
     end
     if pick then
@@ -4959,7 +5029,7 @@ function matchup.announced(raw)
   local name=battleName(table.concat(tokens,","))
   if name then return matchup.dex[name] end
 end
-function matchup.trainerHit(who,key,actual,level,hp,foe,active)
+function matchup.trainerHit(who,key,actual,level,hp,foe,active,enemyLevel)
   local player=matchup.member(who,actual or key)
   local book,excluded
   if key then book,excluded=matchup.previewBook(who,key,level,tonumber(key:match("|(%d+)$"))) end
@@ -4984,6 +5054,11 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
         local rank=matchup.rank(o,m,player,foe)
         if rank and rank>0 then
           local value=rank*matchup.itemFactor(actual,hp,m,o.effective)*(.4*level+2)*level
+          local rate,n=matchup.history:shotProof(actual,foe.name,id,enemyLevel)
+          local proof=rate and rate*matchup.connectChance(o,m)
+          if proof and proof>=.70 and not (m.recoil or m.hpCost) then
+            value=value*(1+.40*proof)
+          end
           if value>peak then peak=value label=(names[id] or id).." "..factor.."x" end
         end
       end
@@ -5040,7 +5115,7 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
     if durability and plan.score and score>plan.score*1.06 then return score,reason,score end
     return nil,reason,score
   end
-  local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false)
+  local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false,plan.level)
   if row then
     row.estimate=dmg row.move=label row.reason=dmg and "below threshold" or "no usable estimate"
   end
@@ -5079,7 +5154,7 @@ function matchup.trainerPlan(raw,choice,audit,opened)
   local who=plain((matchup.labels and matchup.labels[player]) or player.name)
   local id=matchup.identity(who,level,cap)
   local key=matchup.lookup(who,level,cap)
-  local base,move=matchup.trainerHit(who,key,id,level,hp/cap,incoming,true)
+  local base,move=matchup.trainerHit(who,key,id,level,hp/cap,incoming,true,matchup.stats(hud:FindFirstChild("foeBox")) or level)
   if audit then
     audit.hero=id audit.hp=hp audit.maxHP=cap audit.move=move audit.baseline=base audit.reason="uncertain active hero"
   end
@@ -5829,6 +5904,7 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
   local foeLife=((2*(b.hp or 65)+30)*enemyLevel/100+enemyLevel+10)*(enemyHP or 1)
   local best,opening,label,priority=0,0,nil,0
   local lethalHit,follow=false,0
+  local proven,proofLabel=0,nil
   local coverage=0
   local count=0
   local book,excluded=matchup.previewBook(who,key,level,cap)
@@ -5859,6 +5935,14 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
         end
         local dmg=rank*(.4*level+2)/50*level/enemyLevel
         if trial and (m.recoil or m.hpCost or m.recharge) then dmg=dmg*.65 end
+        if enemyHP==1 and not (m.fakeOut or m.selfKO or m.charge or m.ohko or m.recharge or m.hpCost or m.recoil or m.fixedDamage) then
+          local rate,n=matchup.history:shotProof(gearKey,opponent.name,id,enemyLevel)
+          local chance=rate and rate*matchup.connectChance(o,m)
+          if chance and chance>=.70 and chance>proven and (fast or endurance>1.10 or matchup.priority(o)>0) then
+            proven=chance
+            proofLabel=string.format("%s | full HP KOs %.0f%% (%d)",names[id] or id,rate*100,n)
+          end
+        end
         if m.fakeOut then
           if not us and not o.dodge and matchup.openingAllowed(m,o.effective,opponent,enemyHP) then opening=math.max(opening,dmg) end
         elseif dmg>best then
@@ -5901,14 +5985,20 @@ function matchup.reserve(who,hp,foe,key,level,enemyLevel,enemyHP,hints,actual,ca
       note=note.." | level risk"
     end
   end
+  if proven>0 then
+    label=proofLabel
+    turns=1
+    weight=weight*(1+.40*proven)
+  end
   label=(label or "opener")..note
   if trial then
     first=fast or priority>=foeLife*1.2
     turns=math.max(2,math.ceil(turns*1.10))
-    if best+opening>=foeLife*1.20 then turns=1 end
+    if proven>0 or best+opening>=foeLife*1.20 then turns=1 end
     local hits=turns-(first and 1 or 0)
     local score=100/turns+math.min(40,endurance*10)+math.min(20,best/foeLife*12)
     if hits==0 then score=score+110
+    elseif proven>0 then score=score+65*proven
     elseif endurance<=hits*1.10 then score=score*(not first and endurance<=1.10 and .15 or .55) end
     return score*weight,(label or "opener").." | "..turns.." turn estimate",coverage,endurance,count
   end
@@ -6153,7 +6243,7 @@ local function pickReserve(c,team)
   if rescue and rescue.trainer then
     local row=matchup.party and matchup.party[rescue.id]
     if not row or not row.hp or row.hp<=0 or not row.cap or row.cap<=0 or team then return back() end
-    local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true)
+    local live=matchup.trainerHit(row.who,matchup.lookup(row.who,row.level,row.cap),rescue.id,row.level,row.hp/row.cap,rescue.foe,true,rescue.level)
     rescue.lowHP=row.hp/row.cap<=.30
     if rescue.trial then
       rescue.score=matchup.reserve(row.who,row.hp,rescue.foe,matchup.lookup(row.who,row.level,row.cap),row.level,rescue.level,1,nil,rescue.id,row.cap,true,true)
@@ -9676,6 +9766,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.18","Proven counters","Prefer safe one-hit matchups learned from full-health opponents. Repeated trial order helps identify incoming forms."},
       {"8.2.17","Trial matchups","Use recorded damage, matchup outcomes and repeated opponent order to choose reserves. Account for dodge chances when finishing."},
       {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
       {"8.2.15","Shared walking routes","Walk with the script loaded, even while paused. Share the dated JSONL file. Added single catch, farm input and PP recovery changes."},

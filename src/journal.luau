@@ -395,8 +395,24 @@ do
   end
   -- Replay only local single battles. A trial completion identifies its ruleset.
   function h:trialRecord(v)
-    if v.zone~="hashira_campo" or not v.session then return end
+    if not v.session then return end
     local e=v.event
+    -- Store confirmed full-health results separately from cleanup KOs.
+    if v.zone~="hashira_campo" then
+      if e=="move_attempt" then
+        self.soloShot=nil
+        if not v.capture and not v.targets and not v.target and v.mode~="raid" and v.enemyHP==1 then
+          self.soloShot={session=v.session,battle=v.battle,turn=v.turn,hero=v.hero,foe=v.foe,level=v.level,move=v.move}
+        end
+      elseif e=="full_hp_result" then
+        local a=self.soloShot
+        if a and a.session==v.session and a.battle==v.battle and a.turn==v.turn and a.move==v.move then
+          self.soloShot=nil
+          self:addShot(self,a,v.oneShot)
+        end
+      end
+      return
+    end
     if e=="battle_start" then
       self.runLog={session=v.session,battle=v.battle,pairs={},order={}}
       return
@@ -410,6 +426,7 @@ do
       local book=self.trialBooks[v.trial] or {rows={},nextFoe={}}
       self.trialBooks[v.trial]=book
       for _,row in pairs(run.pairs) do
+        if row.shot~=nil then self:addShot(book,row,row.shot) end
         if row.result then
           local a=book.rows[row.id] or {n=0,wins=0}
           if a.n>=12 then a.n=a.n*.75 a.wins=a.wins*.75 end
@@ -431,13 +448,51 @@ do
       if v.capture or v.target or v.targets or type(v.hero)~="string" or type(v.foe)~="string" or v.foe=="?" then return end
       if run.order[#run.order]~=v.foe then run.order[#run.order+1]=v.foe end
       local id=v.hero.."/"..v.foe
-      run.last={turn=v.turn,id=id}
-      run.pairs[id]=run.last
+      run.last={turn=v.turn,id=id,hero=v.hero,foe=v.foe,level=v.level,move=v.move,full=v.enemyHP==1}
+      run.pairs[#run.pairs+1]=run.last
+    elseif e=="full_hp_result" and run.last and run.last.full and run.last.turn==v.turn and run.last.move==v.move then
+      run.last.shot=v.oneShot
     elseif run.last and v.turn==run.last.turn and (e=="opponent_ko" or e=="knockout") then
       run.last.result=e=="opponent_ko" and "win" or "loss"
     end
   end
+  function h:addShot(bank,a,won)
+    if type(a.hero)~="string" or type(a.foe)~="string" or type(a.move)~="string"
+      or type(a.level)~="number" or type(won)~="boolean" then return end
+    bank.shots=bank.shots or {}
+    local key=a.hero.."/"..a.foe.."/"..a.move
+    local levels=bank.shots[key] or {}
+    bank.shots[key]=levels
+    local r=levels[a.level] or {n=0,w=0}
+    levels[a.level]=r
+    if r.n>=16 then r.n=r.n*.75 r.w=r.w*.75 end
+    r.n=r.n+1 r.w=r.w+(won and 1 or 0)
+  end
+  function h:knownFoe(foe)
+    if not foe or foe:find("@",1,true) then return foe end
+    local r=control.trials
+    local b=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
+    local order=self.runLog and self.runLog.order
+    local link=b and order and b.nextFoe[order[#order]]
+    if link and link.n>=3 and link.name:match("^[^@]+")==foe then return link.name end
+    return foe
+  end
+  function h:shotProof(hero,foe,id,level)
+    if not self.enabled or control.capture or not hero or not foe or not level then return end
+    local r=control.trials
+    local bank=not r and self or self.trialBooks and self.trialBooks[r.target]
+    if not bank or not bank.shots then return end
+    local levels=bank.shots[hero.."/"..self:knownFoe(foe).."/"..id]
+    if not levels then return end
+    local n,w=0,0
+    for lv=level-1,level+1 do
+      local a=levels[lv]
+      if a then n=n+a.n w=w+a.w end
+    end
+    if n>=3 and w/n>=.8 then return w/n,math.floor(n) end
+  end
   function h:reserveFactor(hero,foe)
+    foe=self:knownFoe(foe)
     local r=control.trials
     local book=r and self.enabled and self.trialBooks and self.trialBooks[r.target]
     if not book or not hero or not foe or control.capture then return 1,"" end

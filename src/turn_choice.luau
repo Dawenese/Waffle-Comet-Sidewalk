@@ -262,6 +262,21 @@ local function choose(d)
           pick=spare
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
+        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
+          local proven,high=nil,0
+          for _,o in ipairs(options) do
+            if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id
+              and matchup.priority(o)>=matchup.priority(pick) then
+              local rate=matchup.history:shotProof(turn.key,turn.foe.name,o.id,turn.enemyLevel)
+              local p=rate and rate*matchup.connectChance(o)
+              if p and p>=.80 and (p>high or (p==high and o==pick)) then proven,high=o,p end
+            end
+          end
+          if proven and proven~=pick then
+            pick=proven
+            pick.reason=(pick.reason or "").." | proven full HP KO"
+          end
+        end
       end
     end
     if pick then
@@ -326,7 +341,7 @@ function matchup.announced(raw)
   local name=battleName(table.concat(tokens,","))
   if name then return matchup.dex[name] end
 end
-function matchup.trainerHit(who,key,actual,level,hp,foe,active)
+function matchup.trainerHit(who,key,actual,level,hp,foe,active,enemyLevel)
   local player=matchup.member(who,actual or key)
   local book,excluded
   if key then book,excluded=matchup.previewBook(who,key,level,tonumber(key:match("|(%d+)$"))) end
@@ -351,6 +366,11 @@ function matchup.trainerHit(who,key,actual,level,hp,foe,active)
         local rank=matchup.rank(o,m,player,foe)
         if rank and rank>0 then
           local value=rank*matchup.itemFactor(actual,hp,m,o.effective)*(.4*level+2)*level
+          local rate,n=matchup.history:shotProof(actual,foe.name,id,enemyLevel)
+          local proof=rate and rate*matchup.connectChance(o,m)
+          if proof and proof>=.70 and not (m.recoil or m.hpCost) then
+            value=value*(1+.40*proof)
+          end
           if value>peak then peak=value label=(names[id] or id).." "..factor.."x" end
         end
       end
@@ -407,7 +427,7 @@ function matchup.trainerBetter(plan,who,id,key,level,hp,cap,audit)
     if durability and plan.score and score>plan.score*1.06 then return score,reason,score end
     return nil,reason,score
   end
-  local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false)
+  local dmg,label=matchup.trainerHit(who,key,id,level,hp/cap,plan.foe,false,plan.level)
   if row then
     row.estimate=dmg row.move=label row.reason=dmg and "below threshold" or "no usable estimate"
   end
@@ -446,7 +466,7 @@ function matchup.trainerPlan(raw,choice,audit,opened)
   local who=plain((matchup.labels and matchup.labels[player]) or player.name)
   local id=matchup.identity(who,level,cap)
   local key=matchup.lookup(who,level,cap)
-  local base,move=matchup.trainerHit(who,key,id,level,hp/cap,incoming,true)
+  local base,move=matchup.trainerHit(who,key,id,level,hp/cap,incoming,true,matchup.stats(hud:FindFirstChild("foeBox")) or level)
   if audit then
     audit.hero=id audit.hp=hp audit.maxHP=cap audit.move=move audit.baseline=base audit.reason="uncertain active hero"
   end
