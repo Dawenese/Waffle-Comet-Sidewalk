@@ -211,7 +211,12 @@ local function walk(name,target,exitKey)
             if mission and mission==control.patrol then return false,"Path obstructed" end
             bumps=bumps+1
             if not path[1] or bumps>5 then return false,"Path obstructed" end
-            blocked[path[1].id]=true
+            -- Movement is briefly locked while the trial result appears.
+            if mission and mission==control.trialWalk and bumps<=2 then
+                task.wait(.25)
+            else
+                blocked[path[1].id]=true
+            end
         end
     end
     return false,"Walk timed out"

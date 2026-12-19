@@ -587,6 +587,7 @@ do
     if g then g.n=g.n+1 g.total=g.total+r end
     local row=self.rows[k] or {n=0,mean=1}
     row.n=row.n+1
+    row.low=math.min(r,(row.low or r)+.01)
     row.mean=row.mean+(r-row.mean)/math.min(24,row.n)
     self.rows[k]=row self.samples=self.samples+1
   end

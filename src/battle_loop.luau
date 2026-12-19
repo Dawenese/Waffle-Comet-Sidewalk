@@ -112,9 +112,18 @@ local function step()
       return
     end
     if pending.count>=3 then
-      if kind=="text" then show("Waiting for dialogue to change") return end
-      log("Stopped: unchanged controls after 3 attempts. F8 to retry.")
-      enable(false) return
+      if kind=="text" then
+        if not control.trials or raidText or choice or control.purchaseHold or visible(d:FindFirstChild("Confirmar"))
+          or not ready(b) or now-pending.time<.9 then show("Waiting for dialogue to change") return end
+        pending.count=0
+        local up=control.key(Enum.KeyCode.E)
+        task.delay(.06,up)
+        pending.time=now
+        return
+      else
+        log("Stopped: unchanged controls after 3 attempts. F8 to retry.")
+        enable(false) return
+      end
     end
   else pending={b=b,key=key,count=0,kind=kind,since=now} end
   if comparison and now-pending.since<delay then show("Comparing moves") return end

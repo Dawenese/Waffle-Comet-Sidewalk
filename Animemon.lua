@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.18
+-- Animemon Auto Battle v8.2.19
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.18"
+  local version="8.2.19"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -2516,6 +2516,7 @@ do
     if g then g.n=g.n+1 g.total=g.total+r end
     local row=self.rows[k] or {n=0,mean=1}
     row.n=row.n+1
+    row.low=math.min(r,(row.low or r)+.01)
     row.mean=row.mean+(r-row.mean)/math.min(24,row.n)
     self.rows[k]=row self.samples=self.samples+1
   end
@@ -3608,6 +3609,44 @@ function matchup.provenFinish(best,options,t)
 end
 -- Prefer a secure finish over excess damage. Unknown effectiveness can never
 -- qualify as a safe alternative. Only compare confirmed, legal direct moves.
+-- A theoretical hit is not a lower bound. Only spend damage for accuracy
+-- or PP if the weaker option still covers the remaining HP plus bar rounding.
+function matchup.finishFloor(o,t)
+  if not matchup.direct(o) or o.previewOnly or not t.foe or not t.foe.base or not t.level
+    or not t.enemyLevel or t.enemyLevel<=0 then return 0 end
+  local chance=matchup.connectChance(o)
+  if chance<=0 then return 0 end
+  local lv=t.enemyLevel
+  local life=(2*(t.foe.base.hp or 75)+30)*lv/100+lv+10
+  local raw=(o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/lv/chance
+  local h=matchup.history
+  local row=h.enabled and h.rows[h:key(t,o)]
+  local factor=.50
+  if row and row.n>=3 then
+    factor=math.clamp(math.min(row.mean*.78,(row.low or row.mean)*.92),.32,.84)
+  end
+  local estimate=(raw+2)/life*factor*math.min(1,t.defense or 1)
+  if t.previous==o.id and t.dealt and t.dealt>0 then estimate=math.min(estimate,t.dealt*.85) end
+  return estimate
+end
+function matchup.checkFinish(pick,options,t)
+  if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture
+    or t.raidBossHP or matchup.history.mode=="raid" or not matchup.direct(pick) then return pick end
+  local need=t.enemy+.014
+  if matchup.finishFloor(pick,t)>=need then return pick end
+  local better
+  for _,o in ipairs(options) do
+    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.rank>pick.rank
+      and matchup.finishFloor(o,t)>=need and matchup.connectChance(o)>=.65
+      and (not better or matchup.connectChance(o)>matchup.connectChance(better)
+        or (matchup.connectChance(o)==matchup.connectChance(better) and o.rank>better.rank)) then better=o end
+  end
+  if better then
+    better.reason=(better.reason or "").." | safer damage margin"
+    return better
+  end
+  return pick
+end
 function matchup.cleanFinish(best,options,t)
   if control.capture or t.duo or not t.enemy or t.enemy<=0 or not t.foe or not t.foe.base
     or not t.foe.base.hp or not t.level or not t.enemyLevel or t.enemyLevel<1
@@ -4950,6 +4989,7 @@ local function choose(d)
           pick=spare
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
+        pick=matchup.checkFinish(pick,options,turn)
         if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
           local proven,high=nil,0
           for _,o in ipairs(options) do
@@ -5612,7 +5652,12 @@ local function walk(name,target,exitKey)
             if mission and mission==control.patrol then return false,"Path obstructed" end
             bumps=bumps+1
             if not path[1] or bumps>5 then return false,"Path obstructed" end
-            blocked[path[1].id]=true
+            -- Movement is briefly locked while the trial result appears.
+            if mission and mission==control.trialWalk and bumps<=2 then
+                task.wait(.25)
+            else
+                blocked[path[1].id]=true
+            end
         end
     end
     return false,"Walk timed out"
@@ -9766,6 +9811,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.19","Finishing hits and Trials","Check damage margins before using weaker finishers. Retry stalled text and approach Goto from alternate directions."},
       {"8.2.18","Proven counters","Prefer safe one-hit matchups learned from full-health opponents. Repeated trial order helps identify incoming forms."},
       {"8.2.17","Trial matchups","Use recorded damage, matchup outcomes and repeated opponent order to choose reserves. Account for dodge chances when finishing."},
       {"8.2.16","Trials return to Goto","Select a rank. Check return status after wins and losses. Share the dated log if movement stalls."},
@@ -11324,9 +11370,18 @@ local function step()
       return
     end
     if pending.count>=3 then
-      if kind=="text" then show("Waiting for dialogue to change") return end
-      log("Stopped: unchanged controls after 3 attempts. F8 to retry.")
-      enable(false) return
+      if kind=="text" then
+        if not control.trials or raidText or choice or control.purchaseHold or visible(d:FindFirstChild("Confirmar"))
+          or not ready(b) or now-pending.time<.9 then show("Waiting for dialogue to change") return end
+        pending.count=0
+        local up=control.key(Enum.KeyCode.E)
+        task.delay(.06,up)
+        pending.time=now
+        return
+      else
+        log("Stopped: unchanged controls after 3 attempts. F8 to retry.")
+        enable(false) return
+      end
     end
   else pending={b=b,key=key,count=0,kind=kind,since=now} end
   if comparison and now-pending.since<delay then show("Comparing moves") return end
@@ -11737,10 +11792,32 @@ do
     if not onMap(zone) then return false,"Go to Hashira training field" end
     for _,npc in ipairs(maps[zone].npcs or {}) do
       if npc.id=="ht_goto" then
-        local reached,reason=walk(zone,tile(zone,npc.x-1,npc.y))
-        if not reached then return false,reason end
-        local function safe() return onMap(zone) and not chestBlocked() end
-        if key(Enum.KeyCode.D,.12,safe) and safe() then return key(Enum.KeyCode.E,.09,safe) end
+        local r=control.trials
+        local sides={{-1,0,"D"},{0,1,"W"},{1,0,"A"},{0,-1,"S"}}
+        local start=(r.attempts-1)%#sides
+        local md=maps[zone]
+        local function safe() return ok() and onMap(zone) and not chestBlocked() end
+        for i=0,#sides-1 do
+          if not safe() then return false,"Interrupted" end
+          local side=sides[1+(start+i)%#sides]
+          local x,z=npc.x+side[1],npc.y+side[2]
+          local idx=z*md.w+x+1
+          if md.solid:sub(idx,idx)=="0" then
+            local target=tile(zone,x,z)
+            r.approach=side[3]
+            local reached,reason=walk(zone,target)
+            if reached and safe() then
+              if not key(Enum.KeyCode[side[3]],.12,safe) or not safe() then return false,"Interrupted" end
+              local delta=root.Position-target
+              if math.abs(delta.X)<2 and math.abs(delta.Z)<2 then
+                return key(Enum.KeyCode.E,.09,safe)
+              end
+            elseif reason~="No clear route" and reason~="Path obstructed" and reason~="Walk timed out" then
+              return false,reason
+            end
+          end
+        end
+        return false,"Replanning Goto approach"
       end
     end
     return false,"Check Goto"
@@ -11760,7 +11837,7 @@ do
       r.entering=nil r.selected=nil r.attempts=0
       r.fighting=false r.runs=r.runs+1 r.best=math.max(r.best,r.kos) r.last=r.kos r.kos=0
       control.paintTrials("Returning to Goto")
-      r.returnAt=os.clock()
+      r.returnAt=os.clock() r.traceAt=nil r.walkResult=nil r.approach=nil r.lastLine=nil
       matchup.history:event("trial_complete",{trial=r.target,runs=r.runs,defeated=r.last,best=r.best})
       r.retry=os.clock()+2
     end
@@ -11827,21 +11904,31 @@ do
           end
           if line=="gotolightanotherone?" and battleName(letters(v))=="no" then return press(v,"Skip incense") end
         end
-      elseif speaker then
-        return press(box:FindFirstChildOfClass("TextButton"),r.target.." dialogue")
-      elseif line and line:sub(1,4)=="goto" then
-        if r.selected or line:find("sanemi'sanimon",1,true) or line:find("readytotrain",1,true) or line:find("incenseburnedout",1,true) then
-          return press(box:FindFirstChildOfClass("TextButton"),"Talking to Goto")
+      elseif not control.purchaseHold and not visible(d:FindFirstChild("Confirmar")) and not visible(choices)
+        and not visible(d:FindFirstChild("AprenderGolpe")) and workspace:FindFirstChild("Mapa3D_hashira_campo")
+        and (speaker or line:sub(1,4)=="goto" or (r.returnAt and visible(box:FindFirstChild("Seta",true)))) then
+        local btn=box:FindFirstChildOfClass("TextButton")
+        local note=line:sub(1,4)=="goto" and "Talking to Goto" or r.target.." dialogue"
+        local repeatLine=r.lastLine==line
+        r.lastLine=line
+        if not btn or not ready(btn) or not btn.Active or (repeatLine and not r.keyRetry) then
+          r.keyRetry=true
+          control.paintTrials(note)
+          r.retry=os.clock()+.55
+          local up=control.key(Enum.KeyCode.E)
+          task.delay(.06,up)
+          return true
         end
-        control.paintTrials(line:sub(-55))
-        return true
+        r.keyRetry=false
+        return press(btn,note)
       end
       control.paintTrials("Review prompt / "..(line or ""):sub(-38))
       return true
     end
     if r.entering and os.clock()-r.entering<15 then return true end
     if not workspace:FindFirstChild("Mapa3D_hashira_campo") then control.paintTrials("Go to Hashira training field") return true end
-    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+8 control.paintTrials("Waiting for Goto") return true end
+    if control.purchaseHold or visible(choices) or visible(d and d:FindFirstChild("Confirmar")) then return true end
+    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+1.2 control.paintTrials("Retrying Goto approach") return true end
     r.selected=nil r.entering=nil
     r.attempts=r.attempts+1
     local token=epoch
@@ -11989,7 +12076,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if trial and trial.returnAt and os.clock()-trial.returnAt>15 and os.clock()>=(trial.traceAt or 0) then
     trial.traceAt=os.clock()+30
     local info={trial=trial.target,rank=trial.rank,stage=trial.stage,walk=trial.walkResult,
-      attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
+      approach=trial.approach,attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
       focused=control.focused(),typing=UIS:GetFocusedTextBox()~=nil,settings=GuiService.MenuIsOpen}
     task.defer(function() pcall(matchup.history.event,matchup.history,"trial_return_wait",info) end)
   end

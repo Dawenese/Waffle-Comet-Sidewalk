@@ -192,6 +192,44 @@ function matchup.provenFinish(best,options,t)
 end
 -- Prefer a secure finish over excess damage. Unknown effectiveness can never
 -- qualify as a safe alternative. Only compare confirmed, legal direct moves.
+-- A theoretical hit is not a lower bound. Only spend damage for accuracy
+-- or PP if the weaker option still covers the remaining HP plus bar rounding.
+function matchup.finishFloor(o,t)
+  if not matchup.direct(o) or o.previewOnly or not t.foe or not t.foe.base or not t.level
+    or not t.enemyLevel or t.enemyLevel<=0 then return 0 end
+  local chance=matchup.connectChance(o)
+  if chance<=0 then return 0 end
+  local lv=t.enemyLevel
+  local life=(2*(t.foe.base.hp or 75)+30)*lv/100+lv+10
+  local raw=(o.baseRank or o.rank)*(.4*t.level+2)/50*t.level/lv/chance
+  local h=matchup.history
+  local row=h.enabled and h.rows[h:key(t,o)]
+  local factor=.50
+  if row and row.n>=3 then
+    factor=math.clamp(math.min(row.mean*.78,(row.low or row.mean)*.92),.32,.84)
+  end
+  local estimate=(raw+2)/life*factor*math.min(1,t.defense or 1)
+  if t.previous==o.id and t.dealt and t.dealt>0 then estimate=math.min(estimate,t.dealt*.85) end
+  return estimate
+end
+function matchup.checkFinish(pick,options,t)
+  if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture
+    or t.raidBossHP or matchup.history.mode=="raid" or not matchup.direct(pick) then return pick end
+  local need=t.enemy+.014
+  if matchup.finishFloor(pick,t)>=need then return pick end
+  local better
+  for _,o in ipairs(options) do
+    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.rank>pick.rank
+      and matchup.finishFloor(o,t)>=need and matchup.connectChance(o)>=.65
+      and (not better or matchup.connectChance(o)>matchup.connectChance(better)
+        or (matchup.connectChance(o)==matchup.connectChance(better) and o.rank>better.rank)) then better=o end
+  end
+  if better then
+    better.reason=(better.reason or "").." | safer damage margin"
+    return better
+  end
+  return pick
+end
 function matchup.cleanFinish(best,options,t)
   if control.capture or t.duo or not t.enemy or t.enemy<=0 or not t.foe or not t.foe.base
     or not t.foe.base.hp or not t.level or not t.enemyLevel or t.enemyLevel<1

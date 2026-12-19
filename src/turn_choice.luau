@@ -262,6 +262,7 @@ local function choose(d)
           pick=spare
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
+        pick=matchup.checkFinish(pick,options,turn)
         if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
           local proven,high=nil,0
           for _,o in ipairs(options) do
