@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.19
+-- Animemon Auto Battle v8.2.20
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.19"
+  local version="8.2.20"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -3633,16 +3633,25 @@ function matchup.checkFinish(pick,options,t)
   if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture
     or t.raidBossHP or matchup.history.mode=="raid" or not matchup.direct(pick) then return pick end
   local need=t.enemy+.014
-  if matchup.finishFloor(pick,t)>=need then return pick end
-  local better
+  local safe=matchup.finishFloor(pick,t)>=need
+  local chance=matchup.connectChance(pick)
+  if safe and chance>=1 then return pick end
+  local better,high=nil,0
   for _,o in ipairs(options) do
-    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.rank>pick.rank
-      and matchup.finishFloor(o,t)>=need and matchup.connectChance(o)>=.65
-      and (not better or matchup.connectChance(o)>matchup.connectChance(better)
-        or (matchup.connectChance(o)==matchup.connectChance(better) and o.rank>better.rank)) then better=o end
+    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id~=nil
+      and matchup.finishFloor(o,t)>=need then
+      local p=matchup.connectChance(o)
+      -- Never trade a secure priority finish for a slower hit. Retain the
+      -- damage fallback when the current move is unlikely to finish.
+      local precise=p>chance and matchup.priority(o)>=matchup.priority(pick)
+      local stronger=not safe and o.rank>pick.rank and p>=.65
+      if (precise or stronger) and (not better or p>high or (p==high and o.rank>better.rank)) then
+        better,high=o,p
+      end
+    end
   end
   if better then
-    better.reason=(better.reason or "").." | safer damage margin"
+    better.reason=(better.reason or "")..(high>chance and " | more accurate finisher" or " | safer damage margin")
     return better
   end
   return pick
@@ -9811,6 +9820,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
       {"8.2.19","Finishing hits and Trials","Check damage margins before using weaker finishers. Retry stalled text and approach Goto from alternate directions."},
       {"8.2.18","Proven counters","Prefer safe one-hit matchups learned from full-health opponents. Repeated trial order helps identify incoming forms."},
       {"8.2.17","Trial matchups","Use recorded damage, matchup outcomes and repeated opponent order to choose reserves. Account for dodge chances when finishing."},

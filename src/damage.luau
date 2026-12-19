@@ -216,16 +216,25 @@ function matchup.checkFinish(pick,options,t)
   if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture
     or t.raidBossHP or matchup.history.mode=="raid" or not matchup.direct(pick) then return pick end
   local need=t.enemy+.014
-  if matchup.finishFloor(pick,t)>=need then return pick end
-  local better
+  local safe=matchup.finishFloor(pick,t)>=need
+  local chance=matchup.connectChance(pick)
+  if safe and chance>=1 then return pick end
+  local better,high=nil,0
   for _,o in ipairs(options) do
-    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.rank>pick.rank
-      and matchup.finishFloor(o,t)>=need and matchup.connectChance(o)>=.65
-      and (not better or matchup.connectChance(o)>matchup.connectChance(better)
-        or (matchup.connectChance(o)==matchup.connectChance(better) and o.rank>better.rank)) then better=o end
+    if o~=pick and matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id~=nil
+      and matchup.finishFloor(o,t)>=need then
+      local p=matchup.connectChance(o)
+      -- Never trade a secure priority finish for a slower hit. Retain the
+      -- damage fallback when the current move is unlikely to finish.
+      local precise=p>chance and matchup.priority(o)>=matchup.priority(pick)
+      local stronger=not safe and o.rank>pick.rank and p>=.65
+      if (precise or stronger) and (not better or p>high or (p==high and o.rank>better.rank)) then
+        better,high=o,p
+      end
+    end
   end
   if better then
-    better.reason=(better.reason or "").." | safer damage margin"
+    better.reason=(better.reason or "")..(high>chance and " | more accurate finisher" or " | safer damage margin")
     return better
   end
   return pick
