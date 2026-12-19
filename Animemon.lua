@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.20
+-- Animemon Auto Battle v8.2.21
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.20"
+  local version="8.2.21"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -6554,6 +6554,46 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   end
   if not zone then return "Waiting for map" end
   local c=getCanvas()
+  if zone=="sab_estaleiro" then
+    local entities=workspace:FindFirstChild("Entidades3D")
+    local guard=entities and entities:FindFirstChild("SabPacifista")
+    local face=guard and guard:FindFirstChild("HumanoidRootPart")
+    local function coords()
+      local delta=(root.Position-origins[zone])/4
+      return math.floor(delta.X),delta.Z
+    end
+    local x,z=coords()
+    local marker=questMarker()
+    local south=not marker or marker.Position.Z>=root.Position.Z-4
+    if face and south and x>=20 and x<=23 and z>=1 and z<11 then
+      local function safe()
+        return allowed() and onMap(zone) and face.Parent==guard and guard.Parent==entities
+          and not chestBlocked() and not GuiService.MenuIsOpen
+      end
+      local function crossing()
+        local col,row=coords()
+        return safe() and col>=20 and col<=23 and row>=1 and row<11 and face.CFrame.LookVector.X>.85
+      end
+      report("Waiting for Pacifista to look away")
+      local deadline=os.clock()+9
+      local seen=false
+      while safe() and os.clock()<deadline do
+        if face.CFrame.LookVector.X<-.85 then seen=true end
+        if seen and crossing() then
+          task.wait(.18)
+          if crossing() then
+            report("Crossing Grove 46")
+            key(Enum.KeyCode.S,3,crossing,true)
+            local _,after=coords()
+            matchup.history:event("quest_action",{zone=zone,action="pacifista_cross",from=z,to=after})
+            return "Interrupted"
+          end
+        end
+        task.wait(.04)
+      end
+      return "Checking Pacifista direction"
+    end
+  end
   local mirrors=zone=="ponte_ondas" and workspace:FindFirstChild("AA_EspelhosGelo")
   if mirrors and #mirrors:GetChildren()==8 then
     local function safe()
@@ -6602,6 +6642,20 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
   end
   local sx,sz=grid(root.Position)
+  if zone=="sab_estaleiro" and sz>=11 and sz<30 and objective and objective:find("9,332,417,316,440,433,409,300,332,300,339,417,316,433,324,135,285,464,428,300,417,440,409",1,true) then
+    report("Taking resin to Rayleigh")
+    if sz<28 then
+      local reached,why=walk(zone,tile(zone,21,27))
+      if not reached then return why or "Interrupted" end
+    end
+    local function clear() return allowed() and onMap(zone) and not chestBlocked() end
+    if clear() then
+      matchup.history:event("quest_action",{zone=zone,action="coating_dock"})
+      key(Enum.KeyCode.S,1,function() return clear() and (root.Position.Z-origin.Z)/4<29.25 end,true)
+      if clear() and (root.Position.Z-origin.Z)/4>=29 then key(Enum.KeyCode.E,.09,clear) end
+    end
+    return "Interrupted"
+  end
   local dirs={{0,-1,"up",Enum.KeyCode.W},{0,1,"down",Enum.KeyCode.S},{1,0,"right",Enum.KeyCode.D},{-1,0,"left",Enum.KeyCode.A}}
   local best
   local function gateAt(x,z)
@@ -9820,6 +9874,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.21","Grove 46","Auto Quest watches the Pacifista and crosses the causeway while he faces away."},
       {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
       {"8.2.19","Finishing hits and Trials","Check damage margins before using weaker finishers. Retry stalled text and approach Goto from alternate directions."},
       {"8.2.18","Proven counters","Prefer safe one-hit matchups learned from full-health opponents. Repeated trial order helps identify incoming forms."},
