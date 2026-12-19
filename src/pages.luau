@@ -686,6 +686,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.22","Trials and tide puzzle","Retry missed walking inputs on the way to Goto and follow the dojo currents."},
       {"8.2.21","Grove 46","Auto Quest watches the Pacifista and crosses the causeway while he faces away."},
       {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
       {"8.2.19","Finishing hits and Trials","Check damage margins before using weaker finishers. Retry stalled text and approach Goto from alternate directions."},

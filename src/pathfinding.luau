@@ -100,6 +100,7 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
             if mission and mission==control.travelWalk and control.travel and control.travel.hunt
               and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
               and o.id and o.id~="link_portal" then story=true end
+            if mission and mission==control.trialWalk and group=="triggers" and o.id=="htc_chegada" then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -167,6 +168,8 @@ local function walk(name,target,exitKey)
         if not allowed() or not idle() then return false,"Interrupted" end
         local pos=root.Position
         local x,z=tile(pos)
+        local trial=mission and mission==control.trialWalk and control.trials
+        if trial then trial.tile=x..","..z end
         local path=plan(md,x,z,tx,tz,blocked)
         if not path then return false,"No clear route" end
         local riding=LP and LP.Character and LP.Character.FindFirstChild and LP.Character:FindFirstChild("AA_Montaria")
@@ -207,6 +210,15 @@ local function walk(name,target,exitKey)
             if not key(k,math.min(18,math.abs(amount)/9+.4),moving,true) then return false,"Interrupted" end
         elseif not key(k,math.min(.95,math.abs(amount)/16),idle) then return false,"Stopped" end
         if not allowed() or not idle() then return false,"Interrupted" end
+        if trial and (root.Position-pos).Magnitude<.45 and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen then
+            trial.flipInput=not trial.flipInput
+            trial.stalls=(trial.stalls or 0)+1
+            report("No movement / switching from "..(trial.input or "default input"))
+            local function probe()
+                return idle() and (root.Position-pos).Magnitude<math.min(2,math.abs(amount)*.7)
+            end
+            if not key(k,.48,probe,true) or not idle() then return false,"Interrupted" end
+        end
         if (root.Position-pos).Magnitude<.45 then
             if mission and mission==control.patrol then return false,"Path obstructed" end
             bumps=bumps+1

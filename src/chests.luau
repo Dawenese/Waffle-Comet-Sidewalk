@@ -77,6 +77,7 @@ local chestBusy,chestDead,nextScan=false,false,0
 local tried=setmetatable({},{__mode="k"})
 local function passiveScoreboard(x)
     local name=x.Name:lower()
+    if name=="dicareserva" and control.trials then return true end
     local scene=name=="aa_cena" and workspace:FindFirstChild("Mapa3D_hosu") and workspace:FindFirstChild("AA_Missao")
     if not (scene or name=="shinyweekend" or name=="a3corrida" or name:match("placar$") or name:match("scoreboard$") or name:match("questcounter$")) or x.Active then return false end
     for _,item in ipairs(x:GetDescendants()) do

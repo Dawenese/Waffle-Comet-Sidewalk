@@ -140,7 +140,8 @@ do
     if r.entering and os.clock()-r.entering<15 then return true end
     if not workspace:FindFirstChild("Mapa3D_hashira_campo") then control.paintTrials("Go to Hashira training field") return true end
     if control.purchaseHold or visible(choices) or visible(d and d:FindFirstChild("Confirmar")) then return true end
-    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+1.2 control.paintTrials("Retrying Goto approach") return true end
+    r.returnAt=r.returnAt or os.clock()
+    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+1.2 control.paintTrials(r.walkResult or "Checking Goto") return true end
     r.selected=nil r.entering=nil
     r.attempts=r.attempts+1
     local token=epoch
@@ -288,7 +289,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if trial and trial.returnAt and os.clock()-trial.returnAt>15 and os.clock()>=(trial.traceAt or 0) then
     trial.traceAt=os.clock()+30
     local info={trial=trial.target,rank=trial.rank,stage=trial.stage,walk=trial.walkResult,
-      approach=trial.approach,attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
+      tile=trial.tile,input=trial.input,stalls=trial.stalls,approach=trial.approach,attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
       focused=control.focused(),typing=UIS:GetFocusedTextBox()~=nil,settings=GuiService.MenuIsOpen}
     task.defer(function() pcall(matchup.history.event,matchup.history,"trial_return_wait",info) end)
   end

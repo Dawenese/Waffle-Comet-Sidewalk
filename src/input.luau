@@ -141,7 +141,13 @@ function control.press(id,send)
 end
 function control.key(code)
   local dir=({W="DPadUp",A="DPadLeft",S="DPadDown",D="DPadRight"})[code.Name]
-  if dir and control.background() and Enum.KeyCode[dir] then
+  local trial=dir and control.trials
+  local padMode=dir and control.background()
+  if trial and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen then
+    if trial.flipInput then padMode=not padMode end
+    trial.input=padMode and "DPad" or "WASD"
+  end
+  if dir and padMode and Enum.KeyCode[dir] then
     local pad=Enum.KeyCode[dir]
     return control.press(code,function(down) VIM:SendKeyEvent(down,pad,false,game) end)
   end

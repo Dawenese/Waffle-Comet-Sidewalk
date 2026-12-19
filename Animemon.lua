@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.21
+-- Animemon Auto Battle v8.2.22
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.21"
+  local version="8.2.22"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -654,7 +654,13 @@ function control.press(id,send)
 end
 function control.key(code)
   local dir=({W="DPadUp",A="DPadLeft",S="DPadDown",D="DPadRight"})[code.Name]
-  if dir and control.background() and Enum.KeyCode[dir] then
+  local trial=dir and control.trials
+  local padMode=dir and control.background()
+  if trial and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen then
+    if trial.flipInput then padMode=not padMode end
+    trial.input=padMode and "DPad" or "WASD"
+  end
+  if dir and padMode and Enum.KeyCode[dir] then
     local pad=Enum.KeyCode[dir]
     return control.press(code,function(down) VIM:SendKeyEvent(down,pad,false,game) end)
   end
@@ -5329,6 +5335,7 @@ local chestBusy,chestDead,nextScan=false,false,0
 local tried=setmetatable({},{__mode="k"})
 local function passiveScoreboard(x)
     local name=x.Name:lower()
+    if name=="dicareserva" and control.trials then return true end
     local scene=name=="aa_cena" and workspace:FindFirstChild("Mapa3D_hosu") and workspace:FindFirstChild("AA_Missao")
     if not (scene or name=="shinyweekend" or name=="a3corrida" or name:match("placar$") or name:match("scoreboard$") or name:match("questcounter$")) or x.Active then return false end
     for _,item in ipairs(x:GetDescendants()) do
@@ -5550,6 +5557,7 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
             if mission and mission==control.travelWalk and control.travel and control.travel.hunt
               and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
               and o.id and o.id~="link_portal" then story=true end
+            if mission and mission==control.trialWalk and group=="triggers" and o.id=="htc_chegada" then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -5617,6 +5625,8 @@ local function walk(name,target,exitKey)
         if not allowed() or not idle() then return false,"Interrupted" end
         local pos=root.Position
         local x,z=tile(pos)
+        local trial=mission and mission==control.trialWalk and control.trials
+        if trial then trial.tile=x..","..z end
         local path=plan(md,x,z,tx,tz,blocked)
         if not path then return false,"No clear route" end
         local riding=LP and LP.Character and LP.Character.FindFirstChild and LP.Character:FindFirstChild("AA_Montaria")
@@ -5657,6 +5667,15 @@ local function walk(name,target,exitKey)
             if not key(k,math.min(18,math.abs(amount)/9+.4),moving,true) then return false,"Interrupted" end
         elseif not key(k,math.min(.95,math.abs(amount)/16),idle) then return false,"Stopped" end
         if not allowed() or not idle() then return false,"Interrupted" end
+        if trial and (root.Position-pos).Magnitude<.45 and not UIS:GetFocusedTextBox() and not GuiService.MenuIsOpen then
+            trial.flipInput=not trial.flipInput
+            trial.stalls=(trial.stalls or 0)+1
+            report("No movement / switching from "..(trial.input or "default input"))
+            local function probe()
+                return idle() and (root.Position-pos).Magnitude<math.min(2,math.abs(amount)*.7)
+            end
+            if not key(k,.48,probe,true) or not idle() then return false,"Interrupted" end
+        end
         if (root.Position-pos).Magnitude<.45 then
             if mission and mission==control.patrol then return false,"Path obstructed" end
             bumps=bumps+1
@@ -6642,6 +6661,55 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
   end
   local sx,sz=grid(root.Position)
+  if zone=="dojo_gyojin" and objective and objective:find("143,324,428,354,300,433,409,300,151,417,394,300,119,346,378,378,428,300",1,true) then
+    local function clear() return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen end
+    local function move(k,n)
+      local sign=(k=="W" or k=="A") and -1 or 1
+      local function distance()
+        local p=(root.Position-origin)/4
+        return sign*(n-((k=="A" or k=="D") and p.X or p.Z))
+      end
+      local last,at=distance(),os.clock()
+      local function check()
+        local d=distance()
+        if d<last-.08 then last,at=d,os.clock() end
+        return clear() and d>.1 and os.clock()-at<.65
+      end
+      if check() then key(Enum.KeyCode[k],6,check,true) task.wait(.12) end
+      return clear() and math.abs(distance())<.38
+    end
+    local function align(x,z)
+      local p=(root.Position-origin)/4
+      return move(p.X>x and "A" or "D",x) and move(p.Z>z and "W" or "S",z)
+    end
+    local function talk()
+      if key(Enum.KeyCode.W,.09,clear) then key(Enum.KeyCode.E,.1,clear) end
+    end
+    report("Following the dojo tide channels")
+    if sz>=18 and sx<14 then
+      if sz>20 then move("W",19.5)
+      elseif align(13.5,19.5) and not move("D",14.5) and clear() and align(10.5,19.5) then talk() end
+    elseif sx==2 or (sz==15 and sx<17) then
+      if sz<15 then move("S",15.5) else move("D",19.5) end
+    elseif sx>=17 and sz>=15 then
+      if align(19.5,15.5) then move("W",5.5) end
+    elseif sx==19 and sz>=6 then move("W",5.5)
+    elseif sx>=17 and sz<=5 then
+      if move("S",5.5) and align(18.5,5.5) then move("S",7.5) end
+    elseif sx==18 and sz==6 then move("S",7.5)
+    elseif sz==7 and sx>8 then move("A",8.5)
+    elseif sx==8 and sz>=7 and sz<10 then move("S",10.5)
+    elseif sz==10 and sx>=7 and sx<=8 then move("A",6.5)
+    elseif sx>=3 and sx<=6 and sz>=10 and sz<=12 then
+      if align(6.5,12.5) and not move("D",10.5) and clear() and move("W",10.5) and align(4.5,10.5) then move("W",9.5) end
+    elseif sx>=3 and sx<=6 and sz<=5 then
+      if move("A",3.5) and align(3.5,4.5) and not move("A",2.5) and clear() and align(3.5,4.5) then talk() end
+    elseif sz==12 and sx>=7 and sx<10 then move("D",10.5)
+    elseif sx>=10 and sx<=13 and sz>=10 and sz<=12 then
+      if align(11.5,11.5) then talk() end
+    else task.wait(.35) end
+    return "Interrupted"
+  end
   if zone=="sab_estaleiro" and sz>=11 and sz<30 and objective and objective:find("9,332,417,316,440,433,409,300,332,300,339,417,316,433,324,135,285,464,428,300,417,440,409",1,true) then
     report("Taking resin to Rayleigh")
     if sz<28 then
@@ -7152,6 +7220,24 @@ local function handleQuest()
   if not questOn or not enabled or chestBusy or busy or os.clock()<questAt then return false end
   local c=getCanvas()
   local menu=c and c:FindFirstChild("Menu")
+  if c and workspace:FindFirstChild("Mapa3D_dojo_gyojin") then
+    local d=c:FindFirstChild("Dialog")
+    local choice=d and d:FindFirstChild("Escolha")
+    local dia=d and d:FindFirstChild("Dialogo")
+    local box=dia and dia:FindFirstChild("Caixa")
+    local line=visible(box) and letters(box)
+    local lever=line=="192:67,49:94,180:94,180:94,187:94,151:94,485:67,180:94,485:67,62:94,485:67,27:94,309:94"
+    local jinbe=line=="114:67,164:94,1:94,114:94,485:67,218:67,485:67,461:67,127:94,237:94,309:94"
+    if visible(choice) and (lever or jinbe) and not control.purchaseHold then
+      for _,v in ipairs(buttons(choice:FindFirstChild("Menu"))) do
+        if ready(v) and letters(v)=="309:67,53:67,231:67" then
+          questAt=os.clock()+1
+          if control.buttonAction(v) then matchup.history:event("quest_action",{action=lever and "pull_tide_lever" or "challenge_jinbe"}) end
+          return true
+        end
+      end
+    end
+  end
   local resin=menu and menu:FindFirstChild("ResinaMinigame")
   if visible(resin) then
     local field=resin:FindFirstChild("Campo",true)
@@ -9874,6 +9960,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.22","Trials and tide puzzle","Retry missed walking inputs on the way to Goto and follow the dojo currents."},
       {"8.2.21","Grove 46","Auto Quest watches the Pacifista and crosses the causeway while he faces away."},
       {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
       {"8.2.19","Finishing hits and Trials","Check damage margins before using weaker finishers. Retry stalled text and approach Goto from alternate directions."},
@@ -11993,7 +12080,8 @@ do
     if r.entering and os.clock()-r.entering<15 then return true end
     if not workspace:FindFirstChild("Mapa3D_hashira_campo") then control.paintTrials("Go to Hashira training field") return true end
     if control.purchaseHold or visible(choices) or visible(d and d:FindFirstChild("Confirmar")) then return true end
-    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+1.2 control.paintTrials("Retrying Goto approach") return true end
+    r.returnAt=r.returnAt or os.clock()
+    if r.attempts>=4 then r.attempts=0 r.retry=os.clock()+1.2 control.paintTrials(r.walkResult or "Checking Goto") return true end
     r.selected=nil r.entering=nil
     r.attempts=r.attempts+1
     local token=epoch
@@ -12141,7 +12229,7 @@ local loopConn=RunService.Heartbeat:Connect(function()
   if trial and trial.returnAt and os.clock()-trial.returnAt>15 and os.clock()>=(trial.traceAt or 0) then
     trial.traceAt=os.clock()+30
     local info={trial=trial.target,rank=trial.rank,stage=trial.stage,walk=trial.walkResult,
-      approach=trial.approach,attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
+      tile=trial.tile,input=trial.input,stalls=trial.stalls,approach=trial.approach,attempts=trial.attempts,elapsed=math.floor(os.clock()-trial.returnAt),walking=questBusy,
       focused=control.focused(),typing=UIS:GetFocusedTextBox()~=nil,settings=GuiService.MenuIsOpen}
     task.defer(function() pcall(matchup.history.event,matchup.history,"trial_return_wait",info) end)
   end
