@@ -263,14 +263,24 @@ local function choose(d)
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
         pick=matchup.checkFinish(pick,options,turn)
-        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
+        if not sure then pick=matchup.reliableCoverage(pick,options,turn) end
+        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy
+          and not turn.defense and not turn.raidBossHP and matchup.history.mode~="raid" then
           local proven,high=nil,0
           for _,o in ipairs(options) do
             if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id
               and matchup.priority(o)>=matchup.priority(pick) then
               local rate=matchup.history:shotProof(turn.key,turn.foe.name,o.id,turn.enemyLevel)
               local p=rate and rate*matchup.connectChance(o)
-              if p and p>=.80 and (p>high or (p==high and o==pick)) then proven,high=o,p end
+              if p and p>=.80 and o.id~=turn.missed and not o.excluded
+                and not (turn.previous==o.id and turn.dealt and turn.dealt<1) then
+                local save=proven and p==high and matchup.history.mode=="wild"
+                  and matchup.priority(o)==matchup.priority(proven)
+                  and math.min(o.pp,proven.pp)<=3 and math.abs(o.pp-proven.pp)>=4
+                if p>high or (p==high and ((save and o.pp>proven.pp) or (not save and o==pick))) then
+                  proven,high=o,p
+                end
+              end
             end
           end
           if proven and proven~=pick then

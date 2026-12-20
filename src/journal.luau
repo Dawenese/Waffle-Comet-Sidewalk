@@ -1254,7 +1254,8 @@ do
       options[i]={slot=o.slot or i,move=o.id,pp=o.pp,excluded=o.excluded,traitFactor=o.passiveFactor,priority=matchup.priority(o),
         type=m.type,category=m.cat,accuracy=m.acc,power=m.power,factorSource=o.factorSource,unknownGlyphs=o.unknownGlyphs,
         effectiveness=not t.duo and (o.effective or o.factor) or nil,
-        baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
+        hitChance=not t.duo and o.m and matchup.connectChance(o) or nil,
+        selected=t.id~=nil and o.id==t.id,baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
         score=not t.duo and o.rank or nil}
     end
     if t.duo then

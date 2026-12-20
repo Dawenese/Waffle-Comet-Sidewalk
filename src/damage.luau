@@ -30,9 +30,18 @@ function matchup.scanGear(team)
   end
   if next(nextSet) then
     matchup.gear=nextSet matchup.party=party
+    local roster={}
+    for i,key in ipairs(order) do
+      local row=party[key]
+      if row then
+        roster[#roster+1]={name=row.who,level=row.level,cap=row.cap,slot=i,key=key}
+      end
+    end
+    if #roster>0 then control.raidRoster=roster end
     return order
   end
 end
+control.scanRoster=matchup.scanGear
 function matchup.observeGear(text)
   local who,stat=text:match("^thetemplemagicstoneglows%?([%a]+)'s(.-)rose")
   if not who and not text:find("cursedseal",1,true) and not text:find("vizardmask",1,true) and not text:find("zabuza'ssword",1,true) then return end
@@ -211,6 +220,35 @@ function matchup.finishFloor(o,t)
   local estimate=(raw+2)/life*factor*math.min(1,t.defense or 1)
   if t.previous==o.id and t.dealt and t.dealt>0 then estimate=math.min(estimate,t.dealt*.85) end
   return estimate
+end
+-- Resolve close scores only when the safer move preserves the likely turn count.
+function matchup.reliableCoverage(pick,options,t)
+  local h=matchup.history
+  if not pick or not matchup.direct(pick) or pick.previewOnly or pick.m.cat=="sta"
+    or t.duo or t.capture or control.capture or t.noisy or t.raidBossHP or h.mode=="raid"
+    or not t.enemy or t.enemy<=0 or not t.foe or not t.key or not t.enemyLevel
+    or not pick.effective or pick.effective>=1 then return pick end
+  local chance=matchup.connectChance(pick)
+  if chance>=1 or chance<=0 then return pick end
+  local need=t.enemy+.014
+  local safe=matchup.finishFloor(pick,t)>=need
+  local best,high=pick,chance
+  for _,o in ipairs(options) do
+    if o~=pick and matchup.direct(o) and o.id and not o.previewOnly and not o.excluded
+      and o.m.cat~="sta" and o.effective>=1 and o.rank>=pick.rank*.97
+      and matchup.priority(o)>=matchup.priority(pick) and t.missed~=o.id then
+      local p=matchup.connectChance(o)
+      local enough=matchup.finishFloor(o,t)>=need
+      local previous=t.previous==o.id and t.dealt and t.dealt<t.enemy
+      local close=p>0 and o.rank/p>=.91*pick.rank/chance
+      if not previous and (enough or (not safe and close and t.enemy==1))
+        and (p>high or (p==high and best~=pick and o.rank>best.rank)) then
+        best,high=o,p
+      end
+    end
+  end
+  if best~=pick then best.reason=(best.reason or "").." | more accurate coverage" end
+  return best
 end
 function matchup.checkFinish(pick,options,t)
   if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture

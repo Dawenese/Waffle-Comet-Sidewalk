@@ -61,7 +61,8 @@ do
   end
   local function readPanel(panel,boss)
     local t={expected=boss}
-    local wanted=boss=="Itachi" and luffy or rim
+    local pick=control.raidPick
+    local wanted=pick and pick.name or (boss=="Itachi" and "luffy" or "rimuru")
     for _,v in ipairs(panel:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) then
         local b=v:FindFirstAncestorWhichIsA("GuiButton")
@@ -77,19 +78,38 @@ do
             for _,r in ipairs(control.raids) do if name==r.name:lower() then t.boss=r.name end end
           elseif sig=="53:67,1:67,231:67,309:67" then t.easy=b
           elseif sig=="92:67,1:67,218:67,40:67" then t.hard=b
-          elseif sig==wanted then
+          elseif battleName(sig)==wanted then
             if b and b.Name:match("^Card_") then t.card=b
             elseif v.Parent.Parent.Name=="Escolhido" then t.selected=true end
           elseif sig=="27:67,92:67,179:67,179:67,231:67,53:67" then t.choose=b
           elseif sig=="218:67,461:67,164:94,127:94,1:67,1:94,164:94,498:67,14:94,1:94" then t.picker=true end
         elseif v.Parent.Name=="TextoPixel" then
           local s=word(v,setmetatable({},{__index=function() return "?" end})) or ""
-          if s:match("^yours") then t.hero=s:match("^yours.rimurulv") and "rimuru" or s:match("^yours.luffylv") and "luffy" or "other"
+          if s:match("^yours") then t.hero=s:match("^yours[^%a]*(%a+)lv") or (s:find(wanted.."lv",1,true) and wanted) or "other"
           elseif s=="notready" then t.waiting=true
           elseif s=="leader" then t.leader=true
           elseif s=="solo" or s=="begin" or s=="chooseanimon" then t[s]=b end
         end
       end
+    end
+    if pick and t.picker then
+      local detail=panel:FindFirstChild("Escolhido",true)
+      if detail and t.selected then
+        local lv,_,cap=matchup.stats(detail)
+        if (lv and lv~=pick.level) or (cap and cap~=pick.cap) then t.selected=false end
+      end
+      t.card=nil
+      for _,card in ipairs(panel:GetDescendants()) do
+        if card.Name:match("^Card_%d+$") and visible(card) then
+          local lv,hp,cap=matchup.stats(card)
+          if lv==pick.level and cap==pick.cap then
+            for _,v in ipairs(card:GetDescendants()) do
+              if v.Name=="Miolo" and battleName(letters(v))==wanted then t.card=card end
+            end
+          end
+        end
+      end
+      if not t.card then t.selected=false end
     end
     local function blue(b)
       local face=b and b:FindFirstChild("Corpo")
@@ -104,7 +124,7 @@ do
   end
   function control.riftChoice(t)
     local boss=t.expected or t.boss
-    local hero=boss=="Itachi" and "Luffy" or "Rimuru"
+    local hero=control.raidPick and control.raidPick.name or (boss=="Itachi" and "Luffy" or "Rimuru")
     if (boss=="Yoriichi" or boss=="Kokushibo") and control.riftMode~="Hard" then return nil,"Hard only" end
     if boss=="Itachi" and control.riftMode~="Easy" then return nil,"Itachi requires Easy" end
     if t.picker then
@@ -196,7 +216,7 @@ do
     elseif not r.boss or zoneBoss()~=r.boss then
       show("Stand at the selected raid rift") return true
     elseif visible(party) then
-      if r.selecting then
+      if r.selecting or party:FindFirstChild('Escolhido',true) then
         local t=readPanel(party,r.boss)
         b,note=control.riftChoice(t)
         if not t.picker then b=nil note="Waiting for raid picker" end
@@ -204,7 +224,7 @@ do
     elseif visible(lobby) then
       local t=readPanel(lobby,r.boss)
       solo=t.solo~=nil
-      t.confirmed=r.confirmed and os.clock()-r.confirmed<120
+      t.confirmed=t.hero==(control.raidPick and control.raidPick.name or (r.boss=="Itachi" and "luffy" or "rimuru"))
       b,note,starting=control.riftChoice(t)
       r.selecting=b~=nil and b==t.chooseanimon
     else
@@ -237,13 +257,18 @@ do
     local now=os.clock()
     r.retry=now+control.riftDelay(starting,note)
     r.at=now+.24
-    if note=="Confirm Rimuru" or note=="Confirm Luffy" then r.confirmed=os.clock() end
+    if note:match("^Confirm ") then r.confirmed=os.clock() end
     if note=="Choose raid hero" then r.confirmed=nil end
     if starting then
       r.launch={at=now,solo=solo,level=control.riftMode}
       r.at=now+4
     end
     log(note)
+    if note=="Choose raid hero" and r.tries%2==0 and not covered and not control.pointerBusy() and control.focused() and not control.background() then
+      VIM:SendMouseButtonEvent(p.X,p.Y,0,true,game,0)
+      task.delay(.07,function() VIM:SendMouseButtonEvent(p.X,p.Y,0,false,game,0) end)
+      return true
+    end
     if not covered and not control.movePointer(p.X,p.Y,b) then return false end
     local up=control.mouse(p.X,p.Y,false,nil,b,covered)
     task.delay(.08,up)

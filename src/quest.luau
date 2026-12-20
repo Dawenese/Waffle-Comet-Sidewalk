@@ -190,6 +190,16 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
   end
   local sx,sz=grid(root.Position)
+  -- The south bridge opens after Jinbe. Static routes still exclude the canal.
+  if zone=="dojo_gyojin" and dest=="fish-manisland" and sx==12 and sz>=12 and sz<=22 then
+    report("Crossing the dojo bridge to Fish-Man Island")
+    local function clear()
+      return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+        and select(1,destination(getCanvas()))==dest
+    end
+    key(Enum.KeyCode.S,3.5,clear,true)
+    return onMap(zone) and "Checking dojo exit" or "Entered Fish-Man Island"
+  end
   if zone=="dojo_gyojin" and objective and objective:find("143,324,428,354,300,433,409,300,151,417,394,300,119,346,378,378,428,300",1,true) then
     local function clear() return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen end
     local function move(k,n)
@@ -279,6 +289,8 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       end
     end
     if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    -- Cutscene actors still occupy the three approach cells in MapData.
+    if zone=="ryugu_trono" and link and link.to=="ryugu" and az==16 and sz<16 then az=15 end
     local path=plan(md,sx,sz,ax,az,{})
     if path then
       local side=ax..","..az
@@ -353,6 +365,32 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if zone=="route01" and dest=="wisteriavillage" then hops.glicinias=0 end
   -- After a return to town, the U.S.J. trip requires the school bus.
   local transfer
+  if (zone=="noah" or not marker) and objective=="17,428,417,308,386,433,409,300,103,324,285,409,568,339,293,409,285,417,316,339,386,300,402,324,332,300,417,433,402,285,428,428,339,508" then
+    if zone=="noah" and sz>8 then
+      report("Climbing Noah's chains")
+      local reached,why=walk(zone,tile(zone,12,9),Enum.KeyCode.W)
+      if not reached then return why or "Interrupted" end
+      key(Enum.KeyCode.W,.6,function()
+        return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+      end)
+      return "Checking Noah's deck"
+    elseif zone=="gyojin" or zone=="mar_floresta" then
+      return "Noah timed out / waiting for climb restart"
+    end
+  end
+  -- The palace rescue has no next-map label or marker.
+  if not marker and objective=="151,300,428,428,71,417,316,386,300,285,433,433,409,300,409,417,394,300,324,346,433,433,409,285,433,433,409,300,448,332,417,316,293,300,339,285,332,300,402,332,300,300,499" then
+    local nextZone=({ryugu_trono="ryugu",ryugu="ryugu_oeste",ryugu_oeste="ryugu_tunel",ryugu_tunel="gyo_int_coral",gyo_int_coral="gyojin",gyojin="mar_floresta"})[zone]
+    if nextZone then hops={[nextZone]=0}
+    elseif zone=="mar_floresta" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="jinbe_floresta" then
+          transfer="Jinbe" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+        end
+      end
+    end
+  end
   if objective=="119,417,293,421,464,324,346,332,448,285,332,433,316,300,332,285,433,119,332,324,402,499,57,285,316,285,568,339,428,285,386,499" then
     if zone=="quarto" then hops.casa=0
     elseif zone=="casa" then hops.akari=0
@@ -427,6 +465,16 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
         for _,dir in ipairs(dirs) do
           if dir[3]==link.dir then
             local marked=mx==link.x and mz==link.y
+            -- A wide exit may have a guard zone on the marked lane.
+            if marker and mx and mz and list==md.exits and not marked
+              and math.abs(mx-link.x)+math.abs(mz-link.y)==1
+              and (mx-link.x)*dir[1]+(mz-link.y)*dir[2]==0 then
+              for _,lane in ipairs(list) do
+                if lane.x==mx and lane.y==mz and lane.dir==link.dir and lane.to==link.to then
+                  marked=true break
+                end
+              end
+            end
             -- A tracker can indicate the walkable landing directly before a doorway.
             if marker and not marked and mx==link.x-dir[1] and mz==link.y-dir[2] then
               local occupied=false

@@ -100,7 +100,10 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
             if mission and mission==control.travelWalk and control.travel and control.travel.hunt
               and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
               and o.id and o.id~="link_portal" then story=true end
-            if mission and mission==control.trialWalk and group=="triggers" and o.id=="htc_chegada" then story=true end
+            if mission and (mission==control.trialWalk or (mission==control.travelWalk and md.name=="hashira_campo" and allowTrainers)) and group=="triggers" and o.id=="htc_chegada" then story=true end
+            if mission and mission==control.storyRoute and group=="triggers" and allowTrainers and (
+              (md.name=="ryugu_trono" and o.id=="gz:carcereiro_trono")
+              or (md.name=="ryugu_oeste" and o.id=="gz:pirata_oeste" and gx==10)) then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end

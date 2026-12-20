@@ -44,6 +44,22 @@ local function readSlot(b)
   for _,v in ipairs(b:GetDescendants()) do
     if v.Name=="Miolo" and visible(v) then
       local key=word(v) or largeMove(v)
+      if key and byName[key]==false then
+        local cap=slotPP(b)
+        if cap then
+          local match
+          for candidate,label in pairs(names) do
+            if label:lower():gsub("%s","")==key and Moves[candidate].pp==cap then
+              if match then return nil,false end
+              match=candidate
+            end
+          end
+          if match then
+            if id and id~=match then return nil,false end
+            id=match
+          end
+        end
+      end
       if key=="sandattack" and byName[key]==false then
         local pp=slotPP(b)
         if pp==20 then id="areia_nos_olhos" elseif pp==15 then id="areia_olhos" end
@@ -83,6 +99,10 @@ local function advise(ids)
   end
   if offer=="concasse" and slots.sky_walk and (slots.collier or slots.party_table_kick_course) then
     return suggest(slots.collier and "collier" or "party_table_kick_course","Sky Walk into Concasse gives +10% power. Use it within two actions. Keep Mouton Shot for Fighter damage.")
+  end
+  if offer=="rim_relampago_rasgante" and slots.rim_lanca_trovao and slots.rim_faisca_trovao
+    and slots.rim_jato_agua and slots.rim_pulso_magico then
+    return suggest("rim_lanca_trovao","110 power at the same accuracy and PP. Keep the accurate Electric attack and Water and Fairy coverage.")
   end
   -- Compare complete four-move sets, retaining useful coverage and fast attacks.
   local function setScore(change)

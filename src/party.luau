@@ -584,6 +584,9 @@ local function pickReserve(c,team)
   if target==send and matchup.history.active then
     matchup.history.switchTo=chosenId
     matchup.history:event(rescue and rescue.trainer and "trainer_switch_attempt" or rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name,identity=chosenId,
+        fromHero=rescue and rescue.id,switchReason=rescue and (rescue.trainer and "trainer" or rescue.catch and "capture"
+          or rescue.blocked and "blocked" or rescue.spent and "out_of_pp" or rescue.resisted and "resisted"
+          or rescue.defensive and "predicted_ko" or "low_hp") or "fainted",
         level=chosenLevel,hp=high,enemyLevel=foeLevel,activeScore=rescue and rescue.score,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
   end
   if target==send and rescue and rescue.trainer then

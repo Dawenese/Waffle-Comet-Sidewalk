@@ -548,6 +548,21 @@ function control.runFarm()
       control.beginHunt(true,skip)
       return
     end
+    if ok and control.farmSpot and not control.hunt and not control.travel and not control.capture
+      and not matchup.history.active and not chestBlocked() and (msg=="Farm paused: map changed"
+      or msg=="Farm paused: left grass strip" or msg=="Farm paused: stand on a safe grass strip") then
+      local spot=control.farmSpot
+      if os.clock()-(spot.recoveryAt or -100)>60 then spot.recoveries=0 end
+      if (spot.recoveries or 0)<3 then
+        spot.recoveryAt=os.clock()
+        spot.recoveries=(spot.recoveries or 0)+1
+        log("Replanning farm / "..spot.label.." / "..msg)
+        control.startTravel({id=spot.id,title=spot.label,n=spot.n,farmSpot=spot})
+        control.travel.farmSpot=spot
+        control.farmButton.Text="Cancel trip  [F6]"
+        return
+      end
+    end
     if not ok or msg then
       enable(false)
       local reason=ok and msg or "Farm route error"

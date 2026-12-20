@@ -686,6 +686,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.23","Battle and travel","Improved move accuracy, PP use and learning. Choose a raid hero, recover farm routes and follow new Fish-Man Island paths."},
       {"8.2.22","Trials and tide puzzle","Retry missed walking inputs on the way to Goto and follow the dojo currents."},
       {"8.2.21","Grove 46","Auto Quest watches the Pacifista and crosses the causeway while he faces away."},
       {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
@@ -951,7 +952,43 @@ do
         prefs.boss=control.raidTarget.name prefs.level=level control.riftMode=level control.paintRaidPage() control.raidPaint()
       end)
     end
-    local hero=put("Raids",label(body,"RaidHero",14,259,340,23,"",14,ink,bold))
+    local hero=put("Raids",button(body,"RaidHero",14,256,340,30,"",rail))
+    hero.MouseButton1Click:Connect(function()
+      if control.rift or control.readingRoster then return end
+      local function choose()
+        local rows={}
+        for _,v in ipairs(control.raidRoster or {}) do
+          rows[#rows+1]={v.slot.."   "..v.name.."   Lv "..v.level.."   /   "..v.cap.." HP",v,control.raidPick and v.key==control.raidPick.key}
+        end
+        if #rows==0 then show("Open Menu > Team to read raid heroes") return end
+        dropdown(hero,rows,function(v) control.raidPick=v control.paintRaidPage() end)
+      end
+      local c=getCanvas()
+      local m=c and c:FindFirstChild("Menu")
+      if not m or enabled or visible(m:FindFirstChild("Equipe")) or visible(m:FindFirstChild("RaidScreen")) then choose() return end
+      control.readingRoster=true
+      task.spawn(function()
+        pcall(function()
+          local touch=c:FindFirstChild("Touch")
+          local open=touch and touch:FindFirstChild("Toque")
+          if not open or chestBlocked() or not control.buttonAction(open:FindFirstChild("Menu")) then return end
+          task.wait(.35)
+          local start=m:FindFirstChild("MenuStart")
+          if not visible(start) or not control.buttonAction(start:FindFirstChild("Op_party",true)) then return end
+          task.wait(.6)
+          local e=m:FindFirstChild("Equipe")
+          if visible(e) then
+            if control.scanRoster then control.scanRoster(e) end
+            control.buttonAction(e:FindFirstChild("Fechar",true))
+            task.wait(.3)
+            local root=m:FindFirstChild("MenuStart")
+            if visible(root) then control.buttonAction(root:FindFirstChild("Op_close",true)) end
+          end
+        end)
+        control.readingRoster=nil
+        if alive and prefs.page=="Raids" then choose() end
+      end)
+    end)
     local hint=put("Raids",label(body,"RaidTip",14,284,340,38,"",12,muted))
     hint.TextWrapped=true
     control.riftButton=put("Raids",button(body,"AutoRaid",14,327,340,44,"Walk & start raid",rail))
@@ -967,7 +1004,7 @@ do
         b.Text=r[k] and k or k.." unavailable"
         if not r[k] then b.TextColor3=muted end
       end
-      hero.Text=r.area.."   /   "..r.hero.."   /   "..control.riftMode
+      hero.Text="Hero   /   "..(control.raidPick and (control.raidPick.name.."  Lv "..control.raidPick.level) or "Select from team").."      v"
       local moving=control.travel and control.travel.raid
       hint.Text=moving and "Walking to "..r.name.."  /  F8 stops travel" or control.rift and (enabled and "Repeat active   /   Free rewards only   /   F8 pauses" or "Paused   /   F8 resumes the raid loop") or "Walk to the portal, choose your hero and repeat."
       local b=control.riftButton
@@ -979,6 +1016,7 @@ do
     control.riftButton.MouseButton1Click:Connect(function()
       if control.travel and control.travel.raid then control.stopTravel("Raid travel cancelled") return end
       if control.rift then control.setRift(false) return end
+      if not control.raidPick then show("Select a raid hero first") return end
       control.startRaidTrip()
     end)
   end

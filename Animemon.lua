@@ -1,4 +1,4 @@
--- Animemon Auto Battle v8.2.22
+-- Animemon Auto Battle v8.2.23
 -- Home shows/hides the panel. F8 starts/stops. Always starts stopped.
 local function score(m, factor)
   if not m or m.cat=="sta" or not tonumber(m.power) or tonumber(m.power)<=0 then return nil end
@@ -161,7 +161,7 @@ box(header,"Brand",29,23,4,20,mint)
 box(header,"Brand",36,17,4,26,mint)
 label(header,"Title",54,9,210,26,"Auto Battle",20,ink,bold)
 do
-  local version="8.2.22"
+  local version="8.2.23"
   local subtitle=label(header,"Subtitle",54,34,158,18,"ANIMEMON    /    v"..version,12,muted,Enum.Font.Code)
   if header.SetAttribute then header:SetAttribute("Build",version) end
   local function checkVersion()
@@ -815,6 +815,22 @@ local function readSlot(b)
   for _,v in ipairs(b:GetDescendants()) do
     if v.Name=="Miolo" and visible(v) then
       local key=word(v) or largeMove(v)
+      if key and byName[key]==false then
+        local cap=slotPP(b)
+        if cap then
+          local match
+          for candidate,label in pairs(names) do
+            if label:lower():gsub("%s","")==key and Moves[candidate].pp==cap then
+              if match then return nil,false end
+              match=candidate
+            end
+          end
+          if match then
+            if id and id~=match then return nil,false end
+            id=match
+          end
+        end
+      end
       if key=="sandattack" and byName[key]==false then
         local pp=slotPP(b)
         if pp==20 then id="areia_nos_olhos" elseif pp==15 then id="areia_olhos" end
@@ -854,6 +870,10 @@ local function advise(ids)
   end
   if offer=="concasse" and slots.sky_walk and (slots.collier or slots.party_table_kick_course) then
     return suggest(slots.collier and "collier" or "party_table_kick_course","Sky Walk into Concasse gives +10% power. Use it within two actions. Keep Mouton Shot for Fighter damage.")
+  end
+  if offer=="rim_relampago_rasgante" and slots.rim_lanca_trovao and slots.rim_faisca_trovao
+    and slots.rim_jato_agua and slots.rim_pulso_magico then
+    return suggest("rim_lanca_trovao","110 power at the same accuracy and PP. Keep the accurate Electric attack and Water and Fairy coverage.")
   end
   -- Compare complete four-move sets, retaining useful coverage and fast attacks.
   local function setScore(change)
@@ -3189,7 +3209,8 @@ do
       options[i]={slot=o.slot or i,move=o.id,pp=o.pp,excluded=o.excluded,traitFactor=o.passiveFactor,priority=matchup.priority(o),
         type=m.type,category=m.cat,accuracy=m.acc,power=m.power,factorSource=o.factorSource,unknownGlyphs=o.unknownGlyphs,
         effectiveness=not t.duo and (o.effective or o.factor) or nil,
-        baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
+        hitChance=not t.duo and o.m and matchup.connectChance(o) or nil,
+        selected=t.id~=nil and o.id==t.id,baseScore=not t.duo and o.baseRank or nil,reason=not t.duo and o.reason or nil,
         score=not t.duo and o.rank or nil}
     end
     if t.duo then
@@ -3453,9 +3474,18 @@ function matchup.scanGear(team)
   end
   if next(nextSet) then
     matchup.gear=nextSet matchup.party=party
+    local roster={}
+    for i,key in ipairs(order) do
+      local row=party[key]
+      if row then
+        roster[#roster+1]={name=row.who,level=row.level,cap=row.cap,slot=i,key=key}
+      end
+    end
+    if #roster>0 then control.raidRoster=roster end
     return order
   end
 end
+control.scanRoster=matchup.scanGear
 function matchup.observeGear(text)
   local who,stat=text:match("^thetemplemagicstoneglows%?([%a]+)'s(.-)rose")
   if not who and not text:find("cursedseal",1,true) and not text:find("vizardmask",1,true) and not text:find("zabuza'ssword",1,true) then return end
@@ -3634,6 +3664,35 @@ function matchup.finishFloor(o,t)
   local estimate=(raw+2)/life*factor*math.min(1,t.defense or 1)
   if t.previous==o.id and t.dealt and t.dealt>0 then estimate=math.min(estimate,t.dealt*.85) end
   return estimate
+end
+-- Resolve close scores only when the safer move preserves the likely turn count.
+function matchup.reliableCoverage(pick,options,t)
+  local h=matchup.history
+  if not pick or not matchup.direct(pick) or pick.previewOnly or pick.m.cat=="sta"
+    or t.duo or t.capture or control.capture or t.noisy or t.raidBossHP or h.mode=="raid"
+    or not t.enemy or t.enemy<=0 or not t.foe or not t.key or not t.enemyLevel
+    or not pick.effective or pick.effective>=1 then return pick end
+  local chance=matchup.connectChance(pick)
+  if chance>=1 or chance<=0 then return pick end
+  local need=t.enemy+.014
+  local safe=matchup.finishFloor(pick,t)>=need
+  local best,high=pick,chance
+  for _,o in ipairs(options) do
+    if o~=pick and matchup.direct(o) and o.id and not o.previewOnly and not o.excluded
+      and o.m.cat~="sta" and o.effective>=1 and o.rank>=pick.rank*.97
+      and matchup.priority(o)>=matchup.priority(pick) and t.missed~=o.id then
+      local p=matchup.connectChance(o)
+      local enough=matchup.finishFloor(o,t)>=need
+      local previous=t.previous==o.id and t.dealt and t.dealt<t.enemy
+      local close=p>0 and o.rank/p>=.91*pick.rank/chance
+      if not previous and (enough or (not safe and close and t.enemy==1))
+        and (p>high or (p==high and best~=pick and o.rank>best.rank)) then
+        best,high=o,p
+      end
+    end
+  end
+  if best~=pick then best.reason=(best.reason or "").." | more accurate coverage" end
+  return best
 end
 function matchup.checkFinish(pick,options,t)
   if not pick or not t.enemy or t.enemy>=1 or t.enemy<=0 or t.duo or t.capture or control.capture
@@ -5005,14 +5064,24 @@ local function choose(d)
         end
         if turn.trial and not sure then pick=matchup.trialMove(pick,options,turn) end
         pick=matchup.checkFinish(pick,options,turn)
-        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy then
+        if not sure then pick=matchup.reliableCoverage(pick,options,turn) end
+        if pick and turn.enemy==1 and turn.foe and turn.key and not control.capture and not sure and not turn.noisy
+          and not turn.defense and not turn.raidBossHP and matchup.history.mode~="raid" then
           local proven,high=nil,0
           for _,o in ipairs(options) do
             if matchup.direct(o) and not o.previewOnly and o.m.cat~="sta" and o.id
               and matchup.priority(o)>=matchup.priority(pick) then
               local rate=matchup.history:shotProof(turn.key,turn.foe.name,o.id,turn.enemyLevel)
               local p=rate and rate*matchup.connectChance(o)
-              if p and p>=.80 and (p>high or (p==high and o==pick)) then proven,high=o,p end
+              if p and p>=.80 and o.id~=turn.missed and not o.excluded
+                and not (turn.previous==o.id and turn.dealt and turn.dealt<1) then
+                local save=proven and p==high and matchup.history.mode=="wild"
+                  and matchup.priority(o)==matchup.priority(proven)
+                  and math.min(o.pp,proven.pp)<=3 and math.abs(o.pp-proven.pp)>=4
+                if p>high or (p==high and ((save and o.pp>proven.pp) or (not save and o==pick))) then
+                  proven,high=o,p
+                end
+              end
             end
           end
           if proven and proven~=pick then
@@ -5557,7 +5626,10 @@ local function plan(md,sx,sz,gx,gz,blocked,allowTrainers,allowGrass)
             if mission and mission==control.travelWalk and control.travel and control.travel.hunt
               and allowTrainers and allowGrass and (group=="triggers" or group=="npcs")
               and o.id and o.id~="link_portal" then story=true end
-            if mission and mission==control.trialWalk and group=="triggers" and o.id=="htc_chegada" then story=true end
+            if mission and (mission==control.trialWalk or (mission==control.travelWalk and md.name=="hashira_campo" and allowTrainers)) and group=="triggers" and o.id=="htc_chegada" then story=true end
+            if mission and mission==control.storyRoute and group=="triggers" and allowTrainers and (
+              (md.name=="ryugu_trono" and o.id=="gz:carcereiro_trono")
+              or (md.name=="ryugu_oeste" and o.id=="gz:pirata_oeste" and gx==10)) then story=true end
             if not story and o.x and o.y and not (mission and mission~=control.patrol and md.name=="cor_minas" and o.id=="cor2_final") and not (o.id=="cor2_queda" and bridges[index(o.x,o.y)]) and not (mission and mission~=control.patrol and group=="triggers" and (tostring(o.id):sub(1,3)=="tr:" or (allowTrainers and (o.id=="mata_pixie" or o.id=="mata_ren")))) then ban[index(o.x,o.y)]=true end
         end
     end
@@ -6449,6 +6521,9 @@ local function pickReserve(c,team)
   if target==send and matchup.history.active then
     matchup.history.switchTo=chosenId
     matchup.history:event(rescue and rescue.trainer and "trainer_switch_attempt" or rescue and rescue.catch and "capture_switch_attempt" or rescue and "emergency_switch_attempt" or "forced_replacement",{hero=name,identity=chosenId,
+        fromHero=rescue and rescue.id,switchReason=rescue and (rescue.trainer and "trainer" or rescue.catch and "capture"
+          or rescue.blocked and "blocked" or rescue.spent and "out_of_pp" or rescue.resisted and "resisted"
+          or rescue.defensive and "predicted_ko" or "low_hp") or "fainted",
         level=chosenLevel,hp=high,enemyLevel=foeLevel,activeScore=rescue and rescue.score,foe=foe and foe.name,score=merit,reason=why,ratings=ratings})
   end
   if target==send and rescue and rescue.trainer then
@@ -6661,6 +6736,16 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
     return math.floor((pos.X-origin.X)/4),math.floor((pos.Z-origin.Z)/4)
   end
   local sx,sz=grid(root.Position)
+  -- The south bridge opens after Jinbe. Static routes still exclude the canal.
+  if zone=="dojo_gyojin" and dest=="fish-manisland" and sx==12 and sz>=12 and sz<=22 then
+    report("Crossing the dojo bridge to Fish-Man Island")
+    local function clear()
+      return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+        and select(1,destination(getCanvas()))==dest
+    end
+    key(Enum.KeyCode.S,3.5,clear,true)
+    return onMap(zone) and "Checking dojo exit" or "Entered Fish-Man Island"
+  end
   if zone=="dojo_gyojin" and objective and objective:find("143,324,428,354,300,433,409,300,151,417,394,300,119,346,378,378,428,300",1,true) then
     local function clear() return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen end
     local function move(k,n)
@@ -6750,6 +6835,8 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
       end
     end
     if ax<0 or ax>=md.w or az<0 or az>=md.h then return end
+    -- Cutscene actors still occupy the three approach cells in MapData.
+    if zone=="ryugu_trono" and link and link.to=="ryugu" and az==16 and sz<16 then az=15 end
     local path=plan(md,sx,sz,ax,az,{})
     if path then
       local side=ax..","..az
@@ -6824,6 +6911,32 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
   if zone=="route01" and dest=="wisteriavillage" then hops.glicinias=0 end
   -- After a return to town, the U.S.J. trip requires the school bus.
   local transfer
+  if (zone=="noah" or not marker) and objective=="17,428,417,308,386,433,409,300,103,324,285,409,568,339,293,409,285,417,316,339,386,300,402,324,332,300,417,433,402,285,428,428,339,508" then
+    if zone=="noah" and sz>8 then
+      report("Climbing Noah's chains")
+      local reached,why=walk(zone,tile(zone,12,9),Enum.KeyCode.W)
+      if not reached then return why or "Interrupted" end
+      key(Enum.KeyCode.W,.6,function()
+        return allowed() and onMap(zone) and not chestBlocked() and not GuiService.MenuIsOpen
+      end)
+      return "Checking Noah's deck"
+    elseif zone=="gyojin" or zone=="mar_floresta" then
+      return "Noah timed out / waiting for climb restart"
+    end
+  end
+  -- The palace rescue has no next-map label or marker.
+  if not marker and objective=="151,300,428,428,71,417,316,386,300,285,433,433,409,300,409,417,394,300,324,346,433,433,409,285,433,433,409,300,448,332,417,316,293,300,339,285,332,300,402,332,300,300,499" then
+    local nextZone=({ryugu_trono="ryugu",ryugu="ryugu_oeste",ryugu_oeste="ryugu_tunel",ryugu_tunel="gyo_int_coral",gyo_int_coral="gyojin",gyojin="mar_floresta"})[zone]
+    if nextZone then hops={[nextZone]=0}
+    elseif zone=="mar_floresta" then
+      for _,npc in ipairs(md.npcs or {}) do
+        if npc.id=="jinbe_floresta" then
+          transfer="Jinbe" mx,mz=npc.x,npc.y
+          for _,dir in ipairs(dirs) do consider(mx,mz,dir,nil,dir[3]=="up" and 0 or 100) end
+        end
+      end
+    end
+  end
   if objective=="119,417,293,421,464,324,346,332,448,285,332,433,316,300,332,285,433,119,332,324,402,499,57,285,316,285,568,339,428,285,386,499" then
     if zone=="quarto" then hops.casa=0
     elseif zone=="casa" then hops.akari=0
@@ -6898,6 +7011,16 @@ local function routeQuest(allowed,report,maps,origins,root,onMap,plan,walk,tile,
         for _,dir in ipairs(dirs) do
           if dir[3]==link.dir then
             local marked=mx==link.x and mz==link.y
+            -- A wide exit may have a guard zone on the marked lane.
+            if marker and mx and mz and list==md.exits and not marked
+              and math.abs(mx-link.x)+math.abs(mz-link.y)==1
+              and (mx-link.x)*dir[1]+(mz-link.y)*dir[2]==0 then
+              for _,lane in ipairs(list) do
+                if lane.x==mx and lane.y==mz and lane.dir==link.dir and lane.to==link.to then
+                  marked=true break
+                end
+              end
+            end
             -- A tracker can indicate the walkable landing directly before a doorway.
             if marker and not marked and mx==link.x-dir[1] and mz==link.y-dir[2] then
               local occupied=false
@@ -9960,6 +10083,7 @@ do
       link.MouseButton1Click:Connect(function() tab(page) end)
     end
     local notes={
+      {"8.2.23","Battle and travel","Improved move accuracy, PP use and learning. Choose a raid hero, recover farm routes and follow new Fish-Man Island paths."},
       {"8.2.22","Trials and tide puzzle","Retry missed walking inputs on the way to Goto and follow the dojo currents."},
       {"8.2.21","Grove 46","Auto Quest watches the Pacifista and crosses the causeway while he faces away."},
       {"8.2.20","Accurate finishers","Compare hit chances across moves that can finish safely. Keep priority when the existing attack already covers the remaining HP."},
@@ -10225,7 +10349,43 @@ do
         prefs.boss=control.raidTarget.name prefs.level=level control.riftMode=level control.paintRaidPage() control.raidPaint()
       end)
     end
-    local hero=put("Raids",label(body,"RaidHero",14,259,340,23,"",14,ink,bold))
+    local hero=put("Raids",button(body,"RaidHero",14,256,340,30,"",rail))
+    hero.MouseButton1Click:Connect(function()
+      if control.rift or control.readingRoster then return end
+      local function choose()
+        local rows={}
+        for _,v in ipairs(control.raidRoster or {}) do
+          rows[#rows+1]={v.slot.."   "..v.name.."   Lv "..v.level.."   /   "..v.cap.." HP",v,control.raidPick and v.key==control.raidPick.key}
+        end
+        if #rows==0 then show("Open Menu > Team to read raid heroes") return end
+        dropdown(hero,rows,function(v) control.raidPick=v control.paintRaidPage() end)
+      end
+      local c=getCanvas()
+      local m=c and c:FindFirstChild("Menu")
+      if not m or enabled or visible(m:FindFirstChild("Equipe")) or visible(m:FindFirstChild("RaidScreen")) then choose() return end
+      control.readingRoster=true
+      task.spawn(function()
+        pcall(function()
+          local touch=c:FindFirstChild("Touch")
+          local open=touch and touch:FindFirstChild("Toque")
+          if not open or chestBlocked() or not control.buttonAction(open:FindFirstChild("Menu")) then return end
+          task.wait(.35)
+          local start=m:FindFirstChild("MenuStart")
+          if not visible(start) or not control.buttonAction(start:FindFirstChild("Op_party",true)) then return end
+          task.wait(.6)
+          local e=m:FindFirstChild("Equipe")
+          if visible(e) then
+            if control.scanRoster then control.scanRoster(e) end
+            control.buttonAction(e:FindFirstChild("Fechar",true))
+            task.wait(.3)
+            local root=m:FindFirstChild("MenuStart")
+            if visible(root) then control.buttonAction(root:FindFirstChild("Op_close",true)) end
+          end
+        end)
+        control.readingRoster=nil
+        if alive and prefs.page=="Raids" then choose() end
+      end)
+    end)
     local hint=put("Raids",label(body,"RaidTip",14,284,340,38,"",12,muted))
     hint.TextWrapped=true
     control.riftButton=put("Raids",button(body,"AutoRaid",14,327,340,44,"Walk & start raid",rail))
@@ -10241,7 +10401,7 @@ do
         b.Text=r[k] and k or k.." unavailable"
         if not r[k] then b.TextColor3=muted end
       end
-      hero.Text=r.area.."   /   "..r.hero.."   /   "..control.riftMode
+      hero.Text="Hero   /   "..(control.raidPick and (control.raidPick.name.."  Lv "..control.raidPick.level) or "Select from team").."      v"
       local moving=control.travel and control.travel.raid
       hint.Text=moving and "Walking to "..r.name.."  /  F8 stops travel" or control.rift and (enabled and "Repeat active   /   Free rewards only   /   F8 pauses" or "Paused   /   F8 resumes the raid loop") or "Walk to the portal, choose your hero and repeat."
       local b=control.riftButton
@@ -10253,6 +10413,7 @@ do
     control.riftButton.MouseButton1Click:Connect(function()
       if control.travel and control.travel.raid then control.stopTravel("Raid travel cancelled") return end
       if control.rift then control.setRift(false) return end
+      if not control.raidPick then show("Select a raid hero first") return end
       control.startRaidTrip()
     end)
   end
@@ -11070,6 +11231,21 @@ function control.runFarm()
       control.beginHunt(true,skip)
       return
     end
+    if ok and control.farmSpot and not control.hunt and not control.travel and not control.capture
+      and not matchup.history.active and not chestBlocked() and (msg=="Farm paused: map changed"
+      or msg=="Farm paused: left grass strip" or msg=="Farm paused: stand on a safe grass strip") then
+      local spot=control.farmSpot
+      if os.clock()-(spot.recoveryAt or -100)>60 then spot.recoveries=0 end
+      if (spot.recoveries or 0)<3 then
+        spot.recoveryAt=os.clock()
+        spot.recoveries=(spot.recoveries or 0)+1
+        log("Replanning farm / "..spot.label.." / "..msg)
+        control.startTravel({id=spot.id,title=spot.label,n=spot.n,farmSpot=spot})
+        control.travel.farmSpot=spot
+        control.farmButton.Text="Cancel trip  [F6]"
+        return
+      end
+    end
     if not ok or msg then
       enable(false)
       local reason=ok and msg or "Farm route error"
@@ -11193,7 +11369,8 @@ do
   end
   local function readPanel(panel,boss)
     local t={expected=boss}
-    local wanted=boss=="Itachi" and luffy or rim
+    local pick=control.raidPick
+    local wanted=pick and pick.name or (boss=="Itachi" and "luffy" or "rimuru")
     for _,v in ipairs(panel:GetDescendants()) do
       if v.Name=="Miolo" and visible(v) then
         local b=v:FindFirstAncestorWhichIsA("GuiButton")
@@ -11209,19 +11386,38 @@ do
             for _,r in ipairs(control.raids) do if name==r.name:lower() then t.boss=r.name end end
           elseif sig=="53:67,1:67,231:67,309:67" then t.easy=b
           elseif sig=="92:67,1:67,218:67,40:67" then t.hard=b
-          elseif sig==wanted then
+          elseif battleName(sig)==wanted then
             if b and b.Name:match("^Card_") then t.card=b
             elseif v.Parent.Parent.Name=="Escolhido" then t.selected=true end
           elseif sig=="27:67,92:67,179:67,179:67,231:67,53:67" then t.choose=b
           elseif sig=="218:67,461:67,164:94,127:94,1:67,1:94,164:94,498:67,14:94,1:94" then t.picker=true end
         elseif v.Parent.Name=="TextoPixel" then
           local s=word(v,setmetatable({},{__index=function() return "?" end})) or ""
-          if s:match("^yours") then t.hero=s:match("^yours.rimurulv") and "rimuru" or s:match("^yours.luffylv") and "luffy" or "other"
+          if s:match("^yours") then t.hero=s:match("^yours[^%a]*(%a+)lv") or (s:find(wanted.."lv",1,true) and wanted) or "other"
           elseif s=="notready" then t.waiting=true
           elseif s=="leader" then t.leader=true
           elseif s=="solo" or s=="begin" or s=="chooseanimon" then t[s]=b end
         end
       end
+    end
+    if pick and t.picker then
+      local detail=panel:FindFirstChild("Escolhido",true)
+      if detail and t.selected then
+        local lv,_,cap=matchup.stats(detail)
+        if (lv and lv~=pick.level) or (cap and cap~=pick.cap) then t.selected=false end
+      end
+      t.card=nil
+      for _,card in ipairs(panel:GetDescendants()) do
+        if card.Name:match("^Card_%d+$") and visible(card) then
+          local lv,hp,cap=matchup.stats(card)
+          if lv==pick.level and cap==pick.cap then
+            for _,v in ipairs(card:GetDescendants()) do
+              if v.Name=="Miolo" and battleName(letters(v))==wanted then t.card=card end
+            end
+          end
+        end
+      end
+      if not t.card then t.selected=false end
     end
     local function blue(b)
       local face=b and b:FindFirstChild("Corpo")
@@ -11236,7 +11432,7 @@ do
   end
   function control.riftChoice(t)
     local boss=t.expected or t.boss
-    local hero=boss=="Itachi" and "Luffy" or "Rimuru"
+    local hero=control.raidPick and control.raidPick.name or (boss=="Itachi" and "Luffy" or "Rimuru")
     if (boss=="Yoriichi" or boss=="Kokushibo") and control.riftMode~="Hard" then return nil,"Hard only" end
     if boss=="Itachi" and control.riftMode~="Easy" then return nil,"Itachi requires Easy" end
     if t.picker then
@@ -11328,7 +11524,7 @@ do
     elseif not r.boss or zoneBoss()~=r.boss then
       show("Stand at the selected raid rift") return true
     elseif visible(party) then
-      if r.selecting then
+      if r.selecting or party:FindFirstChild('Escolhido',true) then
         local t=readPanel(party,r.boss)
         b,note=control.riftChoice(t)
         if not t.picker then b=nil note="Waiting for raid picker" end
@@ -11336,7 +11532,7 @@ do
     elseif visible(lobby) then
       local t=readPanel(lobby,r.boss)
       solo=t.solo~=nil
-      t.confirmed=r.confirmed and os.clock()-r.confirmed<120
+      t.confirmed=t.hero==(control.raidPick and control.raidPick.name or (r.boss=="Itachi" and "luffy" or "rimuru"))
       b,note,starting=control.riftChoice(t)
       r.selecting=b~=nil and b==t.chooseanimon
     else
@@ -11369,13 +11565,18 @@ do
     local now=os.clock()
     r.retry=now+control.riftDelay(starting,note)
     r.at=now+.24
-    if note=="Confirm Rimuru" or note=="Confirm Luffy" then r.confirmed=os.clock() end
+    if note:match("^Confirm ") then r.confirmed=os.clock() end
     if note=="Choose raid hero" then r.confirmed=nil end
     if starting then
       r.launch={at=now,solo=solo,level=control.riftMode}
       r.at=now+4
     end
     log(note)
+    if note=="Choose raid hero" and r.tries%2==0 and not covered and not control.pointerBusy() and control.focused() and not control.background() then
+      VIM:SendMouseButtonEvent(p.X,p.Y,0,true,game,0)
+      task.delay(.07,function() VIM:SendMouseButtonEvent(p.X,p.Y,0,false,game,0) end)
+      return true
+    end
     if not covered and not control.movePointer(p.X,p.Y,b) then return false end
     local up=control.mouse(p.X,p.Y,false,nil,b,covered)
     task.delay(.08,up)
