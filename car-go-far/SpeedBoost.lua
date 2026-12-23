@@ -14,6 +14,7 @@ local connections = {}
 local welded = false
 local startY = nil
 local forwardDir = nil
+local framesSinceSeated = 0
 
 local function cleanup()
     if not active then return end
@@ -39,7 +40,6 @@ local function weldCar(seat)
         end
     end
     welded = true
-    print("[SpeedBoost] Car welded — indestructible")
 end
 
 local function tryRestart()
@@ -56,9 +56,10 @@ local function tryRestart()
         welded = false
         startY = nil
         forwardDir = nil
+        framesSinceSeated = 0
         pcall(function() firesignal(btn.Activated) end)
         pcall(function() firesignal(btn.MouseButton1Click) end)
-        print("[SpeedBoost] Auto-restarting drive")
+        print("[SpeedBoost] Auto-restart")
     end
 end
 
@@ -66,14 +67,14 @@ table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
     if processed then return end
     if input.KeyCode == Enum.KeyCode.G then
         boosting = not boosting
-        print("[SpeedBoost] " .. (boosting and "ON — speed " .. speed or "OFF"))
+        print("[SpeedBoost] " .. (boosting and "ON" or "OFF"))
     end
     if input.KeyCode == Enum.KeyCode.End then cleanup() end
 end))
 
 table.insert(connections, UIS.InputChanged:Connect(function(input)
     if input.UserInputType == Enum.UserInputType.MouseWheel and UIS:IsKeyDown(Enum.KeyCode.LeftAlt) then
-        speed = math.clamp(speed + input.Position.Z * 50, 100, 2000)
+        speed = math.clamp(speed + input.Position.Z * 50, 100, 1000)
         print("[SpeedBoost] Speed: " .. speed)
     end
 end))
@@ -88,14 +89,18 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     local char = me.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     local seat = humanoid and humanoid.SeatPart
-    if not seat then return end
+    if not seat then
+        framesSinceSeated = 0
+        return
+    end
 
+    framesSinceSeated = framesSinceSeated + 1
     weldCar(seat)
 
     if not forwardDir then
+        if framesSinceSeated < 30 then return end
         forwardDir = seat.CFrame.LookVector
         startY = seat.Position.Y + 10
-        print("[SpeedBoost] Locked dir=" .. tostring(forwardDir) .. " hoverY=" .. math.floor(startY))
     end
 
     if frameCount % 10 == 0 then
@@ -115,4 +120,4 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
 end))
 
 setfpscap(60)
-print("[SpeedBoost] FARM MODE | locked dir + noclip + welds | speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
+print("[SpeedBoost] FARM MODE | speed " .. speed .. " | noclip + welds + auto-restart | G: toggle | Alt+Scroll: adjust | End: unload")
