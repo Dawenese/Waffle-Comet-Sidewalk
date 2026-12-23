@@ -19,6 +19,7 @@ local Guns = require(shared:WaitForChild("Guns"))
 local Input = require(modules:WaitForChild("InputController"))
 local Renderer = require(modules:WaitForChild("WorldRenderer"))
 local Settings = require(modules:WaitForChild("Settings"))
+pcall(function() if setfpscap then setfpscap(60) end end)
 local cfg = {mode="Solo", act=1, difficulty="Normal", enabled=false, combat=true, movement=true, cards=true, card="Damage", portal="Delve deeper", dodge=true, annihilator=false, zoom=1}
 local configFile = "PixelHeroesFarm.settings.json"
 pcall(function()
@@ -52,7 +53,6 @@ local function connect(signal, callback)
     local c = signal:Connect(callback); table.insert(connections,c); return c
 end
 local movementVector=Vector3.zero
-local movementBinding="PixelHeroesFarmMovement"
 local function restore()
     movementVector=Vector3.zero
     if original then
@@ -198,7 +198,6 @@ end)
 function state.stop()
     alive=false; cfg.enabled=false; cfg.annihilator=false; save(); restore()
     Config.CAMERA.height=BASE_CAM_HEIGHT; Config.CAMERA.fov=BASE_CAM_FOV
-    RunService:UnbindFromRenderStep(movementBinding)
     for _,c in ipairs(connections) do c:Disconnect() end
     gui:Destroy(); if E.PixelHeroesFarm==state then E.PixelHeroesFarm=nil end
 end
@@ -400,11 +399,10 @@ connect(RunService.Heartbeat,function(dt)
     local ok,err=pcall(updateCombat)
     if not ok then cfg.enabled=false; restore(); state.status="Paused: combat update failed"; save(); warn("[PixelHeroesFarm] "..tostring(err)) end
 end)
--- Apply movement after Roblox's default controller, which otherwise clears it.
-RunService:BindToRenderStep(movementBinding,Enum.RenderPriority.Input.Value+1,function()
+connect(RunService.Heartbeat,function()
     if not alive or not cfg.enabled then return end
     if not combatActive() then
-        if original then Input.touchAttack.held=false end
+        if original then restore() end
         return
     end
     if cfg.combat then
