@@ -1,5 +1,6 @@
--- AEGIS ESP + Aimlock
+-- AEGIS ESP + Aimlock (Chickynoid engine)
 -- Home: toggle ESP | RMB hold: aimlock | End: unload
+-- Uses GC scanning to find Chickynoid entity positions
 local E = getgenv and getgenv() or _G
 if E.AegisEspAim then E.AegisEspAim() end
 
@@ -13,162 +14,175 @@ local active = true
 local espOn = true
 local aiming = false
 local connections = {}
-local espObjects = {}
+local drawings = {}
 
 local function cleanup()
     if not active then return end
     active = false
     for _, c in ipairs(connections) do c:Disconnect() end
-    for _, objs in pairs(espObjects) do
-        if objs.highlight then objs.highlight:Destroy() end
-        if objs.billboard then objs.billboard:Destroy() end
+    for _, d in pairs(drawings) do
+        if d.name then pcall(function() d.name:Remove() end) end
+        if d.box then pcall(function() d.box:Remove() end) end
+        if d.line then pcall(function() d.line:Remove() end) end
     end
-    espObjects = {}
+    drawings = {}
     E.AegisEspAim = nil
 end
 E.AegisEspAim = cleanup
 
-local function isAlive(player)
-    local char = player.Character
-    if not char then return false end
-    local hum = char:FindFirstChildOfClass("Humanoid")
-    return hum and hum.Health > 0
-end
-
-local function createESP(player)
-    if espObjects[player] then return end
-    local char = player.Character
-    if not char then return end
-
-    local highlight = Instance.new("Highlight")
-    highlight.FillColor = Color3.fromRGB(255, 0, 0)
-    highlight.OutlineColor = Color3.fromRGB(255, 255, 255)
-    highlight.FillTransparency = 0.7
-    highlight.OutlineTransparency = 0
-    highlight.Adornee = char
-    highlight.Parent = char
-
-    local billboard = Instance.new("BillboardGui")
-    billboard.Name = "EspInfo"
-    billboard.Size = UDim2.new(0, 200, 0, 50)
-    billboard.StudsOffset = Vector3.new(0, 3, 0)
-    billboard.AlwaysOnTop = true
-    billboard.Adornee = char:FindFirstChild("Head")
-    billboard.Parent = char
-
-    local nameLabel = Instance.new("TextLabel")
-    nameLabel.Size = UDim2.new(1, 0, 0.5, 0)
-    nameLabel.BackgroundTransparency = 1
-    nameLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
-    nameLabel.TextStrokeTransparency = 0
-    nameLabel.TextScaled = true
-    nameLabel.Font = Enum.Font.GothamBold
-    nameLabel.Text = player.Name
-    nameLabel.Parent = billboard
-
-    local healthLabel = Instance.new("TextLabel")
-    healthLabel.Name = "Health"
-    healthLabel.Size = UDim2.new(1, 0, 0.5, 0)
-    healthLabel.Position = UDim2.new(0, 0, 0.5, 0)
-    healthLabel.BackgroundTransparency = 1
-    healthLabel.TextColor3 = Color3.fromRGB(0, 255, 0)
-    healthLabel.TextStrokeTransparency = 0
-    healthLabel.TextScaled = true
-    healthLabel.Font = Enum.Font.GothamBold
-    healthLabel.Parent = billboard
-
-    espObjects[player] = {highlight = highlight, billboard = billboard, healthLabel = healthLabel}
-end
-
-local function removeESP(player)
-    local objs = espObjects[player]
-    if objs then
-        if objs.highlight then objs.highlight:Destroy() end
-        if objs.billboard then objs.billboard:Destroy() end
-        espObjects[player] = nil
+local function getPlayerNames()
+    local map = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        map[p.UserId] = p.Name
     end
+    return map
 end
 
-local function getClosestTarget()
-    local closest, minDist = nil, math.huge
-    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player ~= me and isAlive(player) then
-            local head = player.Character and player.Character:FindFirstChild("Head")
-            if head then
-                local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
-                if onScreen then
-                    local dist = (Vector2.new(screenPos.X, screenPos.Y) - screenCenter).Magnitude
-                    if dist < minDist then
-                        closest = head
-                        minDist = dist
-                    end
+local function findEntityTable()
+    local gc = getgc(true)
+    local playerIds = {}
+    for _, p in ipairs(Players:GetPlayers()) do
+        if p ~= me then playerIds[p.UserId] = true end
+    end
+    local best, bestCount = nil, 0
+    for _, v in ipairs(gc) do
+        if type(v) == "table" then
+            local count = 0
+            for id in pairs(playerIds) do
+                local sub = rawget(v, id)
+                if type(sub) == "table" and typeof(rawget(sub, "pos")) == "Vector3" then
+                    count = count + 1
                 end
             end
+            if count > bestCount then best, bestCount = v, count end
         end
     end
-    return closest
+    return best
 end
 
--- Toggle ESP
+local entityTable = findEntityTable()
+local refreshCounter = 0
+
+local function getOrCreate(id)
+    if drawings[id] then return drawings[id] end
+    local d = {}
+    d.name = Drawing.new("Text")
+    d.name.Size = 16
+    d.name.Font = 2
+    d.name.Center = true
+    d.name.Outline = true
+    d.name.Color = Color3.fromRGB(255, 255, 255)
+    d.name.Visible = false
+
+    d.box = Drawing.new("Square")
+    d.box.Thickness = 1.5
+    d.box.Color = Color3.fromRGB(255, 0, 0)
+    d.box.Filled = false
+    d.box.Visible = false
+
+    d.line = Drawing.new("Line")
+    d.line.Thickness = 1
+    d.line.Color = Color3.fromRGB(0, 255, 0)
+    d.line.Visible = false
+
+    drawings[id] = d
+    return d
+end
+
 table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
     if processed then return end
     if input.KeyCode == Enum.KeyCode.Home then
         espOn = not espOn
         if not espOn then
-            for player in pairs(espObjects) do removeESP(player) end
+            for _, d in pairs(drawings) do
+                d.name.Visible = false
+                d.box.Visible = false
+                d.line.Visible = false
+            end
         end
     end
     if input.KeyCode == Enum.KeyCode.End then cleanup() end
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then
-        aiming = true
-    end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then aiming = true end
 end))
 
 table.insert(connections, UIS.InputEnded:Connect(function(input)
-    if input.UserInputType == Enum.UserInputType.MouseButton2 then
-        aiming = false
-    end
+    if input.UserInputType == Enum.UserInputType.MouseButton2 then aiming = false end
 end))
 
--- Main loop
 table.insert(connections, RunService.Heartbeat:Connect(function()
     if not active then return end
+    Camera = workspace.CurrentCamera
+    refreshCounter = refreshCounter + 1
+    if refreshCounter % 600 == 0 then entityTable = findEntityTable() end
+    if not entityTable then return end
 
-    -- ESP update
-    if espOn then
-        for _, player in ipairs(Players:GetPlayers()) do
-            if player ~= me then
-                if isAlive(player) then
-                    if not espObjects[player] then createESP(player) end
-                    local objs = espObjects[player]
-                    if objs and objs.healthLabel then
-                        local hum = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
-                        if hum then
-                            local pct = math.floor(hum.Health / hum.MaxHealth * 100)
-                            objs.healthLabel.Text = hum.Health .. " / " .. hum.MaxHealth
-                            objs.healthLabel.TextColor3 = Color3.fromRGB(255 * (1 - pct/100), 255 * (pct/100), 0)
-                        end
+    local camPos = Camera.CFrame.Position
+    local screenCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y / 2)
+    local bottomCenter = Vector2.new(Camera.ViewportSize.X / 2, Camera.ViewportSize.Y)
+    local closestHead, closestDist = nil, math.huge
+    local nameMap = getPlayerNames()
+    local activeIds = {}
+
+    for id, sub in pairs(entityTable) do
+        if type(sub) == "table" and typeof(rawget(sub, "pos")) == "Vector3" then
+            local pos = sub.pos
+            local numId = tonumber(id) or id
+            if numId ~= me.UserId and pos.X > -19000 and (pos - camPos).Magnitude < 400 then
+                activeIds[id] = true
+                local headPos = pos + Vector3.new(0, 1.6, 0)
+                local feetPos = pos - Vector3.new(0, 2, 0)
+                local headScreen, headOnScreen = Camera:WorldToViewportPoint(headPos)
+                local feetScreen = Camera:WorldToViewportPoint(feetPos)
+                local d = getOrCreate(id)
+
+                if headOnScreen and espOn then
+                    local height = math.abs(feetScreen.Y - headScreen.Y)
+                    local width = height * 0.6
+                    if height < 5 then
+                        d.box.Visible = false
+                        d.name.Visible = false
+                        d.line.Visible = false
+                    else
+                        d.box.Size = Vector2.new(width, height)
+                        d.box.Position = Vector2.new(headScreen.X - width/2, headScreen.Y)
+                        d.box.Visible = true
+
+                        d.name.Position = Vector2.new(headScreen.X, headScreen.Y - 18)
+                        d.name.Text = nameMap[numId] or "Bot"
+                        d.name.Visible = true
+
+                        d.line.From = bottomCenter
+                        d.line.To = Vector2.new(feetScreen.X, feetScreen.Y)
+                        d.line.Visible = true
                     end
                 else
-                    removeESP(player)
+                    d.name.Visible = false
+                    d.box.Visible = false
+                    d.line.Visible = false
+                end
+
+                if headOnScreen then
+                    local dist = (Vector2.new(headScreen.X, headScreen.Y) - screenCenter).Magnitude
+                    if dist < closestDist then
+                        closestHead = headPos
+                        closestDist = dist
+                    end
                 end
             end
         end
     end
 
-    -- Aimlock
-    if aiming then
-        local head = getClosestTarget()
-        if head then
-            Camera.CFrame = CFrame.new(Camera.CFrame.Position, head.Position)
+    for id, d in pairs(drawings) do
+        if not activeIds[id] then
+            d.name.Visible = false
+            d.box.Visible = false
+            d.line.Visible = false
         end
+    end
+
+    if aiming and closestHead then
+        Camera.CFrame = CFrame.new(Camera.CFrame.Position, closestHead)
     end
 end))
 
--- Clean up on player leaving
-table.insert(connections, Players.PlayerRemoving:Connect(function(player)
-    removeESP(player)
-end))
-
-print("[AEGIS ESP+Aim] Home: ESP toggle | RMB: aimlock | End: unload")
+print("[AEGIS ESP+Aim] Chickynoid | Home: ESP | RMB: aimlock | End: unload")
