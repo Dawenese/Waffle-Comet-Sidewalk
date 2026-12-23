@@ -1,4 +1,4 @@
--- Build a Car to Go Far: speed boost
+-- Build a Car to Go Far: speed boost + indestructible car + auto-restart
 -- G: toggle boost | Alt+Scroll: adjust speed | End: unload
 local E = getgenv and getgenv() or _G
 if E.CarSpeedBoost then E.CarSpeedBoost() end
@@ -11,6 +11,7 @@ local active = true
 local boosting = true
 local speed = 300
 local connections = {}
+local welded = false
 
 local function cleanup()
     if not active then return end
@@ -20,6 +21,42 @@ local function cleanup()
     print("[SpeedBoost] Unloaded")
 end
 E.CarSpeedBoost = cleanup
+
+local function weldCar(seat)
+    if welded then return end
+    local model = seat.Parent
+    while model and not model:IsA("Model") do model = model.Parent end
+    if not model then return end
+    for _, part in ipairs(model:GetDescendants()) do
+        if part:IsA("BasePart") and part ~= seat then
+            local w = Instance.new("WeldConstraint")
+            w.Part0 = seat
+            w.Part1 = part
+            w.Name = "SpeedWeld"
+            w.Parent = seat
+        end
+    end
+    welded = true
+    print("[SpeedBoost] Car welded — indestructible")
+end
+
+local function tryRestart()
+    local gui = me.PlayerGui:FindFirstChild("CarGameGui")
+    if not gui then return end
+    local desktop = gui:FindFirstChild("Desktop")
+    if not desktop then return end
+    local windows = desktop:FindFirstChild("Windows")
+    if not windows then return end
+    local results = windows:FindFirstChild("Results")
+    if not results or not results.Visible then return end
+    local btn = results:FindFirstChild("DriveAgain")
+    if btn then
+        welded = false
+        pcall(function() firesignal(btn.Activated) end)
+        pcall(function() firesignal(btn.MouseButton1Click) end)
+        print("[SpeedBoost] Auto-restarting drive")
+    end
+end
 
 table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
     if processed then return end
@@ -37,18 +74,25 @@ table.insert(connections, UIS.InputChanged:Connect(function(input)
     end
 end))
 
-local targetY = nil
+local frameCount = 0
 table.insert(connections, RunService.Heartbeat:Connect(function()
     if not active or not boosting then return end
+    frameCount = frameCount + 1
+
+    if frameCount % 60 == 0 then
+        tryRestart()
+    end
+
     local char = me.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     local seat = humanoid and humanoid.SeatPart
     if not seat then return end
-    if not targetY then targetY = seat.Position.Y end
-    seat.CanCollide = false
+
+    weldCar(seat)
+
     local dir = seat.CFrame.LookVector
-    local yCorrect = (targetY - seat.Position.Y) * 5
-    seat.Velocity = Vector3.new(dir.X * speed, yCorrect, dir.Z * speed)
+    seat.Velocity = Vector3.new(dir.X * speed, seat.Velocity.Y, dir.Z * speed)
 end))
 
-print("[SpeedBoost] Loaded — speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
+setfpscap(60)
+print("[SpeedBoost] Loaded — speed " .. speed .. " | welded | auto-restart | G: toggle | Alt+Scroll: adjust | End: unload")
