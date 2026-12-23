@@ -1,5 +1,5 @@
--- Build a Car to Go Far: speed boost + indestructible car + auto-restart
--- G: toggle boost | Alt+Scroll: adjust speed | End: unload
+-- Build a Car to Go Far: speed boost + indestructible + auto-farm
+-- G: toggle | Alt+Scroll: adjust speed | End: unload
 local E = getgenv and getgenv() or _G
 if E.CarSpeedBoost then E.CarSpeedBoost() end
 
@@ -9,9 +9,11 @@ local UIS = game:GetService("UserInputService")
 local me = Players.LocalPlayer
 local active = true
 local boosting = true
-local speed = 300
+local speed = 500
 local connections = {}
 local welded = false
+local startY = nil
+local forwardDir = nil
 
 local function cleanup()
     if not active then return end
@@ -52,6 +54,8 @@ local function tryRestart()
     local btn = results:FindFirstChild("DriveAgain")
     if btn then
         welded = false
+        startY = nil
+        forwardDir = nil
         pcall(function() firesignal(btn.Activated) end)
         pcall(function() firesignal(btn.MouseButton1Click) end)
         print("[SpeedBoost] Auto-restarting drive")
@@ -79,9 +83,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     if not active or not boosting then return end
     frameCount = frameCount + 1
 
-    if frameCount % 60 == 0 then
-        tryRestart()
-    end
+    if frameCount % 60 == 0 then tryRestart() end
 
     local char = me.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
@@ -90,9 +92,27 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
 
     weldCar(seat)
 
-    local dir = seat.CFrame.LookVector
-    seat.Velocity = Vector3.new(dir.X * speed, seat.Velocity.Y, dir.Z * speed)
+    if not forwardDir then
+        forwardDir = seat.CFrame.LookVector
+        startY = seat.Position.Y + 10
+        print("[SpeedBoost] Locked dir=" .. tostring(forwardDir) .. " hoverY=" .. math.floor(startY))
+    end
+
+    if frameCount % 10 == 0 then
+        local model = seat.Parent
+        while model and not model:IsA("Model") do model = model.Parent end
+        if model then
+            for _, part in ipairs(model:GetDescendants()) do
+                if part:IsA("BasePart") then
+                    part.CanCollide = false
+                end
+            end
+        end
+    end
+
+    local yCorrect = (startY - seat.Position.Y) * 5
+    seat.Velocity = Vector3.new(forwardDir.X * speed, yCorrect, forwardDir.Z * speed)
 end))
 
 setfpscap(60)
-print("[SpeedBoost] Loaded — speed " .. speed .. " | welded | auto-restart | G: toggle | Alt+Scroll: adjust | End: unload")
+print("[SpeedBoost] FARM MODE | locked dir + noclip + welds | speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
