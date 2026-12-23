@@ -19,7 +19,7 @@ local Guns = require(shared:WaitForChild("Guns"))
 local Input = require(modules:WaitForChild("InputController"))
 local Renderer = require(modules:WaitForChild("WorldRenderer"))
 local Settings = require(modules:WaitForChild("Settings"))
-local cfg = {mode="Solo", act=1, difficulty="Normal", enabled=false, combat=true, movement=true, cards=true, card="Damage", portal="Delve deeper", dodge=true}
+local cfg = {mode="Solo", act=1, difficulty="Normal", enabled=false, combat=true, movement=true, cards=true, card="Damage", portal="Delve deeper", dodge=true, annihilator=false, zoom=1}
 local configFile = "PixelHeroesFarm.settings.json"
 pcall(function()
     local saved = Http:JSONDecode(readfile(configFile))
@@ -31,7 +31,13 @@ if not table.find({"Normal","Hard"},cfg.difficulty) then cfg.difficulty="Normal"
 if not table.find({"Damage","Survival","Crowd","Size","First"},cfg.card) then cfg.card="Damage" end
 if not table.find({"Delve deeper","End run"},cfg.portal) then cfg.portal="Delve deeper" end
 local alive, connections, original = true, {}, nil
-local state = {config=cfg, runs=0, status="Ready when you are. Choose settings, then Start.",storage="Checking local storage",version="1.2.0",dodges=0,visibleTargets=0,hazards=0}
+local Net = require(shared:WaitForChild("Net"))
+local ShootRemote = Net.get("Shoot")
+local ZOOM_LEVELS = {1, 1.5, 2, 2.5, 3}
+if not table.find(ZOOM_LEVELS, cfg.zoom) then cfg.zoom = 1 end
+local BASE_CAM_HEIGHT = Config.CAMERA.height
+local BASE_CAM_FOV = Config.CAMERA.fov
+local state = {config=cfg, runs=0, status="Ready when you are. Choose settings, then Start.",storage="Checking local storage",version="1.3.0",dodges=0,visibleTargets=0,hazards=0,annihilatorShots=0}
 E.PixelHeroesFarm = state
 local function save()
     local preferences={schemaVersion=2}
@@ -62,14 +68,14 @@ end
 local gui = Instance.new("ScreenGui")
 gui.Name="PixelHeroesFarm"; gui.ResetOnSpawn=false; gui.DisplayOrder=1000; gui.Parent=pg
 local panel=Instance.new("Frame",gui)
-panel.Name="Dashboard"; panel.Size=UDim2.fromOffset(700,705); panel.AnchorPoint=Vector2.new(0.5,0.5); panel.Position=UDim2.fromScale(0.5,0.5)
+panel.Name="Dashboard"; panel.Size=UDim2.fromOffset(700,782); panel.AnchorPoint=Vector2.new(0.5,0.5); panel.Position=UDim2.fromScale(0.5,0.5)
 panel.BackgroundColor3=Color3.fromRGB(15,20,31); panel.BorderSizePixel=0
 Instance.new("UICorner",panel).CornerRadius=UDim.new(0,16)
 local border=Instance.new("UIStroke",panel); border.Color=Color3.fromRGB(57,72,95); border.Transparency=0.25
 local scale=Instance.new("UIScale",panel)
 local function fit()
     local camera=workspace.CurrentCamera
-    if camera then local v=camera.ViewportSize; scale.Scale=math.min(1.5,(v.X-40)/700,(v.Y-64)/705) end
+    if camera then local v=camera.ViewportSize; scale.Scale=math.min(1.5,(v.X-40)/700,(v.Y-64)/782) end
 end
 fit()
 if workspace.CurrentCamera then connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"),fit) end
@@ -110,15 +116,17 @@ local portalB=field("Checkpoint action",413,24)
 local dodgeB=field("Avoid visible AoE warnings",413,364); dodgeB.Name="Dodge"
 local sizeB=field("Real size upgrades",490,24); sizeB.Name="SizePriority"
 modeB.Name="Mode"; actB.Name="Act"; diffB.Name="Difficulty"; combatB.Name="Combat"; moveB.Name="Movement"; cardsB.Name="Cards"; portalB.Name="Portal"
-local hint=label("Aim covers the visible arena.\nWeapon range and fire rate still apply.",477,52,364,312); hint.TextSize=12; hint.TextColor3=Color3.fromRGB(142,156,180)
-local metrics=label("",544,20); metrics.TextSize=11; metrics.TextColor3=Color3.fromRGB(142,156,180)
-line(568)
-local status=label("Ready",579,34,24,505); status.TextSize=12
-local runCount=label("0 runs",584,24,558,118); runCount.TextXAlignment=Enum.TextXAlignment.Right; runCount.TextColor3=Color3.fromRGB(142,156,180)
-local startB=button(624,24,466); startB.Size=UDim2.fromOffset(466,44); startB.Font=Enum.Font.GothamBold
+local annihilatorB=field("Rapid-fire annihilator",490,364); annihilatorB.Name="Annihilator"
+local zoomB=field("Camera zoom",567,24); zoomB.Name="Zoom"
+local annihStats=label("",580,20,364,312); annihStats.TextSize=11; annihStats.TextColor3=Color3.fromRGB(142,156,180)
+local metrics=label("",621,20); metrics.TextSize=11; metrics.TextColor3=Color3.fromRGB(142,156,180)
+line(645)
+local status=label("Ready",656,34,24,505); status.TextSize=12
+local runCount=label("0 runs",661,24,558,118); runCount.TextXAlignment=Enum.TextXAlignment.Right; runCount.TextColor3=Color3.fromRGB(142,156,180)
+local startB=button(701,24,466); startB.Size=UDim2.fromOffset(466,44); startB.Font=Enum.Font.GothamBold
 startB.Name="StartStop"
-local unload=button(624,506,170); unload.Size=UDim2.fromOffset(170,44); unload.Text="Unload"
-local storageLabel=label("",675,18); storageLabel.TextSize=10
+local unload=button(701,506,170); unload.Size=UDim2.fromOffset(170,44); unload.Text="Unload"
+local storageLabel=label("",752,18); storageLabel.TextSize=10
 local function actDef()
     for _,a in ipairs(Config.ACTS) do if a.id==cfg.act then return a end end
     cfg.act=Config.ACTS[1].id; return Config.ACTS[1]
@@ -137,6 +145,10 @@ local function refresh()
     dodgeB.Text=cfg.dodge and "AoE dodge     ON" or "AoE dodge     OFF"
     dodgeB.TextColor3=cfg.dodge and Color3.fromRGB(114,232,193) or Color3.fromRGB(157,172,194)
     sizeB.Text=cfg.cards and cfg.card=="Size" and "Size cards prioritized" or "Prioritize Size cards"
+    annihilatorB.Text=cfg.annihilator and "Rapid-fire     ON" or "Rapid-fire     OFF"
+    annihilatorB.TextColor3=cfg.annihilator and Color3.fromRGB(114,232,193) or Color3.fromRGB(157,172,194)
+    zoomB.Text=string.format("Camera zoom  %gx  ›",cfg.zoom)
+    annihStats.Text=cfg.annihilator and string.format("Annihilator: %d shots",state.annihilatorShots) or ""
     metrics.Text=string.format("Visible targets: %d   •   Warnings: %d   •   Dodge responses: %d",state.visibleTargets,state.hazards,state.dodges)
     startB.Text=cfg.enabled and "STOP FARMING" or "START FARMING"
     startB.BackgroundColor3=cfg.enabled and Color3.fromRGB(161,62,76) or Color3.fromRGB(40,132,126)
@@ -171,13 +183,21 @@ end)
 connect(portalB.Activated,function() cfg.portal=cfg.portal=="Delve deeper" and "End run" or "Delve deeper"; refresh(); save() end)
 connect(dodgeB.Activated,function() cfg.dodge=not cfg.dodge; movementVector=Vector3.zero; refresh(); save() end)
 connect(sizeB.Activated,function() cfg.cards=true; cfg.card="Size"; refresh(); save() end)
+local function applyZoom() Config.CAMERA.height=BASE_CAM_HEIGHT*cfg.zoom; Config.CAMERA.fov=BASE_CAM_FOV*cfg.zoom end
+connect(annihilatorB.Activated,function() cfg.annihilator=not cfg.annihilator; refresh(); save() end)
+connect(zoomB.Activated,function()
+    local idx=table.find(ZOOM_LEVELS,cfg.zoom) or 1
+    cfg.zoom=ZOOM_LEVELS[idx%#ZOOM_LEVELS+1]; applyZoom(); refresh(); save()
+end)
+applyZoom()
 connect(startB.Activated,function()
     if not cfg.enabled and cfg.mode~="BossRush" and locked() then state.status="That act is locked"; refresh(); return end
     cfg.enabled=not cfg.enabled; if not cfg.enabled then restore() end
     state.status=cfg.enabled and "Starting selected run" or "Stopped"; refresh(); save()
 end)
 function state.stop()
-    alive=false; cfg.enabled=false; save(); restore()
+    alive=false; cfg.enabled=false; cfg.annihilator=false; save(); restore()
+    Config.CAMERA.height=BASE_CAM_HEIGHT; Config.CAMERA.fov=BASE_CAM_FOV
     RunService:UnbindFromRenderStep(movementBinding)
     for _,c in ipairs(connections) do c:Disconnect() end
     gui:Destroy(); if E.PixelHeroesFarm==state then E.PixelHeroesFarm=nil end
@@ -424,4 +444,18 @@ task.spawn(function()
         task.wait(0.4)
     end
 end)
-print("[PixelHeroesFarm] Loaded. Choose options, then START FARMING. Home toggles GUI.")
+local annShotId=0
+connect(RunService.Heartbeat,function()
+    if not cfg.annihilator then return end
+    if not alive or not Input.enabled or not Input.waveActive or Input.cardsOpen or Input.menuOpen or player:GetAttribute("Dead")==true then return end
+    local char=player.Character; local root=char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    local pos=root.Position
+    local enemies=Renderer.enemySpots()
+    for _,spot in ipairs(enemies) do
+        local angle=math.atan2(spot.Y-(pos.Z-Renderer.BODY_OFFSET+0.4),spot.X-pos.X)
+        for s=1,5 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,angle+(s-3)*0.04,1); state.annihilatorShots=state.annihilatorShots+1 end
+    end
+    for i=0,23 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,i*math.pi/12,1); state.annihilatorShots=state.annihilatorShots+1 end
+end)
+print("[PixelHeroesFarm] v1.3.0 Loaded. Choose options, then START FARMING. Home toggles GUI.")
