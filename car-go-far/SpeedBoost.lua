@@ -43,15 +43,8 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     local seat = humanoid and humanoid.SeatPart
     if not seat then return end
-    local vehicle = seat:FindFirstAncestorWhichIsA("Model")
-    if not vehicle then return end
     local dir = seat.CFrame.LookVector
-    local boost = dir * speed
-    for _, part in ipairs(vehicle:GetDescendants()) do
-        if part:IsA("BasePart") and not part.Anchored then
-            part.Velocity = Vector3.new(boost.X, math.max(part.Velocity.Y, 0), boost.Z)
-        end
-    end
+    seat.Velocity = dir * speed + Vector3.new(0, math.max(seat.Velocity.Y, 0), 0)
 end))
 
 print("[SpeedBoost] Loaded — speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
