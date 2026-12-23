@@ -1,4 +1,4 @@
--- F: ESP | G: aim | H: silent aim | Hold RMB: lock | End: unload
+-- G: aim | H: silent aim | Hold RMB: lock | Alt+Scroll: FOV | End: unload
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
@@ -9,7 +9,6 @@ local env = getgenv and getgenv() or _G
 if env.SimpleEspAim then env.SimpleEspAim() end
 
 local config = {
-    ESP = true,
     Aim = true,
     SilentAim = true,
     TeamCheck = true,
@@ -18,7 +17,7 @@ local config = {
     Smoothness = 14,
     FOVCircle = true,
 }
-local connections, highlights = {}, {}
+local connections = {}
 local active = true
 local silentTarget = nil
 local currentTarget = nil
@@ -47,20 +46,13 @@ local function cleanup()
     config.SilentAim = false
     silentTarget = nil
     for _, c in ipairs(connections) do c:Disconnect() end
-    for _, hl in pairs(highlights) do hl:Destroy() end
     if fovCircle then pcall(function() fovCircle:Remove() end) end
     env.SimpleEspAim = nil
 end
 env.SimpleEspAim = cleanup
 
-table.insert(connections, Players.PlayerRemoving:Connect(function(player)
-    if highlights[player] then highlights[player]:Destroy() end
-    highlights[player] = nil
-end))
-
 table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
     if processed or UIS:GetFocusedTextBox() then return end
-    if input.KeyCode == Enum.KeyCode.F then config.ESP = not config.ESP; print("[ESP] " .. (config.ESP and "ON" or "OFF")) end
     if input.KeyCode == Enum.KeyCode.G then config.Aim = not config.Aim; print("[Aim] " .. (config.Aim and "ON" or "OFF")) end
     if input.KeyCode == Enum.KeyCode.H then config.SilentAim = not config.SilentAim; print("[Silent] " .. (config.SilentAim and "ON" or "OFF")) end
     if input.KeyCode == Enum.KeyCode.End then cleanup() end
@@ -104,12 +96,6 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
             local humanoid = character and character:FindFirstChildOfClass("Humanoid")
             local head = character and character:FindFirstChild("Head")
             local valid = enemy(player) and humanoid and humanoid.Health > 0
-            local hl = highlights[player]
-            if not hl then
-                hl = Instance.new("Highlight"); hl.FillColor = Color3.fromRGB(255,80,90); hl.OutlineColor = Color3.new(1,1,1)
-                hl.FillTransparency = 0.7; hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.Parent = camera; highlights[player] = hl
-            end
-            hl.Adornee = character; hl.Enabled = config.ESP and valid == true
             if valid and head and head:IsA("BasePart") then
                 local screen, visible = camera:WorldToViewportPoint(head.Position)
                 if visible then
@@ -173,4 +159,4 @@ pcall(function()
     hooked = true
 end)
 
-print("[EspAim] Loaded" .. (hooked and " + silent aim" or "") .. " | F:ESP G:Aim H:Silent Alt+Scroll:FOV End:Unload")
+print("[EspAim] Loaded" .. (hooked and " + silent aim" or "") .. " | G:Aim H:Silent Alt+Scroll:FOV End:Unload")
