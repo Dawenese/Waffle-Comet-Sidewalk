@@ -37,14 +37,18 @@ table.insert(connections, UIS.InputChanged:Connect(function(input)
     end
 end))
 
+local targetY = nil
 table.insert(connections, RunService.Heartbeat:Connect(function()
     if not active or not boosting then return end
     local char = me.Character
     local humanoid = char and char:FindFirstChildOfClass("Humanoid")
     local seat = humanoid and humanoid.SeatPart
     if not seat then return end
+    if not targetY then targetY = seat.Position.Y end
+    seat.CanCollide = false
     local dir = seat.CFrame.LookVector
-    seat.Velocity = Vector3.new(dir.X * speed, seat.Velocity.Y, dir.Z * speed)
+    local yCorrect = (targetY - seat.Position.Y) * 5
+    seat.Velocity = Vector3.new(dir.X * speed, yCorrect, dir.Z * speed)
 end))
 
 print("[SpeedBoost] Loaded — speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
