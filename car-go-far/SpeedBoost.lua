@@ -45,9 +45,11 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     if not seat then return end
     local vehicle = seat:FindFirstAncestorWhichIsA("Model")
     if not vehicle then return end
+    local dir = seat.CFrame.LookVector
+    local boost = dir * speed
     for _, part in ipairs(vehicle:GetDescendants()) do
         if part:IsA("BasePart") and not part.Anchored then
-            part.Velocity = Vector3.new(part.Velocity.X, part.Velocity.Y, math.min(part.Velocity.Z, -speed))
+            part.Velocity = Vector3.new(boost.X, math.max(part.Velocity.Y, 0), boost.Z)
         end
     end
 end))
