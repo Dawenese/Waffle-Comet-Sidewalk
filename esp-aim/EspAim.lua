@@ -13,7 +13,7 @@ local config = {
     Aim = true,
     SilentAim = true,
     TeamCheck = true,
-    WallCheck = true,
+    WallCheck = false,
     Radius = 150,
     Smoothness = 14,
     FOVCircle = true,
@@ -21,6 +21,7 @@ local config = {
 local connections, highlights = {}, {}
 local active = true
 local silentTarget = nil
+local currentTarget = nil
 local inWallCheck = false
 
 local function enemy(player)
@@ -74,11 +75,13 @@ end))
 
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
+local frameSkip = 0
 
 table.insert(connections, RunService.RenderStepped:Connect(function(dt)
     local camera = workspace.CurrentCamera
     if not camera then return end
     local cursor = UIS:GetMouseLocation()
+    frameSkip = frameSkip + 1
 
     -- FOV circle
     if fovCircle then
@@ -87,59 +90,48 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
         fovCircle.Visible = config.FOVCircle and active
     end
 
-    local ownChar = me.Character
-    local ownHumanoid = ownChar and ownChar:FindFirstChildOfClass("Humanoid")
-    local aimHeld = config.Aim and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2)
-        and not UIS:GetFocusedTextBox() and ownHumanoid and ownHumanoid.Health > 0
-    rayParams.FilterDescendantsInstances = ownChar and {ownChar, camera} or {camera}
-
-    local target, nearest = nil, config.Radius
-    for _, player in ipairs(Players:GetPlayers()) do
-        if player == me then continue end
-        local character = player.Character
-        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-        local head = character and character:FindFirstChild("Head")
-        local valid = enemy(player) and humanoid and humanoid.Health > 0
-
-        -- ESP
-        local highlight = highlights[player]
-        if not highlight then
-            highlight = Instance.new("Highlight")
-            highlight.FillColor = Color3.fromRGB(255, 80, 90)
-            highlight.OutlineColor = Color3.new(1, 1, 1)
-            highlight.FillTransparency = 0.7
-            highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
-            highlight.Parent = camera
-            highlights[player] = highlight
-        end
-        highlight.Adornee = character
-        highlight.Enabled = config.ESP and valid == true
-
-        -- Targeting
-        if valid and head and head:IsA("BasePart") then
-            local screen, visible = camera:WorldToViewportPoint(head.Position)
-            local distance = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-            if visible and distance < nearest then
-                if not config.WallCheck then
-                    target, nearest = head, distance
-                else
-                    inWallCheck = true
-                    local hit = workspace:Raycast(camera.CFrame.Position, head.Position - camera.CFrame.Position, rayParams)
-                    inWallCheck = false
-                    if not hit or hit.Instance:IsDescendantOf(character) then
-                        target, nearest = head, distance
+    -- Heavy targeting scan every 3 frames
+    if frameSkip >= 3 then
+        frameSkip = 0
+        local ownChar = me.Character
+        local ownHumanoid = ownChar and ownChar:FindFirstChildOfClass("Humanoid")
+        if not ownHumanoid or ownHumanoid.Health <= 0 then silentTarget = nil; return end
+        rayParams.FilterDescendantsInstances = ownChar and {ownChar, camera} or {camera}
+        local best, bestDist = nil, config.Radius
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player == me then continue end
+            local character = player.Character
+            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+            local head = character and character:FindFirstChild("Head")
+            local valid = enemy(player) and humanoid and humanoid.Health > 0
+            local hl = highlights[player]
+            if not hl then
+                hl = Instance.new("Highlight"); hl.FillColor = Color3.fromRGB(255,80,90); hl.OutlineColor = Color3.new(1,1,1)
+                hl.FillTransparency = 0.7; hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop; hl.Parent = camera; highlights[player] = hl
+            end
+            hl.Adornee = character; hl.Enabled = config.ESP and valid == true
+            if valid and head and head:IsA("BasePart") then
+                local screen, visible = camera:WorldToViewportPoint(head.Position)
+                if visible then
+                    local dist = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
+                    if dist < bestDist then
+                        if config.WallCheck then
+                            inWallCheck = true
+                            local hit = workspace:Raycast(camera.CFrame.Position, head.Position - camera.CFrame.Position, rayParams)
+                            inWallCheck = false
+                            if hit and not hit.Instance:IsDescendantOf(character) then continue end
+                        end
+                        best, bestDist = head, dist
                     end
                 end
             end
         end
+        silentTarget = config.SilentAim and best or nil
+        currentTarget = best
     end
-
-    -- Silent aim target
-    silentTarget = config.SilentAim and target or nil
-
-    -- Camera aimbot (hold RMB)
-    if aimHeld and target then
-        local desired = CFrame.lookAt(camera.CFrame.Position, target.Position)
+    -- Camera aimbot runs every frame for smooth tracking
+    if config.Aim and currentTarget and currentTarget.Parent and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) and not UIS:GetFocusedTextBox() then
+        local desired = CFrame.lookAt(camera.CFrame.Position, currentTarget.Position)
         camera.CFrame = camera.CFrame:Lerp(desired, 1 - math.exp(-config.Smoothness * dt))
     end
 end))
