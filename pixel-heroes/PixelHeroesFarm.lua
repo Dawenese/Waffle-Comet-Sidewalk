@@ -452,10 +452,12 @@ connect(RunService.Heartbeat,function()
     if not root then return end
     local pos=root.Position
     local enemies=Renderer.enemySpots()
-    for _,spot in ipairs(enemies) do
-        local angle=math.atan2(spot.Y-(pos.Z-Renderer.BODY_OFFSET+0.4),spot.X-pos.X)
-        for s=1,5 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,angle+(s-3)*0.04,1); state.annihilatorShots=state.annihilatorShots+1 end
-    end
-    for i=0,23 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,i*math.pi/12,1); state.annihilatorShots=state.annihilatorShots+1 end
+    for slot=1,#Input.weapons do if Input.weapons[slot] then
+        for _,spot in ipairs(enemies) do
+            local angle=math.atan2(spot.Y-(pos.Z-Renderer.BODY_OFFSET+0.4),spot.X-pos.X)
+            for s=1,5 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,angle+(s-3)*0.04,slot); state.annihilatorShots=state.annihilatorShots+1 end
+        end
+        for i=0,23 do annShotId=(annShotId+1)%32; ShootRemote:FireServer(annShotId,i*math.pi/12,slot); state.annihilatorShots=state.annihilatorShots+1 end
+    end end
 end)
 print("[PixelHeroesFarm] v1.3.0 Loaded. Choose options, then START FARMING. Home toggles GUI.")
