@@ -108,10 +108,9 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
         end
         currentTarget = best
     end
-    -- Camera aimbot runs every frame for smooth tracking
+    -- Aimlock: snap to head every frame
     if config.Aim and currentTarget and currentTarget.Parent and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) and not UIS:GetFocusedTextBox() then
-        local desired = CFrame.lookAt(camera.CFrame.Position, currentTarget.Position)
-        camera.CFrame = camera.CFrame:Lerp(desired, 1 - math.exp(-config.Smoothness * dt))
+        camera.CFrame = CFrame.lookAt(camera.CFrame.Position, currentTarget.Position)
     end
 end))
 
