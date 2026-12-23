@@ -1,16 +1,14 @@
--- G: aim | H: silent aim | Hold RMB: lock | Alt+Scroll: FOV | End: unload
+-- G: aim toggle | Hold RMB: lock | Alt+Scroll: FOV size | End: unload
 local Players = game:GetService("Players")
 local RunService = game:GetService("RunService")
 local UIS = game:GetService("UserInputService")
 local GuiService = game:GetService("GuiService")
 local me = Players.LocalPlayer
-local mouse = me:GetMouse()
 local env = getgenv and getgenv() or _G
 if env.SimpleEspAim then env.SimpleEspAim() end
 
 local config = {
     Aim = true,
-    SilentAim = true,
     TeamCheck = true,
     WallCheck = false,
     Radius = 150,
@@ -19,9 +17,7 @@ local config = {
 }
 local connections = {}
 local active = true
-local silentTarget = nil
 local currentTarget = nil
-local inWallCheck = false
 
 local function enemy(player)
     return player ~= me and (not config.TeamCheck or me.Neutral
@@ -43,8 +39,7 @@ end)
 local function cleanup()
     if not active then return end
     active = false
-    config.SilentAim = false
-    silentTarget = nil
+    currentTarget = nil
     for _, c in ipairs(connections) do c:Disconnect() end
     if fovCircle then pcall(function() fovCircle:Remove() end) end
     env.SimpleEspAim = nil
@@ -54,7 +49,6 @@ env.SimpleEspAim = cleanup
 table.insert(connections, UIS.InputBegan:Connect(function(input, processed)
     if processed or UIS:GetFocusedTextBox() then return end
     if input.KeyCode == Enum.KeyCode.G then config.Aim = not config.Aim; print("[Aim] " .. (config.Aim and "ON" or "OFF")) end
-    if input.KeyCode == Enum.KeyCode.H then config.SilentAim = not config.SilentAim; print("[Silent] " .. (config.SilentAim and "ON" or "OFF")) end
     if input.KeyCode == Enum.KeyCode.End then cleanup() end
 end))
 
@@ -112,7 +106,6 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
                 end
             end
         end
-        silentTarget = config.SilentAim and best or nil
         currentTarget = best
     end
     -- Camera aimbot runs every frame for smooth tracking
@@ -122,41 +115,4 @@ table.insert(connections, RunService.RenderStepped:Connect(function(dt)
     end
 end))
 
--- Silent aim hooks
-local hooked = false
-pcall(function()
-    if not hookmetamethod or not checkcaller or not newcclosure then return end
-    local oldIndex
-    oldIndex = hookmetamethod(game, "__index", newcclosure(function(self, key)
-        if not checkcaller() and config.SilentAim and silentTarget and silentTarget.Parent then
-            if self == mouse then
-                if key == "Hit" then return CFrame.new(silentTarget.Position) end
-                if key == "Target" then return silentTarget end
-                if key == "X" then return (workspace.CurrentCamera:WorldToViewportPoint(silentTarget.Position)).X end
-                if key == "Y" then return (workspace.CurrentCamera:WorldToViewportPoint(silentTarget.Position)).Y end
-            end
-        end
-        return oldIndex(self, key)
-    end))
-    local oldNamecall
-    oldNamecall = hookmetamethod(game, "__namecall", newcclosure(function(self, ...)
-        local method = getnamecallmethod()
-        if not checkcaller() and not inWallCheck and config.SilentAim and silentTarget and silentTarget.Parent then
-            if method == "Raycast" and self == workspace then
-                local args = {...}
-                if typeof(args[1]) == "Vector3" and typeof(args[2]) == "Vector3" then
-                    local newDir = (silentTarget.Position - args[1]).Unit * args[2].Magnitude
-                    return oldNamecall(self, args[1], newDir, select(3, ...))
-                end
-            end
-            if method == "ViewportPointToRay" and self == workspace.CurrentCamera then
-                local s = workspace.CurrentCamera:WorldToViewportPoint(silentTarget.Position)
-                return oldNamecall(self, s.X, s.Y, select(3, ...))
-            end
-        end
-        return oldNamecall(self, ...)
-    end))
-    hooked = true
-end)
-
-print("[EspAim] Loaded" .. (hooked and " + silent aim" or "") .. " | G:Aim H:Silent Alt+Scroll:FOV End:Unload")
+print("[EspAim] Loaded | G:Aim Alt+Scroll:FOV End:Unload")
