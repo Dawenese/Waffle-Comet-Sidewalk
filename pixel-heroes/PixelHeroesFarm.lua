@@ -8,6 +8,7 @@ local RS = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 local Http = game:GetService("HttpService")
 local UIS = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
 local player = Players.LocalPlayer
 local pg = player:WaitForChild("PlayerGui")
 local modules = player:WaitForChild("PlayerScripts"):WaitForChild("ClientModules", 40)
@@ -22,12 +23,25 @@ local cfg = {mode="Solo", act=1, difficulty="Normal", enabled=false, combat=true
 local configFile = "PixelHeroesFarm.settings.json"
 pcall(function()
     local saved = Http:JSONDecode(readfile(configFile))
-    for k,v in pairs(cfg) do if type(saved[k]) == type(v) then cfg[k] = saved[k] end end
+    for k,v in pairs(cfg) do if k~="enabled" and type(saved[k]) == type(v) then cfg[k] = saved[k] end end
 end)
+cfg.enabled=false
+if not table.find({"Solo","Infinite","BossRush"},cfg.mode) then cfg.mode="Solo" end
+if not table.find({"Normal","Hard"},cfg.difficulty) then cfg.difficulty="Normal" end
+if not table.find({"Damage","Survival","Crowd","First"},cfg.card) then cfg.card="Damage" end
+if not table.find({"Delve deeper","End run"},cfg.portal) then cfg.portal="Delve deeper" end
 local alive, connections, original = true, {}, nil
-local state = {config=cfg, runs=0, status="Ready"}
+local state = {config=cfg, runs=0, status="Ready when you are. Choose settings, then Start.",storage="Checking local storage",version="1.1.0"}
 E.PixelHeroesFarm = state
-local function save() pcall(function() writefile(configFile, Http:JSONEncode(cfg)) end) end
+local function save()
+    local preferences={schemaVersion=2}
+    for k,v in pairs(cfg) do if k~="enabled" then preferences[k]=v end end
+    local ok=pcall(function() writefile(configFile,Http:JSONEncode(preferences)) end)
+    state.storage=ok and "Settings saved locally" or "Local storage unavailable — settings will not persist"
+    state.saved=ok
+    return ok
+end
+save()
 local function connect(signal, callback)
     local c = signal:Connect(callback); table.insert(connections,c); return c
 end
@@ -44,28 +58,60 @@ end
 local gui = Instance.new("ScreenGui")
 gui.Name="PixelHeroesFarm"; gui.ResetOnSpawn=false; gui.DisplayOrder=1000; gui.Parent=pg
 local panel=Instance.new("Frame",gui)
-panel.Size=UDim2.fromOffset(300,430); panel.Position=UDim2.new(1,-315,0,95)
-panel.BackgroundColor3=Color3.fromRGB(19,22,34); panel.BorderSizePixel=0
-Instance.new("UICorner",panel).CornerRadius=UDim.new(0,10)
-local function label(text,y,height)
-    local t=Instance.new("TextLabel",panel); t.Position=UDim2.fromOffset(14,y)
-    t.Size=UDim2.new(1,-28,0,height or 28); t.BackgroundTransparency=1
-    t.Text=text; t.Font=Enum.Font.Gotham; t.TextSize=13; t.TextColor3=Color3.fromRGB(232,237,250)
+panel.Name="Dashboard"; panel.Size=UDim2.fromOffset(700,610); panel.AnchorPoint=Vector2.new(0.5,0.5); panel.Position=UDim2.fromScale(0.5,0.5)
+panel.BackgroundColor3=Color3.fromRGB(15,20,31); panel.BorderSizePixel=0
+Instance.new("UICorner",panel).CornerRadius=UDim.new(0,16)
+local border=Instance.new("UIStroke",panel); border.Color=Color3.fromRGB(57,72,95); border.Transparency=0.25
+local scale=Instance.new("UIScale",panel)
+local function fit()
+    local camera=workspace.CurrentCamera
+    if camera then local v=camera.ViewportSize; scale.Scale=math.min(1.5,(v.X-40)/700,(v.Y-64)/610) end
+end
+fit()
+if workspace.CurrentCamera then connect(workspace.CurrentCamera:GetPropertyChangedSignal("ViewportSize"),fit) end
+local function label(text,y,height,x,width)
+    local t=Instance.new("TextLabel",panel); t.Position=UDim2.fromOffset(x or 24,y)
+    t.Size=UDim2.fromOffset(width or 652,height or 28); t.BackgroundTransparency=1
+    t.Text=text; t.Font=Enum.Font.Gotham; t.TextSize=14; t.TextColor3=Color3.fromRGB(232,237,250)
     t.TextXAlignment=Enum.TextXAlignment.Left; t.TextWrapped=true; return t
 end
-local title=label("PIXEL HEROES • AUTO FARM",9,30); title.Font=Enum.Font.GothamBold
-label("Drag header • Right Ctrl hides panel",38,20).TextColor3=Color3.fromRGB(150,161,185)
-local function button(y)
-    local b=Instance.new("TextButton",panel); b.Position=UDim2.fromOffset(14,y)
-    b.Size=UDim2.new(1,-28,0,30); b.BackgroundColor3=Color3.fromRGB(41,48,68)
-    b.TextColor3=Color3.new(1,1,1); b.Font=Enum.Font.GothamMedium; b.TextSize=13
-    b.BorderSizePixel=0; Instance.new("UICorner",b).CornerRadius=UDim.new(0,5); return b
+local eyebrow=label("PIXEL HEROES  /  AUTOMATION",18,20); eyebrow.TextSize=11; eyebrow.TextColor3=Color3.fromRGB(93,205,196); eyebrow.Font=Enum.Font.GothamBold
+local title=label("Your next run, configured.",43,36); title.TextSize=26; title.Font=Enum.Font.GothamBold
+label("Drag this header to move  •  Right Ctrl to hide",82,20).TextColor3=Color3.fromRGB(142,156,180)
+local badge=label("PAUSED",23,26,558,118); badge.TextXAlignment=Enum.TextXAlignment.Center; badge.Font=Enum.Font.GothamBold; badge.TextSize=11
+badge.BackgroundTransparency=0; badge.BackgroundColor3=Color3.fromRGB(34,43,60); Instance.new("UICorner",badge).CornerRadius=UDim.new(1,0)
+local function line(y)
+    local f=Instance.new("Frame",panel); f.Position=UDim2.fromOffset(24,y); f.Size=UDim2.fromOffset(652,1); f.BackgroundColor3=Color3.fromRGB(39,49,68); f.BorderSizePixel=0
 end
-local modeB,actB,diffB=button(66),button(102),button(138)
-local combatB,moveB,cardsB=button(174),button(210),button(246)
-local portalB,startB=button(282),button(320)
-local status=label("Ready",356,42)
-local unload=button(400); unload.Size=UDim2.new(1,-28,0,22); unload.Text="Unload / stop"
+line(116)
+local leftHeading=label("RUN SETUP",129,22,24,312); leftHeading.Font=Enum.Font.GothamBold; leftHeading.TextSize=11; leftHeading.TextColor3=Color3.fromRGB(142,156,180)
+local rightHeading=label("AUTOMATION",129,22,364,312); rightHeading.Font=leftHeading.Font; rightHeading.TextSize=11; rightHeading.TextColor3=leftHeading.TextColor3
+local function button(y,x,width)
+    local b=Instance.new("TextButton",panel); b.Position=UDim2.fromOffset(x or 24,y)
+    b.Size=UDim2.fromOffset(width or 312,42); b.BackgroundColor3=Color3.fromRGB(30,39,56)
+    b.TextColor3=Color3.fromRGB(229,237,250); b.Font=Enum.Font.GothamMedium; b.TextSize=14
+    b.BorderSizePixel=0; b.AutoButtonColor=false; Instance.new("UICorner",b).CornerRadius=UDim.new(0,8)
+    local stroke=Instance.new("UIStroke",b); stroke.ApplyStrokeMode=Enum.ApplyStrokeMode.Border; stroke.Color=Color3.fromRGB(60,77,104); stroke.Transparency=0.55
+    connect(b.MouseEnter,function() TweenService:Create(stroke,TweenInfo.new(0.15),{Transparency=0,Color=Color3.fromRGB(93,205,196)}):Play() end)
+    connect(b.MouseLeave,function() TweenService:Create(stroke,TweenInfo.new(0.15),{Transparency=0.55,Color=Color3.fromRGB(60,77,104)}):Play() end)
+    return b
+end
+local function field(caption,y,x)
+    local t=label(caption,y-25,20,x,312); t.TextSize=12; t.TextColor3=Color3.fromRGB(157,172,194)
+    return button(y,x)
+end
+local modeB,actB,diffB=field("Game mode",182,24),field("Act selection",259,24),field("Difficulty",336,24)
+local combatB,moveB,cardsB=field("Combat assistance",182,364),field("Movement",259,364),field("Level-up preference",336,364)
+local portalB=field("Checkpoint action",413,24)
+modeB.Name="Mode"; actB.Name="Act"; diffB.Name="Difficulty"; combatB.Name="Combat"; moveB.Name="Movement"; cardsB.Name="Cards"; portalB.Name="Portal"
+local hint=label("Starts paused on every load.\nYour selections are saved automatically.",400,52,364,312); hint.TextSize=12; hint.TextColor3=Color3.fromRGB(142,156,180)
+line(473)
+local status=label("Ready",484,34,24,505); status.TextSize=12
+local runCount=label("0 runs",489,24,558,118); runCount.TextXAlignment=Enum.TextXAlignment.Right; runCount.TextColor3=Color3.fromRGB(142,156,180)
+local startB=button(529,24,466); startB.Size=UDim2.fromOffset(466,44); startB.Font=Enum.Font.GothamBold
+startB.Name="StartStop"
+local unload=button(529,506,170); unload.Size=UDim2.fromOffset(170,44); unload.Text="Unload"
+local storageLabel=label("",580,18); storageLabel.TextSize=10
 local function actDef()
     for _,a in ipairs(Config.ACTS) do if a.id==cfg.act then return a end end
     cfg.act=Config.ACTS[1].id; return Config.ACTS[1]
@@ -74,16 +120,21 @@ local function locked() return Config.actLocked(actDef(),player:GetAttribute("Be
 local function refresh()
     local a=actDef(); local hard=Config.hardUnlocked(player,a.id)
     if cfg.difficulty=="Hard" and not hard then cfg.difficulty="Normal" end
-    modeB.Text="Mode: "..cfg.mode
+    modeB.Text=cfg.mode.."  ›"
     actB.Text=(a.name or "ACT "..a.id)..(locked() and "  [LOCKED]" or "  ›")
-    diffB.Text="Difficulty: "..cfg.difficulty..(hard and "  ›" or "  (Hard locked)")
-    combatB.Text="Auto aim / attack: "..(cfg.combat and "ON" or "OFF")
-    moveB.Text="Auto movement: "..(cfg.movement and "ON" or "OFF")
-    cardsB.Text="Auto cards: "..(cfg.cards and cfg.card or "OFF")
-    portalB.Text="Portal: "..cfg.portal
+    diffB.Text=cfg.difficulty..(hard and "  ›" or "  ·  Hard locked")
+    combatB.Text=cfg.combat and "Auto aim & attack     ON" or "Auto aim & attack     OFF"
+    moveB.Text=cfg.movement and "Auto movement     ON" or "Auto movement     OFF"
+    cardsB.Text=cfg.cards and cfg.card.." priority  ›" or "Manual selection  ›"
+    portalB.Text=cfg.portal.."  ›"
     startB.Text=cfg.enabled and "STOP FARMING" or "START FARMING"
-    startB.BackgroundColor3=cfg.enabled and Color3.fromRGB(166,57,64) or Color3.fromRGB(44,137,91)
-    status.Text=state.status.."\nCompleted runs: "..state.runs
+    startB.BackgroundColor3=cfg.enabled and Color3.fromRGB(161,62,76) or Color3.fromRGB(40,132,126)
+    status.Text=state.status; runCount.Text=state.runs.." completed"
+    badge.Text=cfg.enabled and "RUNNING" or "PAUSED"; badge.TextColor3=cfg.enabled and Color3.fromRGB(114,232,193) or Color3.fromRGB(182,194,214)
+    combatB.TextColor3=cfg.combat and Color3.fromRGB(114,232,193) or Color3.fromRGB(157,172,194)
+    moveB.TextColor3=cfg.movement and Color3.fromRGB(114,232,193) or Color3.fromRGB(157,172,194)
+    storageLabel.Text=state.storage.."  •  v"..state.version
+    storageLabel.TextColor3=state.saved and Color3.fromRGB(142,156,180) or Color3.fromRGB(245,174,115)
 end
 local function pauseForEdit() cfg.enabled=false; restore(); state.status="Selection changed — press Start" end
 connect(modeB.Activated,function()
@@ -100,7 +151,8 @@ connect(moveB.Activated,function() cfg.movement=not cfg.movement; if not cfg.mov
 connect(cardsB.Activated,function()
     if not cfg.cards then cfg.cards=true; cfg.card="Damage"
     elseif cfg.card=="Damage" then cfg.card="Survival"
-    elseif cfg.card=="Survival" then cfg.card="First"
+    elseif cfg.card=="Survival" then cfg.card="Crowd"
+    elseif cfg.card=="Crowd" then cfg.card="First"
     else cfg.cards=false end
     refresh(); save()
 end)
@@ -156,7 +208,7 @@ local function chooseCard()
     local best,bestScore=nil,-1
     for _,b in ipairs(candidates) do
         local t=buttonText(b); local score=0
-        local words=cfg.card=="Survival" and {"HEALTH","REGEN","ARMOR","DODGE","LIFESTEAL"} or {"DAMAGE","ATTACK","CRIT","SPEED","MULTISHOT"}
+        local words=cfg.card=="Crowd" and {"MULTISHOT","PIERCING ROUNDS","PROJECTILE","PIERCE"} or (cfg.card=="Survival" and {"HEALTH","REGEN","ARMOR","DODGE","LIFESTEAL"} or {"DAMAGE","ATTACK","CRIT","SPEED","MULTISHOT"})
         if cfg.card~="First" then for i,w in ipairs(words) do if t:find(w,1,true) then score=score+10-i end end end
         if score>bestScore then best=b; bestScore=score end
     end
@@ -231,8 +283,7 @@ local function queueResume()
     if queue then
         local ok,err=pcall(function()
             local source=E.PixelHeroesFarmSource or readfile("PixelHeroesFarm.lua")
-            local gate="local ok,c=pcall(function() return game:GetService('HttpService'):JSONDecode(readfile('PixelHeroesFarm.settings.json')) end); if ok and c.enabled then "
-            queue(gate.."getgenv().PixelHeroesFarmSource="..string.format("%q",source).."; loadstring(getgenv().PixelHeroesFarmSource)() end")
+            queue("getgenv().PixelHeroesFarmSource="..string.format("%q",source).."; loadstring(getgenv().PixelHeroesFarmSource)()")
         end)
         if not ok then warn("[PixelHeroesFarm] Teleport resume unavailable: "..tostring(err)) end
     end

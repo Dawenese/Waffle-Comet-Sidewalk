@@ -1,27 +1,26 @@
-Pixel Heroes Auto Farm
+Pixel Heroes Auto Farm — v1.1.0
 
-1. Put PixelHeroesFarm.lua in your executor workspace under that exact filename.
-2. Attach your executor to Roblox and run:
-   getgenv().PixelHeroesFarmSource = readfile("PixelHeroesFarm.lua")
-   loadstring(getgenv().PixelHeroesFarmSource)()
-3. Choose Act, difficulty, and mode. Press START FARMING.
+Inject:
+loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/main/pixel-heroes/loader.lua", true))()
 
-Right Ctrl hides/shows the panel. Drag the header to move it.
-STOP FARMING stops automation. Unload removes the GUI and connections.
-The controller restores changed input settings when stopped.
-Auto cards cycles Damage, Survival, First, and OFF. Damage/Survival are
-simple keyword preferences, not an optimized build planner.
-BossRush uses its own pad; Act/difficulty apply to Solo/Infinite.
-Only modes with a matching hub pad are listed. Locked acts remain locked.
-Choices and enabled state are saved to PixelHeroesFarm.settings.json in
-the executor workspace. Teleport resume needs executor reinjection and a
-working queue_on_teleport. If automatic reinjection is unavailable, attach
-and execute the file again after changing servers, or use executor autoexec.
+Every load starts PAUSED, including after server transfer. Press START FARMING
+when ready. Right Ctrl toggles the panel. Drag the title to move it. Unload
+removes the controller. STOP FARMING pauses automation.
 
-Validation: the initial version compiled, loaded its GUI, and successfully
-started Act 1 Normal through the native menu. The executor/MCP connection
-dropped on transfer; the GUI did not resume and the character died at wave 1.
-The saved version registers its teleport queue earlier and adjusts movement
-distance to weapon range. These changes and combat/repeat-run behavior have
-not yet been verified in a connected match. No successful farming cycle is
-claimed. Reconnect the executor/MCP to continue testing.
+Selections save automatically to PixelHeroesFarm.settings.json in the executor
+workspace. The running flag is never saved/restored. Older enabled=true files
+are migrated automatically. The footer reports save success or failure.
+
+Cards: Damage, Survival, Crowd, First, or Manual selection. Crowd prioritizes
+Multishot and Piercing Rounds when offered. It does not grant upgrades or make
+bullets hit every enemy. BossRush uses its own pad; act/difficulty apply to
+Solo/Infinite. Locked acts remain locked.
+
+Teleport loading needs executor reinjection and working queue_on_teleport.
+The GUI may reload on transfer, but farming stays off until Start is pressed.
+For file-based loading, put PixelHeroesFarm.lua in the executor workspace:
+getgenv().PixelHeroesFarmSource = readfile("PixelHeroesFarm.lua")
+loadstring(getgenv().PixelHeroesFarmSource)()
+
+Verified live: compilation, GUI layout, startup paused, local selection saves,
+selection restoration, and migration of an old enabled=true file.
