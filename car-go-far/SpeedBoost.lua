@@ -100,7 +100,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     if not forwardDir then
         if framesSinceSeated < 30 then return end
         forwardDir = seat.CFrame.LookVector
-        startY = seat.Position.Y + 100
+        startY = seat.Position.Y + 200
     end
 
     if frameCount % 10 == 0 then
