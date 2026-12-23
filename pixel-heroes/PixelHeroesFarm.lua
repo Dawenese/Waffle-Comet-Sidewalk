@@ -445,9 +445,17 @@ task.spawn(function()
     end
 end)
 local annShotId=0
+local annFrameSkip=0
+local function anyMenuOpen()
+    for _,name in ipairs({"Cards","ReviveOffer","PortalChoice","Results","RunSetup"}) do
+        local g=pg:FindFirstChild(name); if g and g.Enabled then return true end
+    end
+    return false
+end
 connect(RunService.Heartbeat,function()
     if not cfg.annihilator then return end
-    if not alive or not Input.enabled or not Input.waveActive or Input.cardsOpen or Input.menuOpen or player:GetAttribute("Dead")==true then return end
+    annFrameSkip=annFrameSkip+1; if annFrameSkip<3 then return end; annFrameSkip=0
+    if not alive or not Input.enabled or not Input.waveActive or Input.cardsOpen or Input.menuOpen or anyMenuOpen() or player:GetAttribute("Dead")==true then return end
     local char=player.Character; local root=char and char:FindFirstChild("HumanoidRootPart")
     if not root then return end
     local pos=root.Position
