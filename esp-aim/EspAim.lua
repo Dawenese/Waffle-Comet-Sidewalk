@@ -18,6 +18,8 @@ local config = {
 local connections = {}
 local active = true
 local currentTarget = nil
+local lockedTarget = nil
+local bindingName = "EspAimLock"
 
 local function enemy(player)
     return player ~= me and (not config.TeamCheck or me.Neutral
@@ -39,7 +41,8 @@ end)
 local function cleanup()
     if not active then return end
     active = false
-    currentTarget = nil
+    currentTarget = nil; lockedTarget = nil
+    pcall(function() RunService:UnbindFromRenderStep(bindingName) end)
     for _, c in ipairs(connections) do c:Disconnect() end
     if fovCircle then pcall(function() fovCircle:Remove() end) end
     env.SimpleEspAim = nil
@@ -59,59 +62,64 @@ table.insert(connections, UIS.InputChanged:Connect(function(input)
     end
 end))
 
-local rayParams = RaycastParams.new()
-rayParams.FilterType = Enum.RaycastFilterType.Exclude
 local frameSkip = 0
 
-table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+local function findTarget(camera, cursor)
+    local ownChar = me.Character
+    local ownHumanoid = ownChar and ownChar:FindFirstChildOfClass("Humanoid")
+    if not ownHumanoid or ownHumanoid.Health <= 0 then return nil end
+    local best, bestDist = nil, config.Radius
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player == me then continue end
+        local character = player.Character
+        local humanoid = character and character:FindFirstChildOfClass("Humanoid")
+        local head = character and character:FindFirstChild("Head")
+        if enemy(player) and humanoid and humanoid.Health > 0 and head and head:IsA("BasePart") then
+            local screen, visible = camera:WorldToViewportPoint(head.Position)
+            if visible then
+                local dist = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
+                if dist < bestDist then best, bestDist = head, dist end
+            end
+        end
+    end
+    return best
+end
+
+local function isTargetValid(target)
+    if not target or not target.Parent then return false end
+    local humanoid = target.Parent:FindFirstChildOfClass("Humanoid")
+    return humanoid and humanoid.Health > 0
+end
+
+-- Runs AFTER the game's camera script so our CFrame sticks
+RunService:BindToRenderStep(bindingName, Enum.RenderPriority.Camera.Value + 1, function()
+    if not active then return end
     local camera = workspace.CurrentCamera
     if not camera then return end
     local cursor = UIS:GetMouseLocation()
-    frameSkip = frameSkip + 1
 
-    -- FOV circle
     if fovCircle then
         fovCircle.Position = cursor
         fovCircle.Radius = config.Radius
-        fovCircle.Visible = config.FOVCircle and active
+        fovCircle.Visible = config.FOVCircle
     end
 
-    -- Heavy targeting scan every 3 frames
-    if frameSkip >= 3 then
-        frameSkip = 0
-        local ownChar = me.Character
-        local ownHumanoid = ownChar and ownChar:FindFirstChildOfClass("Humanoid")
-        if not ownHumanoid or ownHumanoid.Health <= 0 then silentTarget = nil; return end
-        rayParams.FilterDescendantsInstances = ownChar and {ownChar, camera} or {camera}
-        local best, bestDist = nil, config.Radius
-        for _, player in ipairs(Players:GetPlayers()) do
-            if player == me then continue end
-            local character = player.Character
-            local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-            local head = character and character:FindFirstChild("Head")
-            local valid = enemy(player) and humanoid and humanoid.Health > 0
-            if valid and head and head:IsA("BasePart") then
-                local screen, visible = camera:WorldToViewportPoint(head.Position)
-                if visible then
-                    local dist = (Vector2.new(screen.X, screen.Y) - cursor).Magnitude
-                    if dist < bestDist then
-                        if config.WallCheck then
-                            inWallCheck = true
-                            local hit = workspace:Raycast(camera.CFrame.Position, head.Position - camera.CFrame.Position, rayParams)
-                            inWallCheck = false
-                            if hit and not hit.Instance:IsDescendantOf(character) then continue end
-                        end
-                        best, bestDist = head, dist
-                    end
-                end
-            end
+    local rmb = UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) and not UIS:GetFocusedTextBox()
+
+    if rmb and config.Aim then
+        -- Sticky lock: keep current target if still alive, otherwise find new one
+        if not isTargetValid(lockedTarget) then
+            lockedTarget = findTarget(camera, cursor)
         end
-        currentTarget = best
+        if lockedTarget then
+            camera.CFrame = CFrame.lookAt(camera.CFrame.Position, lockedTarget.Position)
+        end
+    else
+        lockedTarget = nil
+        -- Update candidate every few frames for next lock
+        frameSkip = frameSkip + 1
+        if frameSkip >= 10 then frameSkip = 0; currentTarget = findTarget(camera, cursor) end
     end
-    -- Aimlock: snap to head every frame
-    if config.Aim and currentTarget and currentTarget.Parent and UIS:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) and not UIS:GetFocusedTextBox() then
-        camera.CFrame = CFrame.lookAt(camera.CFrame.Position, currentTarget.Position)
-    end
-end))
+end)
 
 print("[EspAim] Loaded | G:Aim Alt+Scroll:FOV End:Unload")
