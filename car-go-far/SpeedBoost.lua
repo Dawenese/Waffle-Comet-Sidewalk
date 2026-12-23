@@ -44,7 +44,7 @@ table.insert(connections, RunService.Heartbeat:Connect(function()
     local seat = humanoid and humanoid.SeatPart
     if not seat then return end
     local dir = seat.CFrame.LookVector
-    seat.Velocity = dir * speed + Vector3.new(0, math.max(seat.Velocity.Y, 0), 0)
+    seat.Velocity = Vector3.new(dir.X * speed, math.min(seat.Velocity.Y, 0), dir.Z * speed)
 end))
 
 print("[SpeedBoost] Loaded — speed " .. speed .. " | G: toggle | Alt+Scroll: adjust | End: unload")
