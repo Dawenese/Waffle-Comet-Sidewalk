@@ -31,7 +31,7 @@ if not table.find({"Normal","Hard"},cfg.difficulty) then cfg.difficulty="Normal"
 if not table.find({"Damage","Survival","Crowd","First"},cfg.card) then cfg.card="Damage" end
 if not table.find({"Delve deeper","End run"},cfg.portal) then cfg.portal="Delve deeper" end
 local alive, connections, original = true, {}, nil
-local state = {config=cfg, runs=0, status="Ready when you are. Choose settings, then Start.",storage="Checking local storage",version="1.1.0"}
+local state = {config=cfg, runs=0, status="Ready when you are. Choose settings, then Start.",storage="Checking local storage",version="1.1.1"}
 E.PixelHeroesFarm = state
 local function save()
     local preferences={schemaVersion=2}
@@ -77,7 +77,7 @@ local function label(text,y,height,x,width)
 end
 local eyebrow=label("PIXEL HEROES  /  AUTOMATION",18,20); eyebrow.TextSize=11; eyebrow.TextColor3=Color3.fromRGB(93,205,196); eyebrow.Font=Enum.Font.GothamBold
 local title=label("Your next run, configured.",43,36); title.TextSize=26; title.Font=Enum.Font.GothamBold
-label("Drag this header to move  •  Right Ctrl to hide",82,20).TextColor3=Color3.fromRGB(142,156,180)
+label("Drag this header to move  •  Home to hide",82,20).TextColor3=Color3.fromRGB(142,156,180)
 local badge=label("PAUSED",23,26,558,118); badge.TextXAlignment=Enum.TextXAlignment.Center; badge.Font=Enum.Font.GothamBold; badge.TextSize=11
 badge.BackgroundTransparency=0; badge.BackgroundColor3=Color3.fromRGB(34,43,60); Instance.new("UICorner",badge).CornerRadius=UDim.new(1,0)
 local function line(y)
@@ -172,7 +172,7 @@ local drag,dragStart,panelStart
 connect(title.InputBegan,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag=true; dragStart=i.Position; panelStart=panel.Position end end)
 connect(UIS.InputEnded,function(i) if i.UserInputType==Enum.UserInputType.MouseButton1 then drag=false end end)
 connect(UIS.InputChanged,function(i) if drag and i.UserInputType==Enum.UserInputType.MouseMovement then local d=i.Position-dragStart; panel.Position=panelStart+UDim2.fromOffset(d.X,d.Y) end end)
-connect(UIS.InputBegan,function(i,processed) if not processed and i.KeyCode==Enum.KeyCode.RightControl then panel.Visible=not panel.Visible end end)
+connect(UIS.InputBegan,function(i,processed) if not processed and i.KeyCode==Enum.KeyCode.Home then panel.Visible=not panel.Visible end end)
 local function visible(b)
     local p=b
     while p and p~=pg do
@@ -302,4 +302,4 @@ task.spawn(function()
         task.wait(0.4)
     end
 end)
-print("[PixelHeroesFarm] Loaded. Choose options, then START FARMING. Right Ctrl toggles GUI.")
+print("[PixelHeroesFarm] Loaded. Choose options, then START FARMING. Home toggles GUI.")

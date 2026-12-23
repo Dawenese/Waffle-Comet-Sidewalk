@@ -1,10 +1,10 @@
-Pixel Heroes Auto Farm — v1.1.0
+Pixel Heroes Auto Farm — v1.1.1
 
 Inject:
 loadstring(game:HttpGet("https://raw.githubusercontent.com/Dawenese/Waffle-Comet-Sidewalk/main/pixel-heroes/loader.lua", true))()
 
 Every load starts PAUSED, including after server transfer. Press START FARMING
-when ready. Right Ctrl toggles the panel. Drag the title to move it. Unload
+when ready. Home toggles the panel. Drag the title to move it. Unload
 removes the controller. STOP FARMING pauses automation.
 
 Selections save automatically to PixelHeroesFarm.settings.json in the executor
